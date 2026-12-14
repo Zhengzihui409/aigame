@@ -193,7 +193,25 @@ func _recycle() -> void:
 		stage.consume_events(b.step())
 		stage.tick_visual(C.STEP,false)
 		if i == 242:
-			_save("live-battle",await _frame())
+			var live := await _frame()
+			_save("live-battle",live)
+			var fresh := 0
+			for u in stage._state.units:
+				if not u.enemy and u.x < C.GATE_X+10:
+					fresh += 1
+					var exit_point := stage.world_to_screen(Vector2(C.GATE_X,C.LANE_Y[u.lane]))
+					check(stage.world_to_screen(u.display_pos).x >= exit_point.x-6,"feet outside gate")
+			check(fresh == 3,"both live spawn lanes")
+			stage.set_overlay({"show_world_bars":false})
+			var hidden := await _frame()
+			for x in [0,viewport.size.x-220]:
+				var area := Rect2i(x,100,220,50)
+				check(live.get_region(area).get_data() != hidden.get_region(area).get_data(),"hide fort bar")
+			var road := Rect2i(0,150,viewport.size.x,370)
+			check(live.get_region(road).get_data() == hidden.get_region(road).get_data(),"preserve tactical bars")
+			stage.set_overlay({"show_world_bars":true})
+			var shown := await _frame()
+			check(live.get_data() == shown.get_data(),"bars shown by default")
 		if b.d.result != "":
 			break
 	check(b.d.result == Battle.VICTORY_BREACH,"unmodified two-slot breach")
@@ -216,6 +234,9 @@ func _run() -> void:
 	viewport.disable_3d = true
 	root.add_child(viewport)
 	viewport.add_child(stage)
+	check(not stage._font.allow_system_fallback,"bundled font only")
+	for code in "封锁中即时× +0123456789.s".to_utf32_buffer().to_int32_array():
+		check(stage._font.has_char(code),"stage glyph U+%04X" % code)
 	for width in [1280,1600]:
 		viewport.size = Vector2i(width,720)
 		stage.set_viewport_size(viewport.size)

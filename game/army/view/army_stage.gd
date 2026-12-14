@@ -10,6 +10,7 @@ const EMBER := preload("res://art/ember.svg")
 const LIGHT := preload("res://art/halo.svg")
 const TOWER := preload("res://art/units/watchtower.svg")
 const SHIELD := preload("res://art/units/iron.svg")
+const WATCH_SANS := preload("res://art/type/watch-sans.otf")
 const ICE := Color("a7ecff")
 const GOLD := Color("fdd88c")
 const SEA := Color("5ff6cf")
@@ -27,11 +28,11 @@ var _projection: Transform2D
 var _width := 1280.0
 var _zoom := 1.0
 var _moving := {}
-var _font := SystemFont.new()
+var _font := WATCH_SANS.duplicate() as FontFile
 
 
 func _init() -> void:
-	_font.font_names = PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC"])
+	_font.allow_system_fallback = false
 	_ground.draw.connect(_terrain)
 	_field.draw.connect(_paint)
 	add_child(_ground)
@@ -119,24 +120,36 @@ func _formation() -> void:
 		if u.to_lane < 0 and absf(dy) <= 14:
 			p += Vector2(-dy*0.62,dy*1.55)
 		var team: Array = occupied[int(u.enemy)]
+		var exit_x := _map(Vector2(C.GATE_X,C.LANE_Y[u.lane])).x
 		var spacing := 23.0 if u.to_lane >= 0 else 40.0
 		var direction := 1 if u.enemy else -1
 		for rank in 2:
 			var crowded := false
-			for q: Vector2 in team:
+			for other in team:
+				var q: Vector2 = other.display_pos
 				if absf(q.x-p.x) < spacing-1 and absf(q.y-p.y) < spacing:
 					crowded = true
 					break
 			if not crowded:
 				break
 			var shifted := p.x+direction*(spacing+8)
+			if not u.enemy and shifted < exit_x:
+				# At the gate there is no room for rear ranks inside the tower.
+				# Move the preceding file out onto the road instead.
+				shifted = maxf(shifted,exit_x)
+				for other in team:
+					var front: Vector2 = other.display_pos
+					if absf(front.x-shifted) < spacing and absf(front.y-p.y) < spacing:
+						other.display_pos.x = shifted+spacing
 			if u.to_lane >= 0 and absf(shifted-_map(Vector2(u.x,u.y)).x) > 36:
 				break
 			if shifted < 32 or shifted > _width-32:
 				break
 			p.x = shifted
-		team.append(p)
-		u.display_pos = _projection.affine_inverse()*p
+		u.display_pos = p
+		team.append(u)
+	for u in units:
+		u.display_pos = _projection.affine_inverse()*u.display_pos
 	units.sort_custom(func(a,b): return a.display_pos.y < b.display_pos.y)
 
 
@@ -393,18 +406,62 @@ func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
 func _castle() -> void:
 	var c := _field
 	var p := _map(Vector2(C.GATE_X,350))+_fx.shake("gate")
-	var center := p-Vector2(57,61)
+	var center := p-Vector2(91,19)
 	_glow(c,center,Vector2(390,300),Color("ff854d77"))
-	c.draw_texture_rect(CITY,Rect2(center-Vector2(156,115),Vector2(312,230)),false)
-	_flame(center-Vector2(0,30),56)
-	_glow(c,center+Vector2(0,64),Vector2(118,136),Color("ff82267a"))
-	_meter(Vector2(p.x-41,113),154,float(_state.city.gate_hp)/C.GATE_HP,SEA)
+	# Recessed curtain wall joins the two outlets behind the lit keep.
+	c.draw_set_transform(p)
+	_poly(c,[-183,-141,-44,-141,-74,104,-199,104],Color("121f34"))
+	for row in 8:
+		for col in 4:
+			var brick := Vector2(-182+col*31+row%2*10,-132+row*13)
+			c.draw_rect(Rect2(brick,Vector2(29,11)),Color("2a3c56"))
+	for i in 8:
+		c.draw_rect(Rect2(-184+i*16,-147,10,12),Color("405572"))
+	c.draw_line(Vector2(-186,-134),Vector2(-57,-134),Color("b58458"),2,true)
+	c.draw_set_transform(Vector2.ZERO)
+	c.draw_texture_rect(CITY,Rect2(center-Vector2(125,92),Vector2(250,184)),false)
+	_flame(center-Vector2(0,24),49)
+	_glow(c,center+Vector2(0,51),Vector2(104,109),Color("ff82267a"))
+	_sally_port(_map(Vector2(C.GATE_X,C.LANE_Y[0]))+_fx.shake("gate"))
+	_sally_port(_map(Vector2(C.GATE_X,C.LANE_Y[1]))+_fx.shake("gate")+Vector2(-7,17))
+	if _overlay.get("show_world_bars",true):
+		_meter(Vector2(p.x-59,139),142,float(_state.city.gate_hp)/C.GATE_HP,SEA)
 	if _state.city.gate_hp > 0:
 		for i in 2:
 			var gate := _map(Vector2(C.GATE_X,C.LANE_Y[i]))
 			c.draw_arc(gate-Vector2(47,0),66,-0.83,0.83,32,Color("59fff032"),8,true)
 			c.draw_arc(gate-Vector2(47,0),66,-0.83,0.83,32,Color("85f5e7bc"),2,true)
 			_gem(c,gate+Vector2(19,0),7,SEA)
+
+
+func _sally_port(gate: Vector2) -> void:
+	var c := _field
+	c.draw_set_transform(gate-Vector2(60,0))
+	_poly(c,[-38,5,-29,-26,-29,-50,29,-50,29,-26,38,5],Color("11243a"))
+	_poly(c,[-31,1,-25,-25,-25,-48,25,-48,25,-25,31,1],Color("39506a"))
+	_poly(c,[-36,-43,-24,-51,0,-66,24,-51,36,-43,0,-39],Color("236373"))
+	_poly(c,[0,-66,24,-51,36,-43,0,-39],Color("174456"))
+	c.draw_polyline([Vector2(-30,-45),Vector2(0,-65),Vector2(30,-45)],Color("6dafb8"),1.5,true)
+	c.draw_polyline([Vector2(-29,-48),Vector2(0,-44),Vector2(29,-48)],Color("122f43"),2,true)
+	c.draw_polyline([Vector2(-36,-43),Vector2(0,-39),Vector2(36,-43)],GOLD,2,true)
+	_gem(c,Vector2(0,-51),8,GOLD)
+	c.draw_rect(Rect2(-17,-24,34,27),INK)
+	c.draw_circle(Vector2(0,-24),17,INK,true,-1,true)
+	c.draw_arc(Vector2(0,-24),17,PI,TAU,24,GOLD,2,true)
+	for side in [-1,1]:
+		c.draw_line(Vector2(side*17,-24),Vector2(side*17,3),GOLD,2,true)
+		for i in 3:
+			c.draw_line(Vector2(side*25,-27+i*9),Vector2(side*20,-27+i*9),Color("788a93"),2,true)
+	_wash(c,Rect2(-15,-24,30,26),Color("e2703000"),Color("ffb947d0"))
+	for x in range(-12,13,6):
+		c.draw_line(Vector2(x,-33),Vector2(x,-25+absf(x)*0.23),Color("91684a"),2,true)
+	for side in [-1,1]:
+		_gem(c,Vector2(side*22,-33),4,GOLD)
+	for i in 3:
+		c.draw_rect(Rect2(-19-i*3,2+3*i,38+i*6,3),Color("152437"))
+		c.draw_line(Vector2(-19-i*3,2+3*i),Vector2(19+i*3,2+3*i),GOLD,1,true)
+	c.draw_set_transform(Vector2.ZERO)
+	_glow(c,gate-Vector2(53,2),Vector2(96,39),Color("ff9a3977"))
 
 
 func _spire(p: Vector2, scale: float, side: int) -> void:
@@ -428,7 +485,8 @@ func _camp() -> void:
 	var c := _field
 	var p := _map(Vector2(C.CAMP_X,350))+_fx.shake("camp")+Vector2(16,68)
 	var broken: bool = _state.camp_hp <= 0
-	_meter(Vector2(p.x-9,113),158,float(_state.camp_hp)/C.CAMP_HP,RED)
+	if _overlay.get("show_world_bars",true):
+		_meter(Vector2(p.x+3,121),142,float(_state.camp_hp)/C.CAMP_HP,RED)
 	if not broken:
 		_glow(c,p-Vector2(0,124),Vector2(344,332),Color("ff142c90"))
 		for side in [-1,1]:
@@ -520,7 +578,7 @@ func _post(lane: int) -> void:
 				c.draw_arc(Vector2.ZERO,8,0,TAU,20,ICE if side > 0 else GOLD,2.6,true)
 		c.draw_set_transform(Vector2.ZERO)
 		_gem(c,center-Vector2(0,9),16,ICE)
-		_label(p-Vector2(0,106),"压制中 +%.1fs" % (line.delay_ticks*C.STEP),ICE)
+		_label(p-Vector2(0,106),"封锁中 +%.1fs" % (line.delay_ticks*C.STEP),ICE)
 
 
 func _lane_marks(lane: int) -> void:
