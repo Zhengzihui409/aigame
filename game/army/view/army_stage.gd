@@ -669,7 +669,9 @@ func _seal(p: Vector2, tint: Color, progress: float) -> void:
 		c.draw_line(dir*37,dir.rotated(0.45)*37,tint,2,true)
 		c.draw_line(dir*31,dir.rotated(PI/3)*31,tint,1,true)
 		_gem(c,dir*45,5,tint)
-	if progress > 0:
+	if progress >= 0.999:
+		c.draw_circle(Vector2.ZERO,23,Color(tint,0.63),true,-1,true)
+	elif progress > 0:
 		var points := PackedVector2Array([Vector2.ZERO])
 		for i in 49:
 			points.append(Vector2.from_angle(-PI/2+i*TAU*progress/48)*23)

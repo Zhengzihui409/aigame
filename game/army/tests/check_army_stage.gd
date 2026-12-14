@@ -2,6 +2,7 @@ extends SceneTree
 ## Windows graphical regression. Fixtures isolate several states that cannot coexist
 ## in the two-card starting inventory. Wave-end and event streams use Battle.step().
 const Stage = preload("res://army/view/army_stage.gd")
+const Actors = preload("res://army/view/army_actors.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const C = preload("res://army/data/config.gd")
 const U = preload("res://army/data/units.gd")
@@ -10,6 +11,15 @@ var stage := Stage.new()
 var failures := 0
 var checks := 0
 var folder := ProjectSettings.globalize_path("res://../build/verify-army-stage")
+
+
+class RenderLog extends Logger:
+	var problems := 0
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String,
+			_rationale: String, _editor_notify: bool, _error_type: int,
+			_script_backtraces: Array[ScriptBacktrace]) -> void:
+		problems += 1
 
 
 func _initialize() -> void:
@@ -130,6 +140,62 @@ func _zones() -> void:
 	_save("summon-zones",await _frame())
 
 
+func _instant_paused() -> void:
+	var b := _fixture()
+	var log_capture := RenderLog.new()
+	OS.add_logger(log_capture)
+	b.paused = true
+	stage.bind(b)
+	stage.set_overlay({})
+	var before := await _frame()
+	var order := b.issue_summon("s1",0,199)
+	check(order.ok and order.channel_ticks == 0,"instant summon while paused")
+	stage.tick_visual(0.5,true)
+	var full := await _frame()
+	var center := Vector2i(stage.world_to_screen(Vector2(199,C.LANE_Y[0])))
+	for offset in [Vector2i(-12,0),Vector2i(12,0),Vector2i(0,-7),Vector2i(0,7)]:
+		var p: Vector2i = center+offset
+		check(full.get_pixelv(p).b > before.get_pixelv(p).b+0.25,"full seal quadrant")
+	check(b.step().is_empty() and b.d.orders.back().status == "pending","paused order retained")
+	stage.tick_visual(1.0,true)
+	var frozen := await _frame()
+	OS.remove_logger(log_capture)
+	check(log_capture.problems == 0,"no paused instant summon render errors")
+	check(full.get_data() == frozen.get_data(),"full seal frozen")
+	_save("instant-paused",full)
+	b.paused = false
+	var events := b.step()
+	stage.consume_events(events)
+	check(events.any(func(e): return e.type == "summon_land"),"instant order lands on resume")
+
+
+func _paint_cards(canvas: Control) -> void:
+	var examples := [["skeleton",[]],["skeleton",["bone_marrow","web_silk"]],["bone_thrall",[]],
+		["spider",["web_silk"]],["spider",["web_silk","bone_marrow"]],["enemy_wolf",[]],
+		["enemy_bone",[]],["enemy_armor",[]],["enemy_archer",[]]]
+	canvas.draw_rect(Rect2(0,0,720,720),Color("0a1423"))
+	for i in examples.size():
+		var cell := Rect2(i%3*240,floori(i/3.0)*240,240,240)
+		canvas.draw_rect(cell.grow(-4),Color("344153"))
+		Actors.draw_portrait(canvas,examples[i][0],examples[i][1],cell.grow(-14))
+
+
+func _portraits() -> void:
+	stage.hide()
+	viewport.size = Vector2i(720,720)
+	var cards := Control.new()
+	viewport.add_child(cards)
+	cards.draw.connect(_paint_cards.bind(cards))
+	var sheet := await _frame()
+	check(sheet.save_png(folder.path_join("portraits.png")) == OK,"portrait grid")
+	for row in [0,240]:
+		var plain := sheet.get_region(Rect2i(0,row,240,240))
+		var sewn := sheet.get_region(Rect2i(240,row,240,240))
+		check(plain.get_data() != sewn.get_data(),"grafts visible on cards")
+	cards.queue_free()
+	stage.show()
+
+
 func _transfer() -> void:
 	var b := _fixture()
 	_place(b,"spider",0,653,-7,"bone_marrow")
@@ -239,10 +305,13 @@ func _run() -> void:
 		return
 	if OS.get_cmdline_user_args().size():
 		folder = OS.get_cmdline_user_args()[0]
+	var render_log := RenderLog.new()
+	OS.add_logger(render_log)
 	DirAccess.make_dir_recursive_absolute(folder)
 	viewport.disable_3d = true
 	root.add_child(viewport)
 	viewport.add_child(stage)
+	await _portraits()
 	check(not stage._font.allow_system_fallback,"bundled font only")
 	for code in "封锁中即时× +0123456789.s".to_utf32_buffer().to_int32_array():
 		check(stage._font.has_char(code),"stage glyph U+%04X" % code)
@@ -259,8 +328,11 @@ func _run() -> void:
 			check(stage.pick_lane(stage.world_to_screen(p)) == -1,"outside")
 		await _mid()
 		await _zones()
+		await _instant_paused()
 		await _transfer()
 		await _exits()
 		await _recycle()
+	OS.remove_logger(render_log)
+	check(render_log.problems == 0,"no errors or warnings in any rendered scene")
 	print("ARMY_STAGE checks=%d failures=%d" % [checks,failures])
 	quit(1 if failures else 0)

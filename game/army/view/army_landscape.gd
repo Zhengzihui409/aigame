@@ -13,7 +13,7 @@ func paint(canvas: Node2D, projection: Transform2D, width: float) -> void:
 	rng.seed = 4761
 	var sky_width := maxf(width,1920)
 	c.draw_texture_rect(SKY,Rect2((width-sky_width)/2,-51,sky_width,756),false)
-	_light(Vector2(width*0.43,164),Vector2(1050,255),Color("85bbc765"))
+	_light(Vector2(width*0.43,164),Vector2(1050,255),Color("6589a454"))
 	# Lower silhouettes are drawn over the stream and behind the near bank.
 	c.draw_set_transform_matrix(projection)
 	_horizon()
@@ -22,7 +22,7 @@ func paint(canvas: Node2D, projection: Transform2D, width: float) -> void:
 	_track(C.LANE_Y[1])
 	_bridge()
 	for y in C.LANE_Y:
-		_light(Vector2(124,y),Vector2(447,190),Color("ff9e3e7b"))
+		_light(Vector2(124,y),Vector2(447,190),Color("ff903c68"))
 		_light(Vector2(835,y),Vector2(350,182),Color("e627484d"))
 		_light(Vector2(375,y),Vector2(516,126),Color("b2edff2b"))
 	_foreground()
@@ -133,8 +133,8 @@ func _edge(x: float, y: float, side: int) -> float:
 func _track(y: float) -> void:
 	# The worn path has a smooth crown, a softly bevelled edge and alternating
 	# cool slate and warm soil. No grid or repeated paving pattern.
-	_band(Vector2(-140,y-42),Vector2(1140,y-42),41,Color("655960"),Color("a28370"))
-	_band(Vector2(-140,y-1),Vector2(1140,y-1),43,Color("a28370"),Color("745f60"))
+	_band(Vector2(-140,y-42),Vector2(1140,y-42),41,Color("434251"),Color("766963"))
+	_band(Vector2(-140,y-1),Vector2(1140,y-1),43,Color("766963"),Color("504e55"))
 	for i in range(-12,95):
 		var x := i*12.0
 		for side in [-1,1]:
@@ -144,12 +144,12 @@ func _track(y: float) -> void:
 			if side > 0:
 				_band(a,b,22,Color("1b2f32"),Color("0a2132"))
 				_band(a+d*21,b+d*21,15,Color("0a2132"),Color("0a213200"))
-			_band(a-d*11,b-d*11,side*13,Color("705d61"),Color("444348"))
-			_band(a-d*11,b-d*11,-side*13,Color("705d61"),Color("705d6100"))
-			_band(a-d*2,b-d*2,side*12,Color("4e8259"),Color("15504b"))
+			_band(a-d*11,b-d*11,side*13,Color("514d54"),Color("444348"))
+			_band(a-d*11,b-d*11,-side*13,Color("514d54"),Color("514d5400"))
+			_band(a-d*2,b-d*2,side*12,Color("375b4b"),Color("15504b"))
 			if rng.randf() < 0.54:
 				_rock(a+d*5,rng.randf_range(5,15),Color("345358"))
-			_tuft(a+d*6,rng.randf_range(5,14),Color("408456").lerp(Color("176254"),rng.randf()))
+			_tuft(a+d*6,rng.randf_range(5,14),Color("3d6656").lerp(Color("176254"),rng.randf()))
 			if rng.randf() < 0.14:
 				_sprig(a+d*4,side)
 			if side > 0 and rng.randf() < 0.18:
@@ -157,28 +157,31 @@ func _track(y: float) -> void:
 	for i in 33:
 		var p := Vector2(rng.randf_range(-50,1050),y+rng.randf_range(-21,21))
 		_light(p,Vector2(rng.randf_range(91,280),rng.randf_range(23,82)),
-			Color("3654866b") if i%3 else Color("ffb67845"))
+			Color("3654866b") if i%3 else Color("bc947b39"))
 	for i in 76:
 		var p := Vector2(rng.randf_range(-45,1050),y+rng.randf_range(-36,36))
-		var tone := Color("6a636a").lerp(Color("ae9279"),rng.randf())
+		var tone := Color("4a4d58").lerp(Color("827871"),rng.randf())
 		_rock(p,rng.randf_range(4,16),tone,0.42)
 	for i in 135:
 		var a := Vector2(rng.randf_range(-30,1030),y+rng.randf_range(-36,36))
 		c.draw_line(a,a+Vector2(rng.randf_range(1,9),-0.75),
-			Color("ffd68e68") if i%2 else Color("352b414a"),1.35,true)
+			Color("c7c6ad4a") if i%2 else Color("352b414a"),1.35,true)
 	for x in [168,273,397,593,719,888]:
 		var side := -1 if (x+int(y))%3 else 1
 		var point := Vector2(x,_edge(x,y,side))
-		_mushroom(point,9.5)
-		_mushroom(point+Vector2(9,3),6)
+		_rock(point,9,Color("40515b"))
+		_tuft(point+Vector2(7,2),12,Color("76695a"))
+		if x%2:
+			_grave(point-Vector2(10,0))
 
 
-func _mushroom(p: Vector2, size: float) -> void:
-	var cap := p-Vector2(0,size*0.65)
-	c.draw_line(p,cap,Color("ffdda2"),size*0.32,true)
-	c.draw_arc(cap,size*0.4,PI,TAU,12,Color("cc5637"),size*0.69,true)
-	c.draw_arc(cap,size*0.68,PI,PI*1.82,12,Color("ffa452"),size*0.12,true)
-	c.draw_circle(cap-Vector2(0.15,0.41)*size,size*0.12,Color("fff1a1"),true,-1,true)
+func _grave(p: Vector2) -> void:
+	c.draw_colored_polygon([p+Vector2(-8,1),p+Vector2(-4,-17),p+Vector2(1,-21),
+		p+Vector2(7,-18),p+Vector2(6,-13),p+Vector2(9,-11),p+Vector2(6,1)],Color("192430"))
+	c.draw_polyline([p+Vector2(-7,-1),p+Vector2(-4,-17),p+Vector2(1,-21),p+Vector2(7,-18)],
+		Color("708081"),1.8,true)
+	c.draw_line(p+Vector2(2,-14),p+Vector2(0,-5),Color("485766"),2,true)
+	c.draw_line(p+Vector2(-2,-12),p+Vector2(5,-11),Color("485766"),2,true)
 
 
 func _rock(base: Vector2, size: float, color: Color, flat := 1.0) -> void:
@@ -216,14 +219,9 @@ func _vine(p: Vector2) -> void:
 
 
 func _sprig(p: Vector2, side: int) -> void:
-	var warm := rng.randf() < 0.47
-	var tint := Color("ffd583") if warm else Color("69ffe1")
-	_light(p,Vector2(34,28),Color(tint,0.44))
-	for j in 3:
-		var tip := p+Vector2((j-1)*5,rng.randf_range(-12,-4)+side)
-		c.draw_line(p,tip,Color("23493e"),1.6,true)
-		c.draw_circle(tip,1.85,tint,true,-1,true)
-		c.draw_circle(tip-Vector2(0.4,0.4),0.9,Color("ffffcf"),true,-1,true)
+	var tip := p+Vector2(0,rng.randf_range(-11,-4)+side)
+	_light(tip,Vector2(28,31),Color("58c3ff60"))
+	c.draw_circle(tip,1.4,Color("9ddcf6"),true,-1,true)
 
 
 func _bridge() -> void:
@@ -243,9 +241,9 @@ func _bridge() -> void:
 	c.draw_rect(Rect2(445,284,110,136),Color("312435"))
 	for j in 11:
 		var p := Vector2(449+rng.randf_range(-3,2),284+j*12)
-		var wood := Color("875543").lerp(Color("bb8753"),rng.randf())
+		var wood := Color("524044").lerp(Color("846859"),rng.randf())
 		_band(p,p+Vector2(102,0),10.5,wood,wood.darkened(0.29))
-		c.draw_line(p,p+Vector2(102,0),Color("f1c084"),1.3,true)
+		c.draw_line(p,p+Vector2(102,0),Color("ad9274"),1.3,true)
 		for k in 3:
 			var a := p+Vector2(rng.randf_range(4,71),rng.randf_range(3,9))
 			c.draw_line(a,a+Vector2(rng.randf_range(6,29),-0.8),Color("4c302993"),1,true)
@@ -257,7 +255,7 @@ func _bridge() -> void:
 			var b := a+Vector2(0,37)
 			var mid := a.lerp(b,0.5)+Vector2(-5,2)
 			c.draw_polyline([a,mid,b],Color("302533"),7,true)
-			c.draw_polyline([a,mid,b],Color("d59d61"),3,true)
+			c.draw_polyline([a,mid,b],Color("927762"),3,true)
 			c.draw_rect(Rect2(a-Vector2(4,4),Vector2(8,22)),Color("593932"))
 			c.draw_circle(a,5,Color("d5aa71"))
 		for y in [293,404]:
@@ -269,7 +267,7 @@ func _bridge() -> void:
 			c.draw_rect(Rect2(p-Vector2(12,24),Vector2(24,6)),Color("30283b"))
 			c.draw_rect(Rect2(p-Vector2(10,27),Vector2(20,4)),Color("ffc070"))
 			_light(p,Vector2(103,83),Color("ff933482"))
-	_light(Vector2(500,341),Vector2(158,105),Color("ffe4af48"))
+	_light(Vector2(500,341),Vector2(158,105),Color("aecde533"))
 
 
 func _foreground() -> void:
