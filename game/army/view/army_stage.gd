@@ -5,6 +5,8 @@ const Battle = preload("res://army/sim/army_battle.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const Effects = preload("res://army/view/army_fx.gd")
 const Landscape = preload("res://army/view/army_landscape.gd")
+const ROAD = preload("res://army/art/road1280.png")
+const WIDE_ROAD = preload("res://army/art/road1600.png")
 const CITY := preload("res://art/citadel.svg")
 const EMBER := preload("res://art/ember.svg")
 const LIGHT := preload("res://art/halo.svg")
@@ -40,6 +42,12 @@ func _init() -> void:
 	set_viewport_size(Vector2(1280,720))
 
 
+static func projection(width: float) -> Transform2D:
+	var right := Vector2(width*0.00091,-0.022)
+	var down := Vector2(-0.17,1)
+	return Transform2D(right,down,Vector2(width*0.5,324)-right*500-down*350)
+
+
 func set_viewport_size(size: Vector2) -> void:
 	if size.x <= 0 or size.y <= 0:
 		return
@@ -47,9 +55,7 @@ func set_viewport_size(size: Vector2) -> void:
 	_width = size.x/_zoom
 	_ground.scale = Vector2.ONE*_zoom
 	_field.scale = _ground.scale
-	var right := Vector2(_width*0.00091,-0.022)
-	var down := Vector2(-0.17,1)
-	_projection = Transform2D(right,down,Vector2(_width*0.5,324)-right*500-down*350)
+	_projection = projection(_width)
 	_ground.queue_redraw()
 	_field.queue_redraw()
 
@@ -204,7 +210,11 @@ func _gem(canvas: Node2D, p: Vector2, r: float, color: Color) -> void:
 
 
 func _terrain() -> void:
-	Landscape.new().paint(_ground,_projection,_width)
+	# A retained CanvasItem still replays thousands of draw calls every frame on GLES.
+	if is_equal_approx(_width, 1280.0) or is_equal_approx(_width, 1600.0):
+		_ground.draw_texture(WIDE_ROAD if _width > 1440 else ROAD, Vector2.ZERO)
+	else:
+		Landscape.new().paint(_ground,_projection,_width)
 
 
 func _paint() -> void:
@@ -563,9 +573,9 @@ func _zone(y: float, a: float, b: float, color: Color, mode: int) -> void:
 			var r := _map(Vector2(lerpf(a,b,float(i)/(rim.size()-1)),y))
 			var top := Color(color,0.51)
 			var inner := Color(color,0.23)
-			c.draw_polygon([left,right,r,l],[top,top,inner,inner])
-			c.draw_polygon([left,right,right+axis*9,left+axis*9],
-				[top,top,Color(color,0),Color(color,0)])
+			c.draw_primitive([left,right,r,l],[top,top,inner,inner],[])
+			c.draw_primitive([left,right,right+axis*9,left+axis*9],
+				[top,top,Color(color,0),Color(color,0)],[])
 		c.draw_polyline(rim,Color(color,0.35),6,true)
 		c.draw_polyline(rim,color.lightened(0.28),1.8,true)
 		for i in range(2,rim.size()-1,5):

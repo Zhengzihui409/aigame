@@ -9,6 +9,11 @@ const INK := Color("080c18")
 const BONE := Color("f0efda")
 const SOUL := Color("39ffae")
 const RED := Color("ff3d35")
+const ROWS := ["skeleton","web","spider","marrow","bone_thrall","bone_guard","archer","armored","wolf"]
+const CELL := Vector2(192,144)
+const PIVOT := Vector2(90,128)
+const RES := 1.5
+const POSES = preload("res://army/art/poses.png")
 const ALIAS := {"enemy_bone":"bone_guard","enemy_armor":"armored",
 	"enemy_archer":"archer","enemy_wolf":"wolf"}
 # Height on the road, then local art bounds for fitting the portrait.
@@ -20,7 +25,6 @@ const BOUNDS := {
 	"armored":Rect2(-47,-119,107,125), "wolf":Rect2(-73,-65,146,70),
 	"spider":Rect2(-68,-76,138,81)}
 var c: CanvasItem
-var flash := 0.0
 var opacity := 1.0
 
 
@@ -29,21 +33,32 @@ static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect:
 	kind = ALIAS.get(kind,kind)
 	if not BOUNDS.has(kind) or not rect.has_area():
 		return
-	var painter := new()
-	painter.c = canvas
 	var bounds: Rect2 = BOUNDS[kind]
 	var s := minf(rect.size.x/bounds.size.x,rect.size.y/bounds.size.y)*0.94
 	var face := -1 if kind in ALIAS.values() else 1
 	var scale := Vector2(face,1)*s
 	canvas.draw_set_transform(rect.get_center()-bounds.get_center()*scale,0,scale)
-	painter._body(kind,organs,0,0)
+	_pose(canvas, kind, organs, 0, 0, 0)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 
+static func _pose(canvas: CanvasItem, kind: String, organs: Array, step: float, reach: float, hurt: float) -> void:
+	var key := kind
+	if kind == "skeleton" and "web_silk" in organs:
+		key = "web"
+	elif kind == "spider" and "bone_marrow" in organs:
+		key = "marrow"
+	# Quantize only the limbs. Feet, recoil, tilt, impact and gait phase remain continuous.
+	var frame := roundi(4 + step * 4)
+	if reach > 0.115:
+		frame = 8 + clampi(roundi(reach / 0.23), 1, 5)
+	var src := Rect2(CELL * RES * Vector2(frame, ROWS.find(key)), CELL * RES)
+	var tint := Color.WHITE + Color(1.6, 1.2, 0.8, 0) * hurt * hurt
+	canvas.draw_texture_rect_region(POSES, Rect2(-PIVOT, CELL), src, tint)
+
+
 func _color(color: Color) -> Color:
-	var shaded := color.lerp(Color("fff2d8"),flash)
-	shaded.a = color.a*opacity
-	return shaded
+	return Color(color, color.a * opacity)
 
 
 func _shape(coords: Array, color: Color, border := 0.0, offset := Vector2.ZERO) -> void:
@@ -151,8 +166,7 @@ func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int
 	if kind in ["spider","wolf"]:
 		lean *= 0.65
 	c.draw_set_transform(origin,facing*lean,Vector2(facing,1)*scale*stretch)
-	flash = hurt*hurt*0.58
-	_body(kind,u.organs,step,reach)
+	_pose(c,kind,u.organs,step,reach,hurt)
 	c.draw_set_transform(Vector2.ZERO)
 	if u.root_until > tick:
 		c.draw_texture_rect(WEB,Rect2(feet-Vector2(38,62),Vector2(76,72)),false)
