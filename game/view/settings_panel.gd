@@ -12,9 +12,10 @@ var prefs: Dictionary
 func back() -> void:
 	if not confirming.is_empty():
 		confirming = ""
+	elif about:
+		about = false
 	else:
 		opened = false
-		about = false
 
 func action(id: String, night) -> void:
 	var ui = night.hud
@@ -24,7 +25,10 @@ func action(id: String, night) -> void:
 			prefs = night.settings.values
 			opened = true
 			ui.confirm_restart = false
-		"close_settings","cancel_clear": back()
+		"close_settings":
+			about = false
+			opened = false
+		"cancel_clear": back()
 		"general","about": about = id=="about"
 		"reset_guide","clear","reset_profile":
 			if id=="clear" and (not night.store or (night.saved.is_empty() and not night.sim.paused)):

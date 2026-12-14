@@ -34,7 +34,11 @@ func _init() -> void:
 
 func _draw() -> void:
 	if not _attached.is_empty():
-		Mark.seam(self,Vector2(0,-17),36,_double_seam)
+		# Local coordinates follow the ground pivot, facing and impact scale.
+		if _is_ally_spider:
+			Mark.seam(self,Vector2(0,-6),42,_double_seam)
+		else:
+			Mark.seam(self,Vector2(0,-17),36,_double_seam)
 
 func _part(tex: Texture2D, side: float, behind:=false) -> Sprite2D:
 	var part := Sprite2D.new()

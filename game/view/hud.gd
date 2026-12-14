@@ -583,8 +583,11 @@ func _pause_panel() -> void:
 		_words(flash,0,254,22,GOLD)
 	else:
 		_words("可以继续下令，恢复时间后生效",0,254,22,BONE)
-	_plate(boxes.restart,Color("#27384c"),Color("#88a7b2"))
-	_words("确认重开" if confirm_restart else "重开全局",-131,322,26,RED if confirm_restart else BONE,FACE)
+	if confirm_restart:
+		_plate(boxes.restart,Color("#27384c"),RED)
+		_words("确认重开",-131,322,26,RED,FACE)
+	else:
+		_secondary("restart","重开全局",26)
 	_primary("resume","继续",27)
 	_secondary("home","保存并返回")
 	_secondary("settings","设置")
