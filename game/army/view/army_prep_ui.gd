@@ -1,4 +1,5 @@
 extends RefCounted
+const Actors = preload("res://army/view/army_actors.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
@@ -247,7 +248,7 @@ func _scout(u, x: float) -> void:
 	for lane in 2:
 		var y := 316 + lane * 142
 		var color: Color = u.GOLD if lane == 0 else u.RED
-		u.icon("bone_guard" if lane == 0 else "wolf", Vector2(x - 125, y + 10), 62)
+		Actors.draw_portrait(u, "bone_guard" if lane == 0 else "wolf", [], Rect2(x - 164, y - 24, 76, 70))
 		u.label("上路 · 先压" if lane == 0 else "下路 · 突袭", x + 12, y, 22, color, true)
 		u.label("骨兵、重甲与弓手牵制" if lane == 0 else "32 秒起疾狼高速突袭", x + 14, y + 35, 18, u.CREAM)
 		var bins := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -274,7 +275,8 @@ func _plan(u, x: float) -> void:
 			if row.lane == lane:
 				u.panel(Rect2(cx - 156, y - 19, 312, 38), u.INK, u.EDGE)
 				u.label("%02d 秒" % (row.plan_tick * C.STEP), cx - 100, y)
-				u.label(Units.DEFS[row.kind].name, cx, y)
+				Actors.draw_portrait(u, row.kind, [], Rect2(cx - 62, y - 18, 42, 36))
+				u.label(Units.DEFS[row.kind].name, cx + 18, y)
 				u.label("× %d" % row.count, cx + 105, y, 19, u.GOLD)
 				y += 43
 	u.button("close", Rect2(x - 132, 594, 264, 51), "返回整备", "gold", 21)

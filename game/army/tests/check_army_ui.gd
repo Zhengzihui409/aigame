@@ -48,9 +48,7 @@ func shot(title: String) -> void:
 
 
 func point(route: int, x: float) -> Vector2:
-	if u.stage:
-		return u.stage.world_to_screen(Vector2(x, C.LANE_Y[route]))
-	return Vector2(112 + x * (u.width - 160) / C.MAP_WIDTH, C.LANE_Y[route])
+	return u.stage.world_to_screen(Vector2(x, C.LANE_Y[route]))
 
 
 func tap(p: Vector2, touch := false) -> void:
@@ -175,6 +173,19 @@ func exercise() -> void:
 	await click("command/ATTACK")
 	await advance(12)
 	await shot("05-command")
+	check(not u.stage._overlay.show_world_bars, "no duplicate health bars")
+	await click("help", true)
+	var before_help := u.battle.state_hash()
+	await advance(1)
+	await tap(Vector2(screen / 2.0, 200), true)
+	check(u.hud.legend and u.battle.paused and not u.regions.has("transfer") and
+		before_help == u.battle.state_hash(), "modal blocks commands and clock")
+	await shot("11-legend")
+	await tap(Vector2(35, 250), true)
+	check(not u.hud.legend and not u.battle.paused, "outside restores clock")
+	await click("help")
+	await click("help")
+	check(not u.hud.legend and not u.battle.paused, "toggle legend")
 	await click("transfer")
 	await shot("06-transfer")
 	await click("cancel")
@@ -184,6 +195,9 @@ func exercise() -> void:
 	root.push_input(motion, true)
 	check(u.battle.preview_summon("s1", 0, 275).ok, "midpoint available")
 	await shot("07-summon")
+	await click("help")
+	await click("dismiss")
+	check(u.hud.summon == "s1" and not u.battle.paused, "keep summons after reading")
 	await tap(point(1, 870))
 	check(u.view.reserved == 0 and u.hud.mode == "summon", "invalid target")
 	await tap(Vector2(screen * 0.75, 350))
@@ -195,6 +209,10 @@ func exercise() -> void:
 	check(u.battle.paused and u.hud.menu, "pause")
 	await shot("08-pause")
 	await click("observe")
+	await click("help")
+	u.back()
+	await frame()
+	check(not u.hud.legend and u.battle.paused and not u.hud.menu, "back preserves manual pause")
 	await click("transfer")
 	check(not u.regions["resume"].intersects(u.regions["ratio/all"]), "paused transfer clear of resume")
 	await click("cancel")
@@ -207,9 +225,11 @@ func exercise() -> void:
 	await click("summon/p2")
 	await tap(point(1, 165))
 	check(u.view.reserved == 20, "paused reservation")
+	await shot("12-instant")
+	await click("help")
 	u.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 	await frame()
-	check(u.hud.menu, "background")
+	check(u.hud.menu and not u.hud.legend, "background replaces legend")
 	var digest := u.battle.state_hash()
 	u.free()
 	await mount()
@@ -253,6 +273,8 @@ func exercise() -> void:
 	check(u.view.summary.recycle.has("received"), "receipt")
 	if u.stage:
 		var digest_after := u.battle.state_hash()
+		u._process(0.42)
+		await shot("13-recycle")
 		await click("skip")
 		check(u.battle.state_hash() == digest_after, "skip without new settlement")
 	await shot("09-result")

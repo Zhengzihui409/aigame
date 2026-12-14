@@ -1,4 +1,5 @@
 extends RefCounted
+const Actors = preload("res://army/view/army_actors.gd")
 const C = preload("res://army/data/config.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const Units = preload("res://army/data/units.gd")
@@ -23,6 +24,13 @@ var lane := -1
 var mode := ""
 var summon := ""
 var menu := false
+var legend := false
+var was_paused := false
+
+
+func close_legend(battle: Battle) -> void:
+	legend = false
+	battle.paused = was_paused
 
 
 func cancel() -> void:
@@ -42,12 +50,21 @@ func overlay(u) -> Dictionary:
 
 func act(u, key: String, pos: Vector2) -> void:
 	var b: Battle = u.battle
+	if legend:
+		if key in ["help", "ground", "dismiss"]:
+			close_legend(b)
+		return
 	var parts := key.split("/")
 	var id := parts[1] if parts.size() > 1 else ""
 	if lane < 0 and parts[0] in ["command", "flag", "transfer"]:
 		u.tell("点路线徽章或切换上、下路后指挥")
 		return
 	match parts[0]:
+		"help":
+			was_paused = b.paused
+			b.paused = true
+			legend = true
+			u.message_time = 0
 		"speed": u.speed = 3 - u.speed
 		"pause":
 			cancel()
@@ -104,7 +121,7 @@ func act(u, key: String, pos: Vector2) -> void:
 			elif mode == "summon":
 				var p := b.issue_summon(summon, target, x)
 				if p.ok:
-					u.tell("%s增援 · 预留 %d 灵 · 引导 %.1f 秒" % [u.LANES[target], p.cost, p.channel_ticks * C.STEP])
+					u.message_time = 0
 					cancel()
 				else:
 					u.tell(p.reason)
@@ -130,10 +147,12 @@ func draw(u) -> void:
 		_transfer(u)
 	elif mode != "":
 		_guidance(u)
-	elif not menu and u.message_time <= 0 and u.finger < 0:
+	elif not menu and not legend and u.message_time <= 0 and u.finger < 0:
 		_hover(u, v)
 	if menu:
 		_pause(u)
+	elif legend:
+		_legend(u)
 
 
 func _hover(u, v: Dictionary) -> void:
@@ -303,9 +322,9 @@ func _top(u, v: Dictionary, w: float) -> void:
 	u.label("雾谷 · 普通波" if v.window_open else "尾段清场", 76, 20, 19, RIM, true)
 	u.label("%02d:%02d / 01:00" % [floori(secs / 60.0), secs % 60], 76, 48)
 	_bar(u, 156, 171, "城门", v.city.gate_hp, C.GATE_HP, FLAME)
-	_bar(u, w - 390, 183, "敌大营", v.camp_hp, C.CAMP_HP, CRIMSON)
+	_bar(u, w - 441, 171, "敌大营", v.camp_hp, C.CAMP_HP, CRIMSON)
 	var fire := Vector2(363,36)
-	var skull := Vector2(w - 427,36)
+	var skull := Vector2(w - 478,36)
 	for p in [fire, skull]:
 		var tint := FLAME if p == fire else CRIMSON
 		u.glow(p, 86, Color(tint,0.36))
@@ -315,10 +334,10 @@ func _top(u, v: Dictionary, w: float) -> void:
 	u.icon("soul", fire, 36)
 	_mark(u, skull, "skull", CRIMSON, 0.95)
 	_fronts(u, v, fire.x + 62, skull.x - 37)
-	for i in 3:
-		var key: String = ["speed","pause","mute"][i]
-		var r := Rect2(w - 194 + i * 63, 10, 56, 51)
-		var active: bool = [u.speed == 2,v.paused,u.sound.muted][i]
+	for i in 4:
+		var key: String = ["speed","pause","mute","help"][i]
+		var r := Rect2(w - 257 + i * 63, 10, 56, 51)
+		var active: bool = [u.speed == 2,v.paused,u.sound.muted,legend][i]
 		var tint: Color = CYAN if active else RIM
 		u.regions[key] = r
 		_plate(u, r, SLATE.lightened(0.09) if r.has_point(u.pointer) else SLATE, tint)
@@ -326,6 +345,8 @@ func _top(u, v: Dictionary, w: float) -> void:
 			u.label("%d×" % u.speed, r.get_center().x, 35, 22, tint)
 		elif i == 1:
 			_mark(u,r.get_center(),"menu" if v.paused else "pause",tint)
+		elif i == 3:
+			u.label("?", r.get_center().x, 35, 26, tint, true)
 		else:
 			_mark(u,r.get_center(),"silent" if active else "mute",tint)
 	if v.paused and not menu:
@@ -424,7 +445,7 @@ func _card(u, v: Dictionary, r: Rect2, i: int) -> void:
 		_plate(u, r, BLACK, STEEL, 14)
 		u.icon("tower", Vector2(x+51,650),76)
 		u.draw_rect(Rect2(x+10,609,86,82),Color("050a12a9"))
-		u.label("%d 号营 · 空营" % (i+1), r.get_center().x+35,650,20,u.MUTED,true)
+		u.label("空营", r.get_center().x+35,650,20,u.MUTED,true)
 		return
 	var card: Dictionary = b.card
 	var selected: bool = summon == card.id
@@ -441,19 +462,17 @@ func _card(u, v: Dictionary, r: Rect2, i: int) -> void:
 	_plate(u, r, fill, border, 12)
 	if selected:
 		_plate(u,r.grow(-4),fill,RIM,9)
-	u.face(card,x+51,650,86)
-	var left := x + 100
-	u.label(card.name,left,616,22,u.CREAM,true,true)
-	u.label("%d 营 · %s" % [i+1,u.LANES[b.lane]],left,648,18,u.MUTED,false,true)
-	var jewel := Vector2(end-32,631)
+	var portrait := Rect2(x + 14, 600, r.size.x * 0.55, 88)
+	u.glow(portrait.get_center(), 142, Color(tint, 0.22))
+	Actors.draw_portrait(u, card.kind, card.organs, portrait)
+	var center := Vector2(end - r.size.x * 0.23, 642)
 	var fee: Color = CYAN if ready else u.RED
-	u.glow(jewel,76,Color(fee,0.52))
-	_gem(u,jewel,25,fee)
-	u.diamond(jewel,20,Color("0b1a2b"))
-	u.label(str(card.cost),jewel.x,jewel.y,20,fee)
+	_gem(u, center, 32, fee)
+	u.diamond(center, 27, Color("0b1a2b"))
+	u.label(str(card.cost), center.x, center.y, 23, fee)
+	var left := x + 15
 	var ticks: int = maxi(0,b.next_tick - v.tick)
 	var auto: bool = v.window_open and b.next_tick < v.wave.time_limit
-	u.label("下批 %.1f 秒" % (ticks * C.STEP) if auto else "已停产",left,674,18,u.ICE if auto else u.MUTED,false,true)
 	var length := end - left - 14
 	u.draw_rect(Rect2(left,689,length,9),BLACK)
 	if auto:
@@ -525,19 +544,61 @@ func _transfer(u) -> void:
 
 
 func _guidance(u) -> void:
-	var mid: float = u.width / 2
-	var hint := "点%s己控区插旗并驻守 · 点空白取消" % u.LANES[maxi(0, lane)]
-	if mode == "summon":
-		hint = "点击上下路己方控制区召唤 · 城门即时 / 中段 2s / 远端 4s · 点空白取消"
-	u.panel(Rect2(mid - 424, 82, 848, 46), u.INK, u.EDGE)
-	u.label(hint, mid - 45, 105, 18, u.ICE)
-	u.button("cancel", Rect2(mid + 333, 84, 88, 42), "取消")
-	var target: int = u.pick(u.pointer)
-	if mode == "summon" and target >= 0:
-		var p: Dictionary = u.battle.preview_summon(summon, target, u.world_x(u.pointer))
-		var info: String = "%s · %d 灵 · 引导 %.1fs · 预计 %.1fs 接敌 · 失控全退" % [u.LANES[target], p.cost, p.channel_ticks * C.STEP, p.eta_sec] if p.ok else p.reason
-		u.panel(Rect2(mid - 288, 527, 576, 47), u.INK, u.EDGE)
-		u.label(info, mid, 550, 18, u.CREAM if p.ok else u.RED)
+	var hint: String = "控区落点" if mode == "summon" else u.LANES[lane] + "插旗"
+	u.button("cancel", Rect2(u.width / 2 - 85, 81, 170, 42), hint + " · 取消", "ice")
+
+
+func _legend(u) -> void:
+	var x: float = u.width / 2
+	var help: Rect2 = u.regions.help
+	u.regions.clear()
+	u.draw_rect(Rect2(0, 0, u.width, 720), Color("030916c9"))
+	u.regions.help = help
+	_plate(u, help, SLATE, RIM)
+	u.label("?", help.get_center().x, 35, 26, RIM, true)
+	var panel := Rect2(x - 411, 69, 822, 582)
+	u.panel(panel, Color("0c1b2dfc"), RIM, true)
+	u.label("战场图例与机制速查", x, 117, 29, RIM, true)
+	var rows := [
+		["控制区", "近门即时 · 中段 2 秒 · 远端 4 秒。引导中失控会退灵。"],
+		["生命与衰败", "亮绿是余血，暗绿可治疗，紫纹是衰败损失的上限。"],
+		["封锁兵营", "攻击敌兵营可推迟该路出兵，每路累计最多 12 秒。"],
+		["跨路调兵", "选路后调走三分之一、半数或全部可调兵，到达后听新令。"],
+		["普通波", "攻破敌大营，或守住城门满 60 秒并清掉余敌。"],
+	]
+	for i in rows.size():
+		var p := Vector2(x - 339, 178 + i * 69)
+		u.draw_line(Vector2(x - 372, p.y - 34), Vector2(x + 372, p.y - 34), STEEL)
+		match i:
+			0:
+				for j in 3:
+					_gem(u, p + Vector2(22 * (j - 1), 0), 9, [Color("7de9b6"), CYAN, Color("4884ff")][j])
+			1:
+				for j in 3:
+					u.draw_rect(Rect2(p.x - 33 + 22 * j, p.y - 6, 22, 12),
+						[Color("49f2be"), Color("12504e"), Color("59376e")][j])
+				for j in 4:
+					u.draw_line(p + Vector2(11 + 5*j, 5), p + Vector2(15 + 5*j, -5), Color("b088cc"), 2)
+			2:
+				for j in range(-2, 3):
+					u.draw_set_transform(p + Vector2(12*j, 0), 0.0, Vector2(1, 0.5 if j%2 else 0.9))
+					u.draw_arc(Vector2.ZERO, 9, 0, TAU, 24, CYAN if j%2 else RIM, 3, true)
+				u.draw_set_transform(Vector2.ZERO)
+			3: _mark(u, p, "transfer", CYAN)
+			4:
+				_mark(u, p + Vector2(-17, 0), Battle.ATTACK, RIM, 0.78)
+				_mark(u, p + Vector2(17, 0), Battle.HOLD, CYAN, 0.78)
+		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
+		u.label(rows[i][1], x - 165, p.y, 17, u.CREAM, false, true)
+	var cards := []
+	for slot in u.view.city.barracks:
+		if slot.card:
+			var c: Dictionary = slot.card
+			cards.append("%s · %s  %d只 / %.1f秒" % [u.LANES[slot.lane], c.name, c.batch, c.interval_sec])
+	u.label("菱形为召唤费用，蓝条为自动出兵进度", x, 509, 17, u.MUTED)
+	u.label("      ".join(cards), x, 541, 19, u.ICE)
+	u.button("dismiss", Rect2(x - 112, 575, 224, 50), "返回战场", "gold", 20)
+	u.regions["legend_panel"] = panel
 
 
 func _pause(u) -> void:
@@ -578,7 +639,7 @@ func result(u) -> void:
 		var b: Dictionary = v.city.barracks[i]
 		var cx := x - 81 + 162 * i
 		if b.card:
-			u.face(b.card, cx, 337, 112)
+			Actors.draw_portrait(u, b.card.kind, b.card.organs, Rect2(cx - 74, 267, 148, 140))
 		u.label(b.card.name if b.card else "空营", cx, 434, 20, u.CREAM, true)
 		u.label("%d 营 · %s" % [i + 1, u.LANES[b.lane]], cx, 469, 18, u.MUTED)
 	u.label("出兵 %d 只 · 消耗 %d 灵" % [total, s.mana_spent], x, 514, 19, u.ICE)

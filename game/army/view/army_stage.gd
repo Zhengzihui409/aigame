@@ -694,7 +694,9 @@ func _hover() -> void:
 		_seal(p,SEA if preview.ok else RED,0)
 		var caption := "×"
 		if preview.ok:
-			caption = "即时" if preview.channel_ticks == 0 else "%ds" % (preview.channel_ticks*C.STEP)
+			caption = "%d灵 · %.1fs" % [preview.cost, preview.channel_ticks*C.STEP]
+			if not _overlay.get("hide_text",false):
+				_gem(_field,p-Vector2(56,45),7,SEA)
 		_label(p-Vector2(0,45),caption,SEA if preview.ok else RED)
 	elif _overlay.get("hold_flag_mode",false):
 		var ok: bool = pos.x >= C.DROP_MIN and pos.x <= _state.lanes[lane].control_x

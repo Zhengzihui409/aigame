@@ -6,18 +6,15 @@ const Store = preload("res://army/sim/army_store.gd")
 const PrepUI = preload("res://army/view/army_prep_ui.gd")
 const Hud = preload("res://army/view/army_hud.gd")
 const Sound = preload("res://army/view/army_sound.gd")
-const STAGE_PATH := "res://army/view/army_stage.gd"
+const Stage = preload("res://army/view/army_stage.gd")
+const Actors = preload("res://army/view/army_actors.gd")
 const RECYCLE_SECONDS := 1.8
 const SANS = preload("res://art/type/watch-sans.otf")
 const SERIF = preload("res://art/type/watch-serif.otf")
-const CARDS = preload("res://art/cards/soul_cards.png")
 const VALLEY = preload("res://art/valley.svg")
 const HALO = preload("res://art/halo.svg")
 const ICONS := {
-	"skeleton": preload("res://art/units/guard.svg"), "spider": preload("res://art/units/spider.svg"),
-	"bone_guard": preload("res://art/units/bone.svg"), "wolf": preload("res://art/units/hound.svg"),
-	"armored": preload("res://art/units/iron.svg"), "archer": preload("res://art/units/raven.svg"),
-	"bone_thrall": preload("res://art/units/bone.svg"), "web_silk": preload("res://art/units/silk.svg"),
+	"web_silk": preload("res://art/units/silk.svg"),
 	"bone_marrow": preload("res://art/units/bone.svg"), "tower": preload("res://art/units/watchtower.svg"),
 	"gold": preload("res://art/units/mint.svg"), "soul": preload("res://art/ember.svg"),
 	"flag": preload("res://art/units/mantle.svg"), "shield": preload("res://art/units/aegis.svg"),
@@ -39,7 +36,8 @@ var view := {}
 var workshop := PrepUI.new()
 var hud := Hud.new()
 var sound := Sound.new()
-var stage
+var stage := Stage.new()
+var next_sample_ms := 0
 var bound_battle: Battle
 var width := 1280.0
 var slot := "run"
@@ -58,10 +56,8 @@ var recycle_time := 0.0
 
 func _ready() -> void:
 	add_child(sound)
-	if ResourceLoader.exists(STAGE_PATH):
-		stage = load(STAGE_PATH).new()
-		add_child(stage)
-		stage.show_behind_parent = true
+	add_child(stage)
+	stage.show_behind_parent = true
 	get_viewport().size_changed.connect(_resize)
 	_resize()
 	var saved := Store.load_run(slot)
@@ -79,12 +75,19 @@ func _ready() -> void:
 	elif saved.reason != "missing":
 		tell("存档无法读取，已保留原档")
 	refresh()
+	_trace("ready")
+
+
+func _trace(action: String) -> void:
+	if OS.is_debug_build() and OS.has_feature("android"):
+		print("ARMY_UI action=%s phase=%d tick=%d paused=%s legend=%s mode=%s result=%s" % [
+			action, phase, view.get("tick", 0), phase == BATTLE and battle.paused,
+			hud.legend, hud.mode, view.get("result", "")])
 
 
 func _resize() -> void:
 	width = get_viewport_rect().size.x
-	if stage:
-		stage.set_viewport_size(get_viewport_rect().size)
+	stage.set_viewport_size(get_viewport_rect().size)
 	regions.clear()
 	queue_redraw()
 
@@ -112,27 +115,27 @@ func transition(next: int, reset := false) -> void:
 	message_time = 0
 	if phase == BATTLE:
 		battle = Battle.new(prep)
+		next_sample_ms = Time.get_ticks_msec() + 1000
 		sound.play("start")
 	elif phase == RESULT:
-		if stage and battle.battle_summary().result != Battle.DEFEAT:
+		if battle.battle_summary().result != Battle.DEFEAT:
 			recycle_time = RECYCLE_SECONDS
 		sound.play("lose" if battle.battle_summary().result == Battle.DEFEAT else "win")
 	refresh()
 	save_run()
+	_trace("transition")
 
 
 func refresh(sync_stage := true) -> void:
-	if stage:
-		stage.visible = phase == BATTLE or recycle_time > 0
+	stage.visible = phase == BATTLE or recycle_time > 0
 	if phase != PREP:
 		view = battle.ui_state()
-		if stage:
-			if battle != bound_battle:
-				bound_battle = battle
-				stage.bind(battle)
-			if sync_stage:
-				stage.tick_visual(0.0, battle.paused)
-			stage.set_overlay(hud.overlay(self))
+		if battle != bound_battle:
+			bound_battle = battle
+			stage.bind(battle)
+		if sync_stage:
+			stage.tick_visual(0.0, battle.paused)
+		stage.set_overlay(hud.overlay(self))
 	queue_redraw()
 
 
@@ -142,9 +145,11 @@ func interrupt() -> void:
 	if phase == BATTLE:
 		battle.paused = true
 		hud.menu = true
+		hud.legend = false
 		hud.cancel()
 		regions.clear()
 		refresh()
+		_trace("background")
 	save_run()
 
 
@@ -164,7 +169,9 @@ func _notification(what: int) -> void:
 
 func back() -> void:
 	if phase == BATTLE:
-		if hud.menu:
+		if hud.legend:
+			hud.close_legend(battle)
+		elif hud.menu:
 			hud.menu = false
 		elif hud.mode != "" or hud.lane >= 0:
 			hud.cancel()
@@ -180,6 +187,7 @@ func back() -> void:
 		get_tree().quit()
 	regions.clear()
 	refresh()
+	_trace("back")
 
 
 func _process(delta: float) -> void:
@@ -189,6 +197,7 @@ func _process(delta: float) -> void:
 		if recycle_time == 0:
 			regions.clear()
 			refresh()
+			_trace("receipt")
 		return
 	if message_time > 0:
 		message_time -= delta
@@ -196,6 +205,10 @@ func _process(delta: float) -> void:
 			queue_redraw()
 	if phase != BATTLE or battle.paused:
 		return
+	if OS.is_debug_build() and OS.has_feature("android") and Time.get_ticks_msec() >= next_sample_ms:
+		next_sample_ms = Time.get_ticks_msec() + 1000
+		print("ARMY_PERF tick=%d fps=%d draws=%d" % [view.tick, Engine.get_frames_per_second(),
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
 	accumulator += delta * speed
 	var events := []
 	var stepped := false
@@ -203,8 +216,7 @@ func _process(delta: float) -> void:
 		accumulator -= C.STEP
 		stepped = true
 		var batch := battle.step()
-		if stage:
-			stage.consume_events(batch)
+		stage.consume_events(batch)
 		events.append_array(batch)
 		for event in batch:
 			if event.type == "summon_cancel":
@@ -216,23 +228,15 @@ func _process(delta: float) -> void:
 	if stepped:
 		sound.consume(events)
 		refresh(false)
-	if stage:
-		stage.tick_visual(delta * speed, battle.paused)
+	stage.tick_visual(delta * speed, battle.paused)
 
 
 func pick(pos: Vector2) -> int:
-	if stage:
-		return stage.pick_lane(pos)
-	for i in 2:
-		if absf(pos.y - C.LANE_Y[i]) < 68:
-			return i
-	return -1
+	return stage.pick_lane(pos)
 
 
 func world_x(pos: Vector2) -> float:
-	if stage:
-		return stage.screen_to_world(pos).x
-	return (pos.x - 112) * C.MAP_WIDTH / (width - 160)
+	return stage.screen_to_world(pos).x
 
 
 func hit(pos: Vector2) -> String:
@@ -252,7 +256,7 @@ func _input(e: InputEvent) -> void:
 		if e is InputEventScreenDrag and e.index != finger:
 			return
 		pointer = e.position
-		if phase == BATTLE and hud.mode != "" and stage:
+		if phase == BATTLE and hud.mode != "":
 			stage.set_overlay(hud.overlay(self))
 		queue_redraw()
 		return
@@ -267,7 +271,7 @@ func _input(e: InputEvent) -> void:
 		origin = e.position
 		pointer = origin
 		pressed = hit(origin)
-		if stage and phase == BATTLE and hud.mode != "":
+		if phase == BATTLE and hud.mode != "":
 			stage.set_overlay(hud.overlay(self))
 		queue_redraw()
 	elif not e.pressed and finger == id:
@@ -303,6 +307,7 @@ func activate(action: String, pos: Vector2) -> void:
 					save_run()
 	regions.clear()
 	refresh()
+	_trace(action)
 
 
 func tell(s: String) -> void:
@@ -318,15 +323,12 @@ func _draw() -> void:
 		label("灵魂回收 · 入账 %d 灵" % view.summary.recycle.received, width / 2 - 75, 653, 22, ICE, true)
 		button("skip", Rect2(width / 2 + 70, 630, 135, 46), "查看复盘")
 		return
-	if phase != BATTLE or not stage:
+	if phase != BATTLE:
 		draw_texture_rect(VALLEY, Rect2(0, 0, width, 720), false)
 		draw_rect(Rect2(0, 0, width, 720), Color("061327a6"))
 	match phase:
 		PREP: workshop.draw(self)
-		BATTLE:
-			if not stage:
-				_debug_field()
-			hud.draw(self)
+		BATTLE: hud.draw(self)
 		RESULT: hud.result(self)
 	if message_time > 0 and not (phase == BATTLE and hud.mode == "summon" and pick(pointer) >= 0):
 		var y := 546 if phase == BATTLE and not hud.menu else 95
@@ -406,54 +408,8 @@ func glow(p: Vector2, span: float, color: Color) -> void:
 	draw_texture_rect(HALO, Rect2(p - Vector2.ONE * span / 2, Vector2.ONE * span), false, color)
 
 
-func sprite(index: int, r: Rect2) -> void:
-	var src := Vector2(index % 8, floori(index / 8.0)) * Vector2(210, 270) + Vector2(6, 6)
-	draw_texture_rect_region(CARDS, r, Rect2(src, Vector2(198, 258)))
-
-
 func face(card: Dictionary, x: float, y: float, w: float) -> void:
-	var r := Rect2(x - w / 2, y - w * 0.65, w, w * 1.3)
-	var fused: bool = card.organs.size() > 1
-	var index := 1 if card.kind == "skeleton" else 3
-	glow(r.get_center(), w * 2, Color(ICE, 0.25 if fused else 0.12))
-	sprite(index + (15 if fused else 0), r)
-	if fused:
-		if card.kind == "skeleton":
-			sprite(45, r)
-		sprite(47, r)
-		icon(card.organs[1], Vector2(x + w * 0.31, y - w * 0.38), w * 0.36)
-	icon(card.kind, Vector2(x, y + w * 0.43), w * 0.34)
-
-
-func _debug_field() -> void:
-	var scale_x := (width - 160) / C.MAP_WIDTH
-	var bridge := 112 + 500 * scale_x
-	panel(Rect2(bridge - 44, 245, 88, 210), Color("293953"), EDGE, true)
-	for i in 2:
-		var y: float = C.LANE_Y[i]
-		var line: Dictionary = view.lanes[i]
-		panel(Rect2(112, y - 66, width - 160, 132), Color("122537cb"), EDGE, true)
-		if hud.mode == "summon" or (hud.mode == "flag" and hud.lane == i):
-			var valid := Rect2(112 + C.DROP_MIN * scale_x, y - 56, (line.control_x - C.DROP_MIN) * scale_x, 112)
-			draw_rect(valid, Color("5dc4df45"))
-			draw_rect(valid, ICE, false, 2)
-			for x in range(int(valid.end.x), int(width - 110), 17):
-				draw_line(Vector2(x, y + 52), Vector2(x + 48, y - 52), Color("f998932a"), 3)
-			if pick(pointer) == i:
-				draw_arc(pointer, 28, 0, TAU, 40, ICE if valid.has_point(pointer) else RED, 3)
-		if line.command == Battle.HOLD:
-			icon("flag", Vector2(112 + line.hold_x * scale_x, y - 36), 52)
-		if line.post_hp > 0:
-			icon("tower", Vector2(112 + C.BARRACKS_X * scale_x, y), 85)
-		label("敌营 %d" % line.post_hp, 112 + C.BARRACKS_X * scale_x, y + 45, 18, RED)
-	for x in [C.GATE_X, C.CAMP_X]:
-		var center := Vector2(112 + x * scale_x, 350)
-		glow(center, 210, Color(ICE if x == C.GATE_X else RED, 0.4))
-		icon("tower", center, 116)
-		label("城门" if x == C.GATE_X else "大营", center.x, 405)
-	for unit in view.units:
-		var p := Vector2(112 + unit.x * scale_x, unit.y + (unit.y - C.LANE_Y[unit.lane]) * (1.3 if unit.to_lane < 0 else 0.0))
-		var tint := RED if unit.enemy else ICE
-		draw_circle(p, 17, INK)
-		icon(unit.kind, p, 42)
-		draw_rect(Rect2(p.x - 16, p.y - 22, 32 * float(unit.hp) / unit.initial_max_hp, 3), tint)
+	var size := Vector2(w, w * 1.18)
+	var center := Vector2(x, y)
+	glow(center, w * 1.8, Color(ICE, 0.32 if card.organs.size() > 1 else 0.16))
+	Actors.draw_portrait(self, card.kind, card.organs, Rect2(center - size / 2, size))
