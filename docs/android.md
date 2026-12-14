@@ -20,6 +20,7 @@ $entry = Get-Content -LiteralPath .\.env.local | Where-Object { $_ -like 'AIGAME
 if (-not $entry) { throw 'Missing AIGAME_TOOLS_ROOT' }
 $toolsRoot = ($entry -split '=', 2)[1]
 $Godot = Join-Path $toolsRoot 'Godot-4.8\Godot_v4.8-stable_win64_console.exe'
+$python = ((Get-Content .env.local | Where-Object { $_ -like 'AIGAME_PYTHON=*' }) -split '=', 2)[1]
 & $Godot --version
 & (Join-Path $toolsRoot 'Verify-Android.ps1')
 ```
@@ -29,18 +30,35 @@ $Godot = Join-Path $toolsRoot 'Godot-4.8\Godot_v4.8-stable_win64_console.exe'
 ## 验证顺序
 
 - 用控制台版本查询引擎版本，确认 JDK、ADB 与 SDK 组件可用。通过不依赖游戏的测试工程验证编辑器导入、脚本执行、命令行导出、APK 包信息和签名。记录实际结果及遗漏项。
-- 正式工程创建后再运行下列命令。先在 `game/` 配好名为 `Android` 的导出预设，使用调试密钥，确保输出目录在项目导入范围之外。下例假定当前目录为仓库根目录且 `$Godot` 指向控制台程序。
+- 正式工程位于 `game/`，已配置名为 `Android` 的调试导出预设。下例假定当前目录为仓库根目录且 `$Godot` 指向控制台程序。
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\build | Out-Null
 & $Godot --headless --path .\game --import
 if ($LASTEXITCODE -ne 0) { throw 'Import failed' }
-& $Godot --headless --path .\game --export-debug Android "$PWD\build\aigame-debug.apk"
+& $Godot --headless --path .\game --export-debug Android "$PWD\build\nightwatch-v0.1-debug.apk"
 if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
 ```
 
 - 开发版 APK 勾选 `x86_64` 供本机 Android 模拟器使用，可同时包含 `arm64-v8a`。只含 ARM64 的包不能作为本机 x86_64 模拟器的可靠测试基线。发布架构单独确定。
 - 完整版前，先在电脑模拟器验收。不要给用户手机安装测试包，也不要求用户提供手机下载反馈。完整版后再按[技术分册](architecture.md)单列触感、兼容和性能的真机测试。
+
+## V0.1 游戏回归
+
+下例在专用模拟器上重启并测试游戏，保留应用数据。先完成所有 Godot 导入、导出和干净副本检查，再启动或核对模拟器。Godot 的编辑器进程退出时可能重启 ADB，已观察到并行导入会令测试脚本暂时找不到模拟器。若遇到该情况，等目标恢复为 `device`，重新核对 AVD 名再运行脚本。需 Python 3.11+，仅用标准库。
+
+```powershell
+& (Join-Path $toolsRoot 'Start-Emulator.ps1')
+$adb = Join-Path $toolsRoot 'android-sdk\platform-tools\adb.exe'
+$target = 'emulator-5580'
+$name = (& $adb -s $target emu avd name | Select-Object -First 1)
+if ("$name".Trim() -ne 'Aigame_API36') { throw 'Unexpected AVD' }
+& $adb -s $target install --no-incremental -r .\build\nightwatch-v0.1-debug.apk
+if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
+& $python tools/test_emulator.py
+```
+
+回归脚本以 1600×720 横屏为基准，真实点按开始、增援、暂停、继续、倍速、重开和震荡。比较暂停截图、失败与获胜结果、四次开局初始状态哈希。日志和截图留在 `build/avd/`。若首次运行有系统全屏提示，先处理提示后重测。若由本次测试启动该 AVD，完成全部检查后再用 `& $adb -s $target emu kill` 关闭。
 
 ## 模拟器的使用边界
 
