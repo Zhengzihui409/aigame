@@ -152,7 +152,7 @@ func _run() -> void:
 	root.add_child(night)
 	night.set_process(false)
 	night.sound.set_muted(true)
-	shot_dir = ProjectSettings.globalize_path("res://../build/avd-v0.5/desktop-"+str(int(night.view_size.x)))
+	shot_dir = ProjectSettings.globalize_path("res://../build/avd-s1/desktop-"+str(int(night.view_size.x)))
 	if visual:
 		DirAccess.make_dir_recursive_absolute(shot_dir)
 		await process_frame

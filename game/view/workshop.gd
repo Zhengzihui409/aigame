@@ -151,6 +151,11 @@ func completed(id: int) -> void:
 	_ui._layout()
 	_ui.queue_redraw()
 
+func _thumbnail(id: int, center: Vector2, width: int, selected := false) -> void:
+	var size := Vector2(width,roundf(width * 172.0 / 132.0))
+	_ui.card_face.draw_card(_ui,Rect2(center-size*.5,size),_s.kind(id),_s.trait_of(id),
+		_s.second_of(id),-1,selected,id in _s.damaged,id in _s.materials)
+
 func _tile(id: int, name: String, title: String, color: Color, chosen: bool) -> void:
 	var r: Rect2 = _ui.boxes[name]
 	var c := r.get_center()
@@ -160,7 +165,7 @@ func _tile(id: int, name: String, title: String, color: Color, chosen: bool) -> 
 		_ui._words("＋",c.x,c.y+4,44,DIM)
 		_ui._words("点选下方卡牌",c.x,c.y+54,18,DIM)
 		return
-	Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),c,82,_s.second_of(id))
+	_thumbnail(id,c,64)
 	_ui._fit(_s.card_name(id),c.x,c.y+55,24,155,PALE,_ui.FACE)
 
 func _result() -> void:
@@ -174,10 +179,10 @@ func _result() -> void:
 		var ability: String = _s.trait_of(last) if finished else _s.trait_of(base) if upgraded else preview["trait"]
 		var secondary: String = _s.second_of(last) if finished else preview["trait"] if upgraded else ""
 		Mark.image(_ui,Mark.HALO,Vector2(81,213),208,Color(Mark.color(kind),.34))
-		Mark.portrait(_ui,kind,ability,Vector2(81,211),135,secondary)
+		_ui.card_face.draw_card(_ui,Rect2(12,122,132,172),kind,ability,secondary)
 		_ui._fit(label,363,145,32,380,BODY,_ui.FACE)
 		if finished:
-			_ui._words("已合成",81,306,22,PART)
+			_ui._words("已合成",78,322,22,PART)
 			_ui._fit("驻城   " + _s.description(last,true),363,201,21,404,PALE)
 			_ui._fit("战术   " + _s.description(last,false),363,238,21,404,PALE)
 			_ui._words("已升级驻城单位" if last in _s.stationed else "已放入起手牌",363,312,23,PART)
@@ -247,10 +252,19 @@ func draw() -> void:
 		if _ui._dragging and _ui._button(_ui._cursor)==key:
 			line = BODY
 		_ui._plate(r,Color("#283342") if selected else Color("#0e2033"),line,11)
-		Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),c+Vector2(-32,-12),56,_s.second_of(id))
-		_ui._words(flag,c.x+34,c.y-10,18,line if selected else DIM)
-		_ui._fit(_s.card_name(id),c.x,c.y+29,21,141,Mark.color(_s.kind(id)),_ui.FACE)
+		_thumbnail(id,c+Vector2(-40,0),56,selected)
+		var label := _s.card_name(id)
+		var ink := Mark.color(_s.kind(id))
+		var x := c.x+30
+		_ui._words(flag,x,c.y-25,18,line if selected else DIM)
+		if label.length() <= 4:
+			_ui._fit(label,x,c.y+13,21,78,ink,_ui.FACE)
+		else:
+			# Keep the two-character ability prefixes intact on long names.
+			var split := 4 if label.length() >= 7 else 2
+			_ui._fit(label.left(split),x,c.y+4,19,78,ink,_ui.FACE)
+			_ui._fit(label.substr(split),x,c.y+27,19,78,ink,_ui.FACE)
 	if _ui._dragging and _ui.pressed.begins_with("pick:"):
 		var src: int = _ui.pressed.get_slice(":",1).to_int()
 		var fallback: Vector2 = _ui._cursor + Vector2(0,-58)
-		Mark.portrait(_ui,_s.kind(src),_s.trait_of(src),fallback,64)
+		_thumbnail(src,fallback,76,true)

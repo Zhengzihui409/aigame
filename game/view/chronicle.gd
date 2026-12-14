@@ -52,14 +52,14 @@ func draw(ui, s: Watch, compact: bool) -> void:
 		if not s.is_campaign:
 			var step: Array = TRIAL_STEPS[i]
 			ui._plate(r,PANEL,GREY)
-			Mark.portrait(ui,step[0],step[1],c+Vector2(-206,0),79)
+			ui.card_face.draw_card(ui,Rect2(c-Vector2(244,50),Vector2(76,100)),step[0],step[1])
 			ui._words(step[2],c.x+43,c.y-24,23,GOLD,ui.FACE)
 			ui._fit(step[3],c.x+43,c.y+19,20,407,TEXT)
 		elif i<s.relics.size():
 			var key := s.relics[i]
 			var row := s.relic_info(key)
 			ui._plate(r,PANEL,GREY)
-			Mark.image(ui,RUNE[key],c+Vector2(-206,0),75)
+			ui.card_face.draw_item(ui,Rect2(c-Vector2(244,50),Vector2(76,100)),RUNE[key])
 			var tag := ""
 			if key=="mutate":
 				tag = "  ·  可用" if s.can_mutate() else "  ·  已用"
@@ -90,7 +90,7 @@ func guidance(ui, s: Watch) -> void:
 		return
 	ui._words("首夜守城" if s.night==1 else "缝魂已开启",0,323,30,GOLD,ui.FACE)
 	var samples := [Cards.TOWER,Cards.GUARD,Cards.PULSE] if s.night==1 else [Cards.TOWER,Cards.SPIDER,Cards.ARMOR]
-	var titles := ["驻城 · 2 灵","战术 · 1 灵","持牌自动暂停"] if s.night==1 else ["蛛网箭塔","移动蜘蛛","修复调防"]
+	var titles := ["驻城","战术","持牌自动暂停"] if s.night==1 else ["蛛网箭塔","移动蜘蛛","修复调防"]
 	var lines := [
 		["起手两张塔，先在一侧驻城","第 3 秒回灵，再建另一侧"],
 		["守卫牌可临时增援 6 秒","箭塔牌也能齐射整条路"],
@@ -103,8 +103,12 @@ func guidance(ui, s: Watch) -> void:
 	for i in 3:
 		var x := (i-1)*387
 		ui._plate(Rect2(x-182,365,364,225),PANEL,GREY)
-		Mark.portrait(ui,samples[i],"",Vector2(x,419),79)
-		ui._words(titles[i],x,483,24,ICE,ui.FACE)
+		var ability: String = "" if s.night==1 or i==2 else samples[1-i]
+		ui.card_face.draw_card(ui,Rect2(x-33,375,66,86),samples[i],ability)
+		var has_key := s.night==1 and i<2
+		if has_key:
+			ui.card_face.price_key(ui,Vector2(x-32,483),i==0)
+		ui._words(titles[i],x+23 if has_key else x,483,24,ICE,ui.FACE)
 		ui._words(lines[i][0],x,526,20,TEXT)
 		ui._words(lines[i][1],x,560,20,SOFT)
 	ui._words(TIPS[s.night-1],0,654,22,GOLD)
@@ -136,17 +140,14 @@ func draft(ui, s: Watch, choice: String) -> void:
 		if active:
 			ui._plate(rect.grow(-5),Color("#1d3543"),Color("#ac8155"),13)
 		if picking_card:
-			Mark.portrait(ui,key,"",Vector2(x,310),86)
-		else:
-			Mark.image(ui,RUNE[key],Vector2(x,310),86)
-		if picking_card:
-			ui._words(Cards.NAMES[key],x,382,27,Mark.color(key),ui.FACE)
+			ui.card_face.draw_card(ui,Rect2(x-56,261,112,146),key,"","",-1,active)
 			var deploy := "仅限战术" if Cards.is_spell(key) else "驻 2  "+Cards.description(key,true)
-			ui._fit(deploy,x,429,20,337,TEXT)
-			ui._fit("术 1  "+Cards.description(key,false),x,467,20,337,ICE)
+			ui._fit(deploy,x,435,20,337,TEXT)
+			ui._fit("术 1  "+Cards.description(key,false),x,473,20,337,ICE)
 		else:
+			ui.card_face.draw_item(ui,Rect2(x-40,262,80,104),RUNE[key],active)
 			var row := s.relic_info(key)
-			ui._words(row.name,x,382,27,GOLD,ui.FACE)
+			ui._words(row.name,x,391,27,GOLD,ui.FACE)
 			var text: String = row.effect
 			var split := text.find("，")
 			if split < 4 or split > 15: split = 12
@@ -176,9 +177,14 @@ func recap(ui, s: Watch) -> void:
 			breaches += int(row.breaches)
 			ticks += int(row.tick)
 			interrupts += int(row.interrupts)
-		Mark.image(ui,Mark.HALO,Vector2(-357,282),237,Color(1,.64,.25,.58))
-		Mark.image(ui,Mark.FIRE,Vector2(-357,265),133)
-		ui._words("五夜守成",-356,396,49,GOLD,ui.FACE)
+		var constructs: Array[int] = []
+		for id in s.cards:
+			if not s.trait_of(id).is_empty():
+				constructs.append(id)
+		_lineup(ui,s,constructs)
+		Mark.image(ui,Mark.HALO,Vector2(-477,396),116,Color(1,.64,.25,.58))
+		Mark.image(ui,Mark.FIRE,Vector2(-477,396),56)
+		ui._words("五夜守成",-324,396,49,GOLD,ui.FACE)
 		ui._words("无冕骨王已陨，雾谷重见天日",-356,460,22,TEXT)
 		ui._plate(Rect2(-134,203,685,280),PANEL,GREY)
 		ui._words("战报    ·    击退 %d    突破 %d    打断 %d"%[kills,breaches,interrupts],207,239,22,ICE)
@@ -192,10 +198,12 @@ func recap(ui, s: Watch) -> void:
 			ui._words("击退 %d"%row.kills,276,y,20,TEXT)
 			ui._words("城火 %d"%row.fire,451,y,20,TEXT)
 		var seconds := int(ticks*Watch.STEP)
-		ui._words("种子 %d    ·    战斗 %02d:%02d    ·    遗物 %d 件    ·    现有造物 %d 件"%[s.run_seed,seconds/60,seconds%60,s.relics.size(),_constructs(s)],0,533,21,ICE)
+		ui._words("种子 %d    ·    战斗 %02d:%02d    ·    遗物 %d 件    ·    现有造物 %d 件"%[s.run_seed,seconds/60,seconds%60,s.relics.size(),constructs.size()],0,533,21,ICE)
 		ui._primary("advance","结束远征",26)
 		return
 	ui._plate(Rect2(-450,222,900,261),PANEL,GREY,16)
+	ui.card_face.draw_card(ui,Rect2(-420,266,132,172),s.chosen_card)
+	ui.card_face.draw_item(ui,Rect2(288,266,132,172),RUNE[s.chosen_relic])
 	ui._words("第 %d 夜战果"%s.night,0,270,30,GOLD,ui.FACE)
 	ui._words("新牌  "+Cards.NAMES[s.chosen_card]+"     ·     遗物  "+str(s.relic_info(s.chosen_relic).name),0,333,25,ICE)
 	var result := "本夜未邀请额外敌军"
@@ -210,8 +218,16 @@ func recap(ui, s: Watch) -> void:
 	ui._words("城火与驻军生命回满，建筑耐久与牌组保留",0,448,19,SOFT)
 	ui._primary("advance","第 %d 夜整备"%(s.night+1),26)
 
-func _constructs(s: Watch) -> int:
-	var count := 0
-	for id in s.cards:
-		if not s.trait_of(id).is_empty(): count+=1
-	return count
+func _lineup(ui, s: Watch, constructs: Array[int]) -> void:
+	# Up to three recent constructs fit beside the history. Runs without
+	# fusion still have real card picks from the preceding nights.
+	var picks := s.acquired_cards()
+	var count := mini(3,picks.size() if constructs.is_empty() else constructs.size())
+	for i in count:
+		var x := -356 + (i-(count-1)*.5)*135
+		var rect := Rect2(x-60,194,120,156)
+		if constructs.is_empty():
+			ui.card_face.draw_card(ui,rect,picks[picks.size()-count+i])
+		else:
+			var id := constructs[constructs.size()-count+i]
+			ui.card_face.draw_card(ui,rect,s.kind(id),s.trait_of(id),s.second_of(id),-1,false,id in s.damaged)

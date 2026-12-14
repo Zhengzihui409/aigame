@@ -6,7 +6,6 @@ signal dropped(id: int, lane: int, deploy: bool)
 signal fuse_requested(base: int, material: int)
 const Workshop = preload("res://view/workshop.gd")
 const Camp = preload("res://view/camp.gd")
-const Mark = preload("res://view/emblems.gd")
 var forge := Workshop.new()
 var camp := Camp.new()
 var resume_label := ""
@@ -15,8 +14,6 @@ var next_seed := Watch.DEFAULT_SEED
 var confirm_restart := false
 var show_book := false
 const Cards = preload("res://data/cards.gd")
-const TOWER := preload("res://art/units/watchtower.svg")
-const HALO := preload("res://art/halo.svg")
 const NO_POINTER := -2
 const MOUSE := -1
 const DRAG_DISTANCE := 16.0
@@ -32,7 +29,6 @@ const Watch = preload("res://sim/watch.gd")
 const FACE := preload("res://art/type/watch-serif.otf")
 const LABEL := preload("res://art/type/watch-sans.otf")
 const FLAME := preload("res://art/ember.svg")
-const SHIELD := preload("res://art/units/aegis.svg")
 const GOLD := Color("#ffdc93")
 const BONE := Color("#fff4d5")
 const MINT := Color("#92e6d3")
@@ -54,32 +50,16 @@ var loss_tick := -100
 var _shown: Array = []
 var _plates := {}
 
-# Each atlas cell includes four pixels for the selection rim and a one-pixel gutter.
-const CARD_SIZE := Vector2(126,134)
-const CELL := Vector2i(136,144)
-const FACES := [Cards.TOWER,Cards.GUARD,Cards.PULSE,Cards.SPIDER,Cards.ARMOR,Cards.WOLF,
-	Cards.FROST,Cards.BELL,Cards.MINT,Cards.FURNACE,Cards.HEALER,Cards.RAVEN,Cards.BIND,Cards.HEAL,Cards.CHAIN]
-const PRICE_STATES := Cards.DEPLOY_COST + 1
-var _faces: Texture2D
+const CardFace = preload("res://view/card_face.gd")
+const CARD_SIZE := CardFace.SIZE
+const CARD_TOP := 539.0
+const LIFT := 14.0
+const PITCH := 140.0
+var card_face := CardFace.new()
 
 func _ready() -> void:
-	var cache := SubViewport.new()
-	cache.size = CELL * Vector2i(FACES.size(),PRICE_STATES * 2)
-	cache.transparent_bg = true
-	cache.disable_3d = true
-	cache.render_target_update_mode = SubViewport.UPDATE_ONCE
-	add_child(cache)
-	var brush := Node2D.new()
-	brush.draw.connect(_paint_faces.bind(brush))
-	cache.add_child(brush)
-	_faces = cache.get_texture()
-
-func _paint_faces(brush: Node2D) -> void:
-	for column in FACES.size():
-		for row in PRICE_STATES * 2:
-			var pos := Vector2(CELL * Vector2i(column,row)) + Vector2(5,5)
-			_paint_card(brush,FACES[column],Rect2(pos,CARD_SIZE),row % PRICE_STATES,row >= PRICE_STATES)
-
+	# The smallest workshop cells use the same atlas as the full-size hand.
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 func configure(span: float, state: Watch) -> void:
 	width = span
@@ -127,8 +107,10 @@ func _layout() -> void:
 		boxes.pause = Rect2(right - 148,20,68,68)
 		boxes.speed = Rect2(right - 240,20,78,68)
 		for i in model.hand.size():
-			var x := (i - (model.hand.size() - 1) * .5) * 140
-			hand_boxes.append(Rect2(Vector2(x-CARD_SIZE.x*.5,571),CARD_SIZE))
+			var x := (i - (model.hand.size() - 1) * .5) * PITCH
+			var lift := LIFT if held==model.hand[i] else 0.0
+			# Also accept a release at the card's original bottom edge after it lifts.
+			hand_boxes.append(Rect2(x-CARD_SIZE.x*.5,CARD_TOP-lift,CARD_SIZE.x,CARD_SIZE.y+lift))
 		if held >= 0:
 			for side in 2:
 				for row in 2:
@@ -380,71 +362,27 @@ func _top() -> void:
 			draw_colored_polygon(PackedVector2Array([p+Vector2(-9,-13),p+Vector2(-9,13),p+Vector2(12,0)]),GOLD)
 
 func _card(id: int, rect: Rect2) -> void:
-	var row := mini(model.mana,PRICE_STATES-1) + (PRICE_STATES if held == id else 0)
-	var body := model.kind(id)
-	var ability := model.trait_of(id)
-	if not ability.is_empty():
-		var c := rect.get_center()
-		_plate(rect.grow(4 if held==id else 0),Color("#2e2746"),BONE if held==id else Color("#c2a0e7"))
-		_plate(rect.grow(-5),Color("#231f38"),Color("#725b96"),9)
-		_words("驻2",c.x-24,c.y-48,18,MINT if model.mana >= 2 else RED)
-		_words("术1",c.x+24,c.y-48,18,MINT if model.mana >= 1 else RED)
-		Mark.portrait(self,body,ability,c+Vector2(0,-2),68,model.second_of(id))
-		_fit(model.card_name(id),c.x,c.y+45,21,117,Color("#eadaff"),FACE)
-		return
-	var origin := Vector2(CELL * Vector2i(FACES.find(body),row))
-	draw_texture_rect_region(_faces,rect.grow(4),Rect2(origin+Vector2.ONE,rect.grow(4).size))
-
-func _paint_card(brush: Node2D, kind: String, rect: Rect2, mana: int, active: bool) -> void:
-	var cx := rect.get_center().x
-	var y := rect.position.y
-	var accent := Mark.color(kind)
-	var fill := Color("#272335") if kind == Cards.TOWER else Color("#10343f") if kind == Cards.GUARD else Color("#402431")
-	if active:
-		_plate(rect.grow(4),accent,BONE,12,brush)
-	_plate(rect,fill,accent if active else accent.darkened(.25),12,brush)
-	_plate(rect.grow(-5),fill,accent.darkened(.58),8,brush)
-	brush.draw_texture_rect(HALO, Rect2(cx-48,y+16,96,86),false,Color(accent,.6))
-	for dir in [-1,1]:
-		_gem(cx+dir*45,y+62,3,accent,brush)
-		brush.draw_line(Vector2(cx+dir*45,y+40),Vector2(cx+dir*45,y+53),accent.darkened(.4),1.5)
-		brush.draw_line(Vector2(cx+dir*45,y+71),Vector2(cx+dir*45,y+84),accent.darkened(.4),1.5)
-	match kind:
-		Cards.SPIDER, Cards.WOLF, Cards.ARMOR, Cards.HEALER, Cards.RAVEN, Cards.BIND, Cards.HEAL, Cards.CHAIN:
-			Mark.portrait(brush,kind,"",Vector2(cx,y+65),70)
-		Cards.FROST,Cards.BELL,Cards.MINT,Cards.FURNACE:
-			Mark.portrait(brush,kind,"",Vector2(cx,y+65),73)
-		Cards.TOWER:
-			brush.draw_texture_rect(TOWER,Rect2(cx-23,y+27,46,73),false)
-		Cards.GUARD:
-			brush.draw_texture_rect(SHIELD,Rect2(cx-28,y+31,56,67),false)
-		Cards.PULSE:
-			brush.draw_texture_rect(FLAME,Rect2(cx-26,y+29,52,62),false)
-			brush.draw_arc(Vector2(cx,y+67),32,.21,PI-.21,24,accent,2,true)
-			brush.draw_arc(Vector2(cx,y+67),25,.21,PI-.21,24,GOLD,2,true)
-	var tactic_color := MINT if mana >= Cards.TACTIC_COST else RED
-	if Cards.is_spell(kind):
-		_words("战术 %d" % Cards.TACTIC_COST,cx,y+18,18,tactic_color,LABEL,brush)
-	else:
-		_words("驻%d" % Cards.DEPLOY_COST,cx-25,y+18,18,MINT if mana >= Cards.DEPLOY_COST else RED,LABEL,brush)
-		_words("/",cx,y+18,17,STONE,LABEL,brush)
-		_words("术%d" % Cards.TACTIC_COST,cx+25,y+18,18,tactic_color,LABEL,brush)
-	_words(Cards.NAMES[kind],cx,y+112,23,accent,FACE,brush)
+	card_face.draw_card(self,Rect2(rect.position,CARD_SIZE),model.kind(id),model.trait_of(id),
+		model.second_of(id),model.mana,held==id,id in model.damaged)
 
 func _commands() -> void:
-	draw_rect(Rect2(-960,516,1920,204),Color("#071424ca"))
-	_words("灵力 %d / %d" % [model.mana, Cards.MANA_MAX],-508,541,21,MINT)
+	draw_rect(Rect2(-960,492,1920,228),Color("#0b1321ed"))
+	draw_rect(Rect2(-960,492,1920,2),Color("#aa8a62"))
+	_words("灵力  %d / %d" % [model.mana, Cards.MANA_MAX],-169,509,19,MINT)
 	for i in Cards.MANA_MAX:
-		_gem(-429+i*18,541,7,MINT if i < model.mana else Color("#33445c"))
+		_gem(-90+i*26,509,9,MINT if i < model.mana else Color("#465977"))
 	var regen := Cards.MANA_SECONDS - (model.tick / Watch.HZ) % Cards.MANA_SECONDS
 	var draw := Cards.DRAW_SECONDS - (model.tick / Watch.HZ) % Cards.DRAW_SECONDS
-	_words("已满" if model.mana == Cards.MANA_MAX else "%d 秒回灵"%regen,-220,541,19,MINT)
-	_words("满手" if model.hand.size()==Cards.HAND_MAX else "%d 秒抽牌"%draw,-77,541,19,GOLD)
-	_words("手 %d/%d    抽 %d    弃 %d    驻 %d    损坏 %d" % [
-		model.hand.size(),Cards.HAND_MAX,model.deck.size(),model.discard.size()-model.damaged.size(),
-		model.stationed.size(),model.damaged.size()],265,541,20,BONE)
+	_words("已满" if model.mana == Cards.MANA_MAX else "%d 秒回灵"%regen,154,509,18,MINT)
+	_words("满手" if model.hand.size()==Cards.HAND_MAX else "%d 秒抽牌"%draw,262,509,18,GOLD)
+	_words("手 %d/%d    抽 %d    弃 %d" % [model.hand.size(),Cards.HAND_MAX,model.deck.size(),
+		model.discard.size()-model.damaged.size()],-461,509,19,BONE)
+	_words("驻城 %d    损坏 %d" % [model.stationed.size(),model.damaged.size()],464,509,19,BONE)
 	for i in hand_boxes.size():
-		_card(model.hand[i],hand_boxes[i])
+		if model.hand[i]!=held:
+			_card(model.hand[i],hand_boxes[i])
+	if held>=0 and held in model.hand:
+		_card(held,hand_boxes[model.hand.find(held)])
 	if model.hand.is_empty():
 		_words("等待抽牌",0,632,26,STONE,FACE)
 	for side in 2:

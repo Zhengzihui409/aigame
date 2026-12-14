@@ -179,12 +179,12 @@ func _scout() -> void:
 		_ui._plate(r,Color("#1d3643") if picked else INK,GOLD if picked else GREY,16)
 		if picked:
 			_ui._plate(r.grow(-5),Color("#182d3d"),Color("#946c41"),13)
-		Mark.portrait(_ui,row.kind,"",Vector2(x-120,431),83)
-		_ui._words("%s ×%d"%[row.name,row.count],x+34,414,28,accent,_ui.FACE)
-		_ui._words("%s  ·  %d 秒起"%[row.risk,row.time],x+34,453,20,LIGHT)
-		_ui.draw_line(Vector2(x-151,489),Vector2(x+151,489),GREY,1.5)
-		_ui._fit("%s  /  %s  /  %d 金币"%[row.reward,row.material,row.gold],x,519,22,343,SEA)
-		_ui._fit(row.effect,x,555,19,340,MIST)
+		_ui.card_face.draw_card(_ui,Rect2(x-170,392,112,146),row.kind,"","",-1,picked)
+		_ui._words("%s ×%d"%[row.name,row.count],x+60,415,28,accent,_ui.FACE)
+		_ui._words("%s  ·  %d 秒起"%[row.risk,row.time],x+60,456,20,LIGHT)
+		_ui.draw_line(Vector2(x-37,481),Vector2(x+157,481),GREY,1.5)
+		_ui._fit("%s / %s / %d 金币"%[row.reward,row.material,row.gold],x+60,510,20,220,SEA)
+		_ui._fit(row.effect,x,563,19,340,MIST)
 		_ui._words(("已选    ·    "+SIDES[_s.offer_side]) if picked else "选择这支敌军",x,607,22,GOLD if picked else LIGHT,_ui.FACE)
 	_ui._words("守住本夜后，复活、提取或变卖三选一。开战前可改选。",0,683,20,MIST)
 
@@ -209,7 +209,8 @@ func _gates() -> void:
 		var id := _roster[page*6+i]
 		var center := Vector2(-301 + 582*(i%2),247+126*(i/2))
 		_ui._plate(Rect2(center-Vector2(274,53),Vector2(553,106)),INK,GREY)
-		Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),center-Vector2(224,0),76,_s.second_of(id))
+		_ui.card_face.draw_card(_ui,Rect2(center-Vector2(258,44),Vector2(68,88)),
+			_s.kind(id),_s.trait_of(id),_s.second_of(id),-1,false,_s.needs_repair(id))
 		_ui._fit(_s.card_name(id),center.x-70,center.y-18,23,202,Mark.color(_s.kind(id)),_ui.FACE)
 		var state := "已损坏"
 		if id in _s.stationed:
@@ -239,6 +240,12 @@ func _reward_layout() -> void:
 	else:
 		_ui.boxes.advance = Rect2(-153,460,306,75)
 
+func _loot_face(rect: Rect2, loot: Dictionary, action: String, selected: bool) -> void:
+	if action == "sell":
+		_ui.card_face.draw_item(_ui,rect,Chronicle.RUNE["bounty"],selected)
+	else:
+		_ui.card_face.draw_card(_ui,rect,loot.kind,"","",-1,selected,false,action=="extract",false)
+
 func _rewards() -> void:
 	_ui._secondary("home","保存返回")
 	_ui._words("第 %d 夜    ·    守城成功"%_s.night,0,65,35,GOLD,_ui.FACE)
@@ -261,9 +268,10 @@ func _rewards() -> void:
 			elif i == 1:
 				name = loot.material
 				detail = loot.effect
-			_ui._words(CHOICES[i],x,309,25,LIGHT,_ui.FACE)
-			_ui._words(name,x,371,31,GOLD if picked else SEA,_ui.FACE)
-			_ui._fit(detail,x,426,19,302,MIST)
+			_loot_face(Rect2(x-148,279,104,136),loot,ACTIONS[i],picked)
+			_ui._words(CHOICES[i],x+58,317,25,LIGHT,_ui.FACE)
+			_ui._words(name,x+58,372,31,GOLD if picked else SEA,_ui.FACE)
+			_ui._fit(detail,x,438,19,312,MIST)
 		if choice.is_empty():
 			_ui._secondary("collect","选择战利品",25,false)
 		else:
@@ -275,9 +283,11 @@ func _rewards() -> void:
 		book.recap(_ui,_s)
 	else:
 		_ui._plate(Rect2(-364,219,728,187),INK,GREY,18)
-		_ui._words("本夜没有邀请敌人" if loot.is_empty() else "战利品已收取",0,273,29,LIGHT,_ui.FACE)
+		var x := 0 if loot.is_empty() else 60
+		_ui._words("本夜没有邀请敌人" if loot.is_empty() else "战利品已收取",x,273,29,LIGHT,_ui.FACE)
 		var result := "守住了两侧必来的敌军"
 		if not loot.is_empty():
+			_loot_face(Rect2(-301,236,116,151),loot,loot.action,false)
 			result = ["获得 "+str(loot.reward),"获得 "+str(loot.material),"获得 %d 金币"%loot.gold][ACTIONS.find(loot.action)]
-		_ui._words(result,0,344,25,SEA)
+		_ui._words(result,x,344,25,SEA)
 		_ui._primary("advance","次夜整备" if _s.ready_next() else "结束试炼",27)
