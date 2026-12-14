@@ -9,7 +9,7 @@ import json
 import re
 import time
 
-from avd_watch import Device, BASE, adb
+from avd_watch import Device, QA_ROOT, adb
 
 
 class Expedition:
@@ -21,7 +21,7 @@ class Expedition:
         self.restart = restart
         self.records = []
         self.verified_cast = False
-        with (BASE / "build" / f"five-nights-{seed}.jsonl").open(encoding="utf-8") as fp:
+        with (QA_ROOT / f"five-nights-{seed}.jsonl").open(encoding="utf-8") as fp:
             self.path = [r for r in map(json.loads, fp) if r["raid"] == invite]
         assert [p["night"] for p in self.path] == [1, 2, 3, 4, 5]
 
@@ -44,17 +44,7 @@ class Expedition:
         assert not plan["repair"], "This trace expects no automatic repair"
         for base, donor, new_id in plan["fuse"]:
             pool, _, _ = self.slot_lists()
-            d.tap(-319, 338)
-            page = 0
-            for item in (base, donor):
-                index = pool.index(item)
-                target_page = index // 14
-                while page != target_page:
-                    d.tap(597 if target_page > page else -597, 544)
-                    page += 1 if target_page > page else -1
-                d.tap(-486 + (index % 7) * 162, 493 + (index % 14 // 7) * 115)
-            d.shot(f"0{n}-preview-{new_id}")
-            d.click(f"fused base={base} donor={donor} result={new_id} ", 430, 336)
+            d.forge_pair(pool, base, donor, new_id, f"0{n}-preview-{new_id}", swap=n == 2)
         if plan["recall"]:
             _, crew, _ = self.slot_lists()
             d.tap(115, 52)
@@ -76,6 +66,7 @@ class Expedition:
         raid, side = plan["offer"]
         number = [27, 36, 49, 60, 70][n-1] + (3 if raid == 0 else 0)
         d.click(rf"forecast night={n} raid={raid} side={side} count={number}\b", 480, 53)
+        d.tap(0, 360)  # Skip the title before pausing.
 
     def _restore(self, pattern):
         d = self.device
@@ -217,6 +208,11 @@ class Expedition:
                     self.collect(plan)
             d.click("title continue=false", 0, 610)
             d.shot("home-after-win")
+            d.tap(-d.width * .265, 407)
+            d.shot("wall")
+            d.tap(107, 49)
+            d.shot("history")
+            adb("shell", "input", "keyevent", "BACK")
             report = {"wall_seconds":round(time.monotonic()-started, 1), "nights":self.records}
             (d.out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
             print("FIVE_NIGHTS_AVD PASS", report["wall_seconds"], flush=True)

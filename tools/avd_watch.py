@@ -19,6 +19,7 @@ BASE = Path(__file__).resolve().parent.parent
 ROOT = Path(next(line.split("=", 1)[1] for line in (BASE / ".env.local").read_text().splitlines()
                  if line.startswith("AIGAME_TOOLS_ROOT=")))
 ADB = ROOT / "android-sdk" / "platform-tools" / "adb.exe"
+QA_ROOT = Path(os.environ.get("AIGAME_QA_ROOT", BASE / "build"))
 
 
 def adb(*args):
@@ -46,7 +47,7 @@ class Device:
         series = os.environ.get("AIGAME_QA_SERIES", "v" + version[:-2])
         if not re.fullmatch(r"[a-zA-Z0-9._-]+", series):
             raise ValueError("Invalid QA series name")
-        self.out = BASE / "build" / ("avd-" + series) / label
+        self.out = QA_ROOT / ("avd" if series == "final" else "avd-" + series) / label
         self.out.mkdir(parents=True, exist_ok=True)
         self.pid = ""
         self.attempt = 0
@@ -83,7 +84,11 @@ class Device:
         if not self.pid.isdigit():
             raise RuntimeError("App process not found")
         self.match(r"ready version=" + re.escape(self.version), timeout=40)
-        time.sleep(3)
+        # This point skips the logo and is outside every home action even
+        # if the first frame finished before the touch reached the device.
+        time.sleep(.5)
+        self.tap(0, 360)
+        time.sleep(4)
         return "title continue=true" in self.log()
 
     def tap(self, x, y):
@@ -122,6 +127,7 @@ class Device:
 
     def depart(self, pattern, saved, seed=1214, trial=False):
         self.click("input=prepare ", -self.width * .265, 393 if saved else 319)
+        self.shot("departure")
         if trial:
             self.click("input=trial ", 240, 340)
         if seed != 1214:
@@ -132,6 +138,30 @@ class Device:
             self.click(pattern, 137, 417)
         else:
             self.click(pattern, 240, 630)
+
+    def forge_pair(self, pool, base, donor, result, label, swap=False):
+        # Match Workshop.layout's single row, short final page and right pager.
+        dx = self.width * 335 / 1280
+        self.tap(-dx, 455)
+        page = 0
+        size = (self.width - 80) // 120
+        for card in (base, donor):
+            target, index = divmod(pool.index(card), size)
+            while page != target:
+                self.tap(self.width / 2 - 41, 668 if target > page else 580)
+                page += 1 if target > page else -1
+            count = min(size, len(pool) - page * size)
+            pitch = min(142, (self.width - 80) // count)
+            center = -40 if len(pool) > size else 0
+            self.tap(center + (index + .5 - count / 2) * pitch, 625)
+        if swap:
+            self.tap(-dx * .54, 289)
+            self.shot(label + "-swap")
+            self.tap(-dx * .54, 289)
+        self.shot(label)
+        self.click(f"fused base={base} donor={donor} result={result} ", 0, 455)
+        self.shot(label + "-stitch", .1)
+        self.tap(0, 230)
 
     def pause(self):
         state = self.click(r"input=pause tick=(\d+) .*?paused=true .*?mana=(\d+) hand=(\[.*?\])",
