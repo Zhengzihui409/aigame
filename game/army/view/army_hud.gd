@@ -21,7 +21,7 @@ func cancel() -> void:
 
 
 func overlay(u) -> Dictionary:
-	var data := {"selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
+	var data := {"show_world_bars": false, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
 		"hover_world": u.stage.screen_to_world(u.pointer)}
 	if mode == "transfer":
 		var key: String = u.hit(u.pointer)
