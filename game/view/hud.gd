@@ -43,6 +43,32 @@ var loss_tick := -100
 var _shown: Array = []
 var _plates := {}
 
+# Each atlas cell includes four pixels for the selection rim and a one-pixel gutter.
+const CARD_SIZE := Vector2(126,134)
+const CELL := Vector2i(136,144)
+const FACES := [Cards.TOWER, Cards.GUARD, Cards.PULSE]
+const PRICE_STATES := Cards.DEPLOY_COST + 1
+var _faces: Texture2D
+
+func _ready() -> void:
+	var cache := SubViewport.new()
+	cache.size = CELL * Vector2i(FACES.size(),PRICE_STATES * 2)
+	cache.transparent_bg = true
+	cache.disable_3d = true
+	cache.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(cache)
+	var brush := Node2D.new()
+	brush.draw.connect(_paint_faces.bind(brush))
+	cache.add_child(brush)
+	_faces = cache.get_texture()
+
+func _paint_faces(brush: Node2D) -> void:
+	for column in FACES.size():
+		for row in PRICE_STATES * 2:
+			var pos := Vector2(CELL * Vector2i(column,row)) + Vector2(5,5)
+			_paint_card(brush,FACES[column],Rect2(pos,CARD_SIZE),row % PRICE_STATES,row >= PRICE_STATES)
+
+
 func configure(span: float, state: Watch) -> void:
 	width = span
 	model = state
@@ -76,7 +102,7 @@ func _layout() -> void:
 		boxes.speed = Rect2(right - 240,20,78,68)
 		for i in model.hand.size():
 			var x := (i - (model.hand.size() - 1) * .5) * 140
-			hand_boxes.append(Rect2(x-63,571,126,134))
+			hand_boxes.append(Rect2(Vector2(x-CARD_SIZE.x*.5,571),CARD_SIZE))
 		if held >= 0:
 			for side in 2:
 				for row in 2:
@@ -197,16 +223,16 @@ func _input(event: InputEvent) -> void:
 		return
 	get_viewport().set_input_as_handled()
 
-func _words(content: String, x: float, y: float, size: int, col: Color=BONE, face: Font=LABEL) -> void:
+func _words(content: String, x: float, y: float, size: int, col: Color=BONE, face: Font=LABEL, canvas: Node2D=self) -> void:
 	var extent := face.get_string_size(content,HORIZONTAL_ALIGNMENT_LEFT,-1,size)
 	var at := Vector2(round(x-extent.x*.5),round(y + (face.get_ascent(size)-face.get_descent(size))*.5))
-	draw_string(face,at,content,HORIZONTAL_ALIGNMENT_LEFT,-1,size,col)
+	canvas.draw_string(face,at,content,HORIZONTAL_ALIGNMENT_LEFT,-1,size,col)
 
-func _gem(x: float,y: float,r: float,c: Color) -> void:
-	draw_set_transform(Vector2(x,y),PI/4)
+func _gem(x: float,y: float,r: float,c: Color, canvas: Node2D=self) -> void:
+	canvas.draw_set_transform(Vector2(x,y),PI/4)
 	var d := r / sqrt(2.0)
-	draw_rect(Rect2(-d,-d,2*d,2*d), c)
-	draw_set_transform(Vector2.ZERO)
+	canvas.draw_rect(Rect2(-d,-d,2*d,2*d), c)
+	canvas.draw_set_transform(Vector2.ZERO)
 
 func _rule(y: float, half: float) -> void:
 	for dir in [-1,1]:
@@ -214,7 +240,7 @@ func _rule(y: float, half: float) -> void:
 		_gem(half*dir,y,3,GOLD)
 	_gem(0,y,6,GOLD)
 
-func _plate(rect: Rect2, fill: Color, edge: Color, cut := 12.0) -> void:
+func _plate(rect: Rect2, fill: Color, edge: Color, cut := 12.0, canvas: Node2D=self) -> void:
 	# The small set of panel styles never changes size. Reuse textures when a
 	# counter or health bar changes instead of uploading new polygon meshes.
 	var key := [rect.size, fill, edge, cut]
@@ -231,7 +257,7 @@ func _plate(rect: Rect2, fill: Color, edge: Color, cut := 12.0) -> void:
 					image.set_pixel(x,j,col)
 					image.set_pixel(x,h-1-j,col)
 		_plates[key] = ImageTexture.create_from_image(image)
-	draw_texture_rect(_plates[key],rect,false)
+	canvas.draw_texture_rect(_plates[key],rect,false)
 
 func _primary(id: String, label: String, size: int=30) -> void:
 	var rect: Rect2 = boxes[id]
@@ -297,38 +323,41 @@ func _top() -> void:
 			draw_colored_polygon(PackedVector2Array([p+Vector2(-9,-13),p+Vector2(-9,13),p+Vector2(12,0)]),GOLD)
 
 func _card(id: int, rect: Rect2) -> void:
-	var kind: String = Cards.PACK[id]
+	var row := mini(model.mana,PRICE_STATES-1) + (PRICE_STATES if held == id else 0)
+	var origin := Vector2(CELL * Vector2i(FACES.find(Cards.PACK[id]),row))
+	draw_texture_rect_region(_faces,rect.grow(4),Rect2(origin+Vector2.ONE,rect.grow(4).size))
+
+func _paint_card(brush: Node2D, kind: String, rect: Rect2, mana: int, active: bool) -> void:
 	var cx := rect.get_center().x
 	var y := rect.position.y
-	var active := held == id
 	var accent := GOLD if kind == Cards.TOWER else MINT if kind == Cards.GUARD else Color("#ff9c73")
 	var fill := Color("#272335") if kind == Cards.TOWER else Color("#10343f") if kind == Cards.GUARD else Color("#402431")
 	if active:
-		_plate(rect.grow(4),accent,BONE)
-	_plate(rect,fill,accent if active else accent.darkened(.25))
-	_plate(rect.grow(-5),fill,accent.darkened(.58),8)
-	draw_texture_rect(HALO, Rect2(cx-48,y+16,96,86),false,Color(accent,.6))
+		_plate(rect.grow(4),accent,BONE,12,brush)
+	_plate(rect,fill,accent if active else accent.darkened(.25),12,brush)
+	_plate(rect.grow(-5),fill,accent.darkened(.58),8,brush)
+	brush.draw_texture_rect(HALO, Rect2(cx-48,y+16,96,86),false,Color(accent,.6))
 	for dir in [-1,1]:
-		_gem(cx+dir*45,y+62,3,accent)
-		draw_line(Vector2(cx+dir*45,y+40),Vector2(cx+dir*45,y+53),accent.darkened(.4),1.5)
-		draw_line(Vector2(cx+dir*45,y+71),Vector2(cx+dir*45,y+84),accent.darkened(.4),1.5)
+		_gem(cx+dir*45,y+62,3,accent,brush)
+		brush.draw_line(Vector2(cx+dir*45,y+40),Vector2(cx+dir*45,y+53),accent.darkened(.4),1.5)
+		brush.draw_line(Vector2(cx+dir*45,y+71),Vector2(cx+dir*45,y+84),accent.darkened(.4),1.5)
 	match kind:
 		Cards.TOWER:
-			draw_texture_rect(TOWER,Rect2(cx-23,y+27,46,73),false)
+			brush.draw_texture_rect(TOWER,Rect2(cx-23,y+27,46,73),false)
 		Cards.GUARD:
-			draw_texture_rect(SHIELD,Rect2(cx-28,y+31,56,67),false)
+			brush.draw_texture_rect(SHIELD,Rect2(cx-28,y+31,56,67),false)
 		Cards.PULSE:
-			draw_texture_rect(FLAME,Rect2(cx-26,y+29,52,62),false)
-			draw_arc(Vector2(cx,y+67),32,.21,PI-.21,24,accent,2,true)
-			draw_arc(Vector2(cx,y+67),25,.21,PI-.21,24,GOLD,2,true)
-	var tactic_color := MINT if model.mana >= Cards.TACTIC_COST else RED
+			brush.draw_texture_rect(FLAME,Rect2(cx-26,y+29,52,62),false)
+			brush.draw_arc(Vector2(cx,y+67),32,.21,PI-.21,24,accent,2,true)
+			brush.draw_arc(Vector2(cx,y+67),25,.21,PI-.21,24,GOLD,2,true)
+	var tactic_color := MINT if mana >= Cards.TACTIC_COST else RED
 	if kind == Cards.PULSE:
-		_words("战术 %d" % Cards.TACTIC_COST,cx,y+18,18,tactic_color)
+		_words("战术 %d" % Cards.TACTIC_COST,cx,y+18,18,tactic_color,LABEL,brush)
 	else:
-		_words("驻%d" % Cards.DEPLOY_COST,cx-25,y+18,18,MINT if model.mana >= Cards.DEPLOY_COST else RED)
-		_words("/",cx,y+18,17,STONE)
-		_words("术%d" % Cards.TACTIC_COST,cx+25,y+18,18,tactic_color)
-	_words(Cards.NAMES[kind],cx,y+112,23,accent,FACE)
+		_words("驻%d" % Cards.DEPLOY_COST,cx-25,y+18,18,MINT if mana >= Cards.DEPLOY_COST else RED,LABEL,brush)
+		_words("/",cx,y+18,17,STONE,LABEL,brush)
+		_words("术%d" % Cards.TACTIC_COST,cx+25,y+18,18,tactic_color,LABEL,brush)
+	_words(Cards.NAMES[kind],cx,y+112,23,accent,FACE,brush)
 
 func _commands() -> void:
 	draw_rect(Rect2(-960,516,1920,204),Color("#071424ca"))
