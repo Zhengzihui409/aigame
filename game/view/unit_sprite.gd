@@ -9,6 +9,7 @@ var _extra: Sprite2D
 var _web: Sprite2D
 var _is_ally_spider := false
 var _attached := ""
+var _double_seam := false
 static var _friendly: ShaderMaterial
 const PAW := preload("res://art/units/paw.svg")
 var _hound: Sprite2D
@@ -29,6 +30,10 @@ func _init() -> void:
 	hframes = 8
 	vframes = 12
 	offset = Vector2(0,-51)
+
+func _draw() -> void:
+	if not _attached.is_empty():
+		Mark.seam(self,Vector2(0,-17),36,_double_seam)
 
 func _part(tex: Texture2D, side: float, behind:=false) -> Sprite2D:
 	var part := Sprite2D.new()
@@ -99,6 +104,9 @@ void fragment() {
 			_hound.use_parent_material = true
 			for paw in _feet:
 				paw.use_parent_material = true
+	if _double_seam != (not secondary.is_empty()) or ability != _attached:
+		_double_seam = not secondary.is_empty()
+		queue_redraw()
 	if ability != _attached:
 		_attached = ability
 		if not _extra:

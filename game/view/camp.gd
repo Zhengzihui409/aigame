@@ -45,6 +45,7 @@ func switch_to(where: String) -> void:
 		_ui.note("第二夜开启缝魂工坊")
 		return
 	if tab != where:
+		_ui.forge.skip()
 		page_changed.emit()
 		unlock_time = 0.0
 	scouted = scouted or where=="scout"
@@ -65,6 +66,8 @@ func repair_available() -> bool:
 	return false
 
 func animate(delta: float) -> void:
+	if tab=="forge":
+		_ui.forge.advance(delta)
 	if unlock_time <= 0 and _s.materials.is_empty():
 		return
 	_pulse = fmod(_pulse+delta*3.5,TAU)
