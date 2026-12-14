@@ -16,6 +16,7 @@ def run():
     d.click("restored phase=4 tick=0 ", -d.width * .265, 299)
     start = r"forecast night=1 raid=-1 side=0 count=27\b"
     d.click(start, 480, 50)
+    d.tap(0, 360)
     time.sleep(1.2)
     held = d.click(r"select=0 tick=(\d+) mana=3 hand=5 paused=false", -280, 635)
     tick = int(held[1])
@@ -56,15 +57,16 @@ def run():
     # Validate confirmed restart and the loss/retry path against the same seed.
     for i in range(2):
         d.click(start, 480, 50)
+        d.tap(0, 360)
         d.match(r"result=LOST tick=\d+ fire=0 ", lambda: d.tap(548, 54), timeout=50)
         if i == 0:
             d.shot("loss")
-            d.click(fresh, 0, 475)
+            d.click(fresh, -137, 595)
     initial = re.findall(r"NIGHTWATCH start seed=1785 initial=(\d+)", d.log())
     losses = re.findall(r"NIGHTWATCH result=LOST tick=(\d+) fire=0 kills=0 breaches=(\d+)", d.log())
     assert len(initial) == 3 and len(set(initial)) == 1, initial
     assert len(losses) == 2 and losses[0] == losses[1], losses
-    d.click("title continue=false", 0, 575)
+    d.click("title continue=false", 181, 595)
     assert not d.start(), "Defeat restored an old run"
     d.shot("after-failure")
     print("LIFECYCLE_AVD PASS", "held", tick, "restored", now, "losses", losses, flush=True)

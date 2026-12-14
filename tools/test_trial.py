@@ -1,4 +1,7 @@
 """V0.5 quick trial: skip, change invitation, claim, cold resume and fuse."""
+import ast
+import re
+
 from avd_watch import Device
 
 
@@ -12,16 +15,19 @@ def run():
     d.click("invitation id=-1", 0, 320)
     d.shot("skip")
     d.click("forecast night=1 raid=-1 side=0 count=41", 480, 50)
+    d.tap(0, 360)
     d.tap(548, 54)
     d.match("result=LOST", timeout=45)
-    d.click("prep seed=1214", 0, 475)
-    d.click("fused base=0 donor=12 result=14", 430, 336)
+    d.click("prep seed=1214", -137, 595)
+    d.click("fused base=0 donor=12 result=14", 0, 455)
+    d.tap(0, 230)
     d.tap(480, 50)
     d.click("invitation id=0 side=0", -398, 431)
     d.click("invitation id=2 side=0", 398, 431)
     d.click("invitation id=2 side=1", 486, 652)
     d.shot("scout")
     d.click("forecast night=1 raid=2 side=1 count=44", 480, 50)
+    d.tap(0, 360)
     state = d.pause()
     d.click(rf"input=book tick={state[0]} .*?paused=true", 120, 443)
     d.shot("trial-guide-paused")
@@ -58,12 +64,11 @@ def run():
     d.tap(115, 52)
     d.shot("gates")
     d.tap(-205, 52)
-    d.tap(324, 487)    # Extracted wolf tooth after five starting cards.
-    d.tap(-486, 601)   # East tower, still in its original slot.
-    d.shot("upgrade")
-    d.click("fused base=1 donor=15 result=16", 430, 336)
+    pool = ast.literal_eval(re.findall(r" pool=(\[.*?\]) stationed=", d.log())[-1])
+    d.forge_pair(pool, 1, 15, 16, "upgrade")
     d.tap(480, 50)
     d.click("forecast night=2 raid=-1 side=0 count=41", 480, 50)
+    d.tap(0, 360)
     d.shot("rematch", 4)
     state = d.pause()
     # Keep the upgraded building and the other night-one garrisons. Try the
