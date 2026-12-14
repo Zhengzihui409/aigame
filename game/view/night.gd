@@ -37,8 +37,54 @@ var store: RunStore
 var saved: Dictionary = {}
 var _last_write := 0
 var _save_failed := false
+var _fx_atlas: Texture2D
+var _spark_frames: Array[Rect2] = []
+
+# Both spark sizes animate on the simulation clock. Pack their 11 poses into
+# two rows of growing cells, leaving room below the first cells for projectiles.
+const SPARK_FRAMES := 11
+const EMBER_REGION := Rect2(84,96,10,12)
+const HEAD_REGION := Rect2(106,94,12,12)
+const TRAIL_REGION := Rect2(110,126,2,8)
+const PULSE_REGIONS := [Rect2(0,258,78,142),Rect2(0,58,78,142)]
+
+func _cache_effects() -> void:
+	var row_width := 0
+	for row in 2:
+		row_width = 0
+		for age in SPARK_FRAMES:
+			var size := 40 + age*16
+			_spark_frames.append(Rect2(row_width,row*200,size,size))
+			row_width += size
+	var cache := SubViewport.new()
+	cache.size = Vector2i(row_width,400)
+	cache.transparent_bg = true
+	cache.disable_3d = true
+	cache.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(cache)
+	var brush := Node2D.new()
+	brush.draw.connect(_paint_effects.bind(brush))
+	cache.add_child(brush)
+	_fx_atlas = cache.get_texture()
+
+func _paint_effects(brush: Node2D) -> void:
+	for row in 2:
+		for age in SPARK_FRAMES:
+			var cell := _spark_frames[row*SPARK_FRAMES+age]
+			var t := float(age)/SPARK_FRAMES
+			for j in (16 if row else 6):
+				var vec := Vector2.from_angle(j*2.4)
+				var p := cell.get_center()+vec*(10+(j%5+2)*14*t)
+				brush.draw_line(p,p+vec*7,Color.WHITE,3.0,true)
+	brush.draw_line(Vector2(88,100),Vector2(89,103),Color.WHITE,2.4,true)
+	brush.draw_circle(HEAD_REGION.get_center(),4,Color.WHITE,true,-1,true)
+	# Stretch only the middle of this line, keeping the antialiased edges.
+	brush.draw_line(Vector2(88,130),Vector2(138,130),Color.WHITE,4,true)
+	brush.draw_arc(Vector2(78,329),66,.55*PI,1.45*PI,28,Color.WHITE,5,true)
+	brush.draw_arc(Vector2(0,129),66,-.45*PI,.45*PI,28,Color.WHITE,5,true)
 
 func _ready() -> void:
+	_cache_effects()
 	# Composite the static bridge once. Thousands of individual leaf and stone
 	# shapes otherwise cross the emulator graphics bridge on every frame.
 	var cache := SubViewport.new()
@@ -543,7 +589,7 @@ func _sync_actors() -> void:
 		if not alive.has(key):
 			actors[key].queue_free()
 			actors.erase(key)
-	while not sparks.is_empty() and sim.tick - int(sparks[0].at) > 10:
+	while not sparks.is_empty() and sim.tick - int(sparks[0].at) >= SPARK_FRAMES:
 		sparks.pop_front()
 	while not arrows.is_empty() and sim.tick - int(arrows[0].at) >= 8:
 		arrows.pop_front()
@@ -585,8 +631,14 @@ func _defences() -> void:
 			var head := source.lerp(tip,minf(1,t*1.9)) + offset
 			var tail := source.lerp(tip,maxf(0,t*1.4-.4)) + offset
 			var tint := Color(1,.77,.33,1-t) if volley else Color(.45,1,.92,1-t)
-			draw_line(tail,head,tint,4,true)
-			draw_circle(head,4,Color(1,1,.84,1-t),true,-1,true)
+			var axis := head-tail
+			var length := axis.length()
+			draw_set_transform(tail,axis.angle())
+			if length>0:
+				draw_texture_rect_region(_fx_atlas,Rect2(0,-4,length,8),TRAIL_REGION,tint)
+			draw_texture_rect_region(_fx_atlas,Rect2(length-6,-6,12,12),HEAD_REGION,Color(1,1,.84,1-t))
+	if not arrows.is_empty():
+		draw_set_transform(Vector2.ZERO)
 
 func _draw() -> void:
 	var clock := intro_time if sim.phase == Watch.Phase.READY else sim.tick*Watch.STEP + bank
@@ -599,25 +651,26 @@ func _draw() -> void:
 		for i in 22:
 			var k := fposmod(i*.376+clock*(.38+i*.008),1.0)
 			var p := Vector2(sin(i*13.7 + 3*k)*(25+k*32),274-119*k)
-			draw_line(p,p+Vector2(1,3),Color(1,.79,.34,1.0-k),2.4,true)
+			draw_texture_rect_region(_fx_atlas,Rect2(p-Vector2(4,4),EMBER_REGION.size),EMBER_REGION,Color(1,.79,.34,1.0-k))
 	_defences()
 	for value in actors.values():
 		var pos: Vector2 = value.position
 		draw_texture_rect(SHADOW,Rect2(pos-Vector2(38,7),Vector2(76,14)),false)
 	for fx in sparks:
-		var t := (sim.tick - int(fx.at)) / 11.0
+		var age := sim.tick - int(fx.at)
+		var t := float(age)/SPARK_FRAMES
 		var c: Color = fx.c
 		c.a = 1-t
-		for j in (16 if fx.big else 6):
-			var vec := Vector2.from_angle(j*2.4)
-			var p: Vector2 = fx.p + vec*(10+(j%5+2)*14*t)+Vector2(0,32*t*t)
-			draw_line(p,p+vec*7,c,3.0,true)
+		var region := _spark_frames[age + (SPARK_FRAMES if fx.big else 0)]
+		var top_left: Vector2 = fx.p + Vector2(0,32*t*t) - region.size*.5
+		draw_texture_rect_region(_fx_atlas,Rect2(top_left,region.size),region,c)
 	for i in 2:
 		var side := -1 if i == 0 else 1
 		var pulse := (sim.tick-int(last_pulse[i]))/14.0
 		if pulse < 1.0:
 			var p := Vector2(side * (80 + pulse*Watch.REACH*reach_scale),441)
 			draw_texture_rect(HALO,Rect2(p-Vector2(144,144),Vector2(288,288)),false,Color(1,.65,.19,1-pulse))
-			draw_arc(p,66,(-.45 if side==1 else .55)*PI,(.45 if side==1 else 1.45)*PI,28,Color(1,.86,.38,1-pulse),5,true)
+			var arc := Rect2(p-Vector2(78 if i==0 else 0,71),PULSE_REGIONS[i].size)
+			draw_texture_rect_region(_fx_atlas,arc,PULSE_REGIONS[i],Color(1,.86,.38,1-pulse))
 	if sim.tick-last_breach < 6:
 		draw_rect(Rect2(-960,0,1920,720),Color(1,.18,.05,.22*(1-(sim.tick-last_breach)/6.0)))
