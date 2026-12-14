@@ -51,6 +51,7 @@ func _run() -> void:
 			_tap(Vector2(0,612))
 		else:
 			night._action("restart")
+		_tap(hud.boxes.begin.get_center())
 		var initial := s.snapshot()
 		var first := Vector2(-280,638)
 		var west := Vector2(-370,190)
@@ -109,6 +110,7 @@ func _run() -> void:
 		night._process(30.0)
 		check(s.paused and not s.holding and s.tick==2 and s.hand.size()==3,"background clears gesture")
 		_tap(hud.boxes.restart.get_center())
+		_tap(hud.boxes.begin.get_center())
 		check(initial==s.snapshot() and hud.held==-1 and night.arrows.is_empty(),"clean restart")
 		for code in [KEY_A,KEY_D,KEY_S,KEY_LEFT,KEY_RIGHT]:
 			var key := InputEventKey.new()
@@ -116,7 +118,8 @@ func _run() -> void:
 			key.pressed = true
 			night._unhandled_key_input(key)
 		check(s.snapshot()==initial,"old keys do not bypass mana")
-		for i in 48:
+		# The transition from the workshop intentionally drops one rendered frame.
+		for i in 49:
 			night._process(.25)
 		check(hud.hand_boxes.size()==8 and hud.hand_boxes[0].position.x > -width*.5
 			and hud.hand_boxes[7].end.x < width*.5, "full hand fits")

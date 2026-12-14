@@ -1,6 +1,6 @@
 extends RefCounted
 ## One battle, independent of rendering. Distance is measured outwards from the fire.
-enum Phase { READY, PLAY, WON, LOST }
+enum Phase { READY, PLAY, WON, LOST, PREP }
 const HZ := 20
 const STEP := 1.0 / HZ
 const DEFAULT_SEED := 1214
@@ -20,6 +20,7 @@ const PATTERNS := [
 ]
 
 class Tower:
+	var ability := ""
 	var id: int
 	var lane: int
 	var slot: int
@@ -27,6 +28,11 @@ class Tower:
 	var next_attack := 0
 
 class Unit:
+	var role: String
+	var ability := ""
+	var slow_until := 0
+	var next_shot := 0
+	var code: String
 	var card := -1
 	var expires := -1
 	var id: int
@@ -45,7 +51,8 @@ class Unit:
 	var born: int
 	var next_attack: int
 
-	func _init(number: int, side: int, code: String, now: int) -> void:
+	func _init(number: int, side: int, unit_code: String, now: int) -> void:
+		code = unit_code
 		id = number
 		lane = side
 		born = now
@@ -57,7 +64,13 @@ class Unit:
 				max_hp = 60
 				speed = 175.0
 				damage = 14
-				period = 19
+				period = Cards.GUARD_PERIOD
+			"a":
+				kind = "guard"
+				max_hp = 46
+				speed = 235.0
+				damage = 11
+				period = Cards.SPIDER_PERIOD
 			"s":
 				kind = "spider"
 				max_hp = 21
@@ -70,8 +83,9 @@ class Unit:
 				speed = 41.0 if heavy else 56.0
 				damage = 21 if heavy else 13
 				period = 23
+		role = "spider" if code == "a" else kind
 		hp = max_hp
-		dist = 85.0 if code == "g" else REACH
+		dist = 85.0 if kind == "guard" else REACH
 		previous = dist
 
 var phase := Phase.READY
@@ -97,6 +111,111 @@ var arrivals: Array[Dictionary] = []
 var cursor := 0
 var _id := 0
 var _commands: Array[Dictionary] = []
+var cards: Dictionary[int, Dictionary] = {}
+var _next_card := 0
+
+func _add_card(body: String, ability := "") -> int:
+	var id := _next_card
+	_next_card += 1
+	cards[id] = {"kind": body, "ability": ability}
+	return id
+
+func kind(id: int) -> String:
+	return cards[id].kind if cards.has(id) else ""
+
+func trait_of(id: int) -> String:
+	return cards[id].ability if cards.has(id) else ""
+
+func card_name(id: int) -> String:
+	return Cards.title(kind(id),trait_of(id))
+
+func description(id: int, deploy: bool) -> String:
+	var body := kind(id)
+	var ability := trait_of(id)
+	if ability.is_empty():
+		return Cards.description(body,deploy)
+	var action := "自动射击" if deploy else "全路齐射"
+	if Cards.is_fighter(body):
+		action = "驻守" if deploy else "增援 %d 秒" % Cards.RESCUE_SECONDS
+	match ability:
+		Cards.SPIDER: return action + " · 减速 %d 秒" % Cards.WEB_SECONDS
+		Cards.TOWER: return action + (" · 额外远射" if Cards.is_fighter(body) else " · 双箭")
+		Cards.GUARD: return action + " · 伤害 +%d" % Cards.GUARD_BONUS
+		_: return action + " · 延迟出手"
+
+func prepare(value: int = DEFAULT_SEED) -> void:
+	start(value)
+	phase = Phase.PREP
+	for i in 2:
+		deck.insert(i,_add_card(Cards.SPIDER))
+
+func begin_night() -> bool:
+	if phase != Phase.PREP:
+		return false
+	phase = Phase.PLAY
+	holding = false
+	paused = false
+	return true
+
+func preview(base: int, material: int) -> Dictionary:
+	var body := kind(base)
+	var ability := kind(material)
+	var result := {"ok":false, "reason":"", "base":base, "material":material, "name":"",
+		"kind":body, "trait":ability, "slot":"", "period":"", "effect":"", "deploy":"", "tactic":""}
+	if phase != Phase.PREP:
+		result.reason = "仅可在战前合成"
+	elif base == material:
+		result.reason = "请选择两张不同的牌"
+	elif base in damaged or material in damaged:
+		result.reason = "损坏牌须先修复"
+	elif material in stationed:
+		result.reason = "驻城牌只能作主体"
+	elif (base not in hand and base not in deck and base not in stationed) or (material not in hand and material not in deck):
+		result.reason = "卡牌已不在可用区域"
+	elif not trait_of(base).is_empty() or not trait_of(material).is_empty():
+		result.reason = "成品已封口"
+	elif body != Cards.TOWER and not Cards.is_fighter(body):
+		result.reason = "法术只能作材料"
+	elif not Cards.PREFIX.has(ability):
+		result.reason = "无法转移能力"
+	else:
+		result.ok = true
+		result.name = Cards.title(body,ability)
+		result.slot = "塔位" if body == Cards.TOWER else "驻军位"
+		result.period = "%.2f 秒" % (Cards.period(body)*STEP)
+		result.effect = Cards.effect(body,ability,HZ)
+		result.deploy = Cards.description(body,true)
+		result.tactic = Cards.description(body,false)
+	return result
+
+func fuse(base: int, material: int) -> int:
+	var plan := preview(base,material)
+	if not plan.ok:
+		return -1
+	var id := _add_card(plan.kind,plan["trait"])
+	for consumed in [base,material]:
+		hand.erase(consumed)
+		deck.erase(consumed)
+		cards.erase(consumed)
+	if base in stationed:
+		stationed[id] = stationed[base]
+		stationed.erase(base)
+		for tower in towers:
+			if tower.id == base:
+				tower.id = id
+				tower.ability = plan["trait"]
+		for u in units:
+			if u.card == base:
+				u.card = id
+				u.ability = plan["trait"]
+	else:
+		hand.push_front(id)
+		if hand.size() > Cards.INITIAL_HAND:
+			deck.push_front(hand.pop_back())
+	while hand.size() < Cards.INITIAL_HAND and not deck.is_empty():
+		_draw_card()
+	return id
+
 
 func start(value: int = DEFAULT_SEED) -> void:
 	phase = Phase.PLAY
@@ -106,7 +225,11 @@ func start(value: int = DEFAULT_SEED) -> void:
 	fire = FIRE_MAX
 	mana = Cards.INITIAL_MANA
 	_shuffle.seed = value
-	deck.assign(range(Cards.PACK.size()))
+	cards.clear()
+	deck.clear()
+	_next_card = 0
+	for body in Cards.PACK:
+		deck.append(_add_card(body))
 	discard.clear()
 	damaged.clear()
 	stationed.clear()
@@ -153,10 +276,10 @@ func _draw_card() -> void:
 	if not deck.is_empty():
 		hand.append(deck.pop_front())
 
-func count_at(side: int, kind: String) -> int:
+func count_at(side: int, body: String) -> int:
 	var count := 0
 	for id in stationed:
-		if stationed[id] == side and Cards.PACK[id] == kind:
+		if stationed[id] == side and (kind(id) == body or (body == Cards.GUARD and kind(id) == Cards.SPIDER)):
 			count += 1
 	return count
 
@@ -174,22 +297,22 @@ func set_paused(value: bool) -> void:
 func issue(id: int, side: int, deploy: bool) -> String:
 	if phase != Phase.PLAY or side not in [0, 1] or id not in hand:
 		return "无效目标"
-	var kind: String = Cards.PACK[id]
-	if deploy and kind == Cards.PULSE:
+	var body := kind(id)
+	if deploy and body == Cards.PULSE:
 		return "法术无法驻城"
 	if mana < Cards.cost(deploy):
 		return "灵力不足"
 	if deploy:
-		if kind == Cards.TOWER and count_at(side, kind) >= Cards.TOWER_LIMIT:
+		if body == Cards.TOWER and count_at(side,body) >= Cards.TOWER_LIMIT:
 			return "箭塔已满"
-		if kind == Cards.GUARD and count_at(side, kind) > 0:
+		if Cards.is_fighter(body) and count_at(side,Cards.GUARD) > 0:
 			return "已有驻守"
-	elif kind == Cards.GUARD:
+	elif Cards.is_fighter(body):
 		for u in units:
 			if u.lane == side and u.expires > 0:
 				return "已在增援"
 		for order in _commands:
-			if order.side == side and not order.deploy and Cards.PACK[order.id] == Cards.GUARD:
+			if order.side == side and not order.deploy and Cards.is_fighter(kind(order.id)):
 				return "已在增援"
 	elif enemy_count(side) == 0:
 		return "此路无敌军"
@@ -207,26 +330,30 @@ func play(id: int, side: int, deploy: bool) -> bool:
 	_commands.append({"id": id, "side": side, "deploy": deploy})
 	return true
 
-func _spawn(side: int, code: String, card := -1, expires := -1) -> void:
+func _spawn(side: int, code: String, card := -1, expires := -1, ability := "") -> void:
 	_id += 1
 	var u := Unit.new(_id, side, code, tick)
 	u.card = card
 	u.expires = expires
-	if code == "g":
+	u.ability = ability
+	if u.kind == "guard":
 		for other in units:
 			if other.lane == side and other.kind == "guard":
 				u.dist = minf(u.dist, maxf(0.0, other.dist - 48.0))
 		u.previous = u.dist
 	units.append(u)
-	events.append({"type": "summon" if code == "g" else "spawn", "unit": u})
+	events.append({"type": "summon" if u.kind == "guard" else "spawn", "unit": u})
 
 func _execute(id: int, side: int, deploy: bool) -> void:
-	var kind: String = Cards.PACK[id]
-	if kind == Cards.GUARD:
-		_spawn(side, "g", id if deploy else -1, -1 if deploy else tick + Cards.RESCUE_SECONDS * HZ)
+	var body := kind(id)
+	var ability := trait_of(id)
+	if Cards.is_fighter(body):
+		_spawn(side, "a" if body == Cards.SPIDER else "g", id if deploy else -1,
+			-1 if deploy else tick + Cards.RESCUE_SECONDS * HZ, ability)
 	elif deploy:
 		var tower := Tower.new()
 		tower.id = id
+		tower.ability = ability
 		tower.lane = side
 		for other in towers:
 			if other.lane == side and other.slot == 0:
@@ -234,12 +361,12 @@ func _execute(id: int, side: int, deploy: bool) -> void:
 		towers.append(tower)
 		events.append({"type": "build", "tower": tower})
 	else:
-		var pulse := kind == Cards.PULSE
+		var pulse := body == Cards.PULSE
 		events.append({"type": "burst" if pulse else "volley", "side": side})
 		for u in units:
 			if u.lane != side or u.kind == "guard":
 				continue
-			u.hp -= Cards.PULSE_DAMAGE if pulse else Cards.VOLLEY_DAMAGE
+			u.hp -= Cards.PULSE_DAMAGE if pulse else Cards.VOLLEY_DAMAGE + _on_hit(ability,u,true)
 			u.hurt = tick
 			if pulse:
 				u.dist = minf(REACH, u.dist + Cards.KNOCKBACK)
@@ -260,12 +387,28 @@ func _damage_towers(side: int) -> void:
 			towers.remove_at(i)
 			events.append({"type": "ruin", "tower": tower})
 
+# The same single-hit modifier is used by ranged, melee and one-shot attacks.
+# An inherited bow on a moving unit has its own timer instead of replacing melee.
+func _on_hit(ability: String, target: Unit, before_move := false) -> int:
+	match ability:
+		Cards.SPIDER:
+			target.slow_until = tick + Cards.WEB_SECONDS * HZ + (0 if before_move else 1)
+			events.append({"type":"web","unit":target})
+		Cards.GUARD:
+			return Cards.GUARD_BONUS
+		Cards.PULSE:
+			target.next_attack = maxi(tick,target.next_attack) + Cards.STAGGER_STEPS
+		Cards.TOWER:
+			return Cards.TOWER_DAMAGE
+	return 0
+
 func _strike(attacker: Unit, target: Unit, damage: Dictionary) -> void:
 	if tick < attacker.next_attack:
 		return
 	attacker.swing = tick
 	attacker.next_attack = tick + attacker.period
-	damage[target.id] = int(damage.get(target.id, 0)) + attacker.damage
+	var bonus := 0 if attacker.ability == Cards.TOWER else _on_hit(attacker.ability,target)
+	damage[target.id] = int(damage.get(target.id, 0)) + attacker.damage + bonus
 
 func _advance_lane(side: int, damage: Dictionary) -> void:
 	var guards: Array[Unit] = []
@@ -293,7 +436,8 @@ func _advance_lane(side: int, damage: Dictionary) -> void:
 	var stop := GATE if guards.is_empty() else guards[0].dist + 56.0
 	for foe in foes:
 		# Only a fire pulse can knock back enemies, never a late reinforcement.
-		foe.dist = minf(foe.dist, maxf(stop, foe.dist - foe.speed * STEP))
+		var rate := Cards.WEB_SPEED if tick < foe.slow_until else 1.0
+		foe.dist = minf(foe.dist, maxf(stop, foe.dist - foe.speed * rate * STEP))
 		if not guards.is_empty() and foe.dist <= guards[0].dist + 58.0:
 			_strike(foe, guards[0], damage)
 		stop = foe.dist + 54.0
@@ -301,9 +445,13 @@ func _advance_lane(side: int, damage: Dictionary) -> void:
 		for tower in towers:
 			if tower.lane == side and tick >= tower.next_attack and foes[0].dist <= Cards.TOWER_RANGE:
 				tower.next_attack = tick + Cards.TOWER_PERIOD
-				damage[foes[0].id] = int(damage.get(foes[0].id, 0)) + Cards.TOWER_DAMAGE
+				damage[foes[0].id] = int(damage.get(foes[0].id, 0)) + Cards.TOWER_DAMAGE + _on_hit(tower.ability,foes[0])
 				events.append({"type": "arrow", "unit": foes[0], "tower": tower})
 		for g in guards:
+			if g.ability == Cards.TOWER and tick >= g.next_shot and foes[0].dist - g.dist <= Cards.RANGED_REACH:
+				g.next_shot = tick + Cards.TOWER_PERIOD
+				damage[foes[0].id] = int(damage.get(foes[0].id, 0)) + Cards.TOWER_DAMAGE
+				events.append({"type": "arrow", "unit": foes[0], "tower":null, "source":g})
 			if foes[0].dist - g.dist <= (76.0 if g == guards[0] else 110.0):
 				_strike(g, foes[0], damage)
 
@@ -360,12 +508,233 @@ func step() -> void:
 	elif cursor == arrivals.size() and kills + breaches == arrivals.size():
 		phase = Phase.WON
 
-func snapshot() -> Array:
-	var state := [run_seed, tick, phase, paused, holding, fire, mana, kills, breaches, wave, cursor, _id,
-		_commands.duplicate(true), hand.duplicate(), deck.duplicate(), discard.duplicate(),
-		damaged.duplicate(), stationed.duplicate(), _shuffle.state]
-	for tower in towers:
-		state.append([tower.id, tower.lane, tower.slot, tower.hp, tower.next_attack])
+# Snapshot schema names are explicit. Never load a property named by a save file.
+const SAVE_VERSION := 1
+const CONTENT_VERSION := "0.3.0"
+const COUNTERS := ["phase","tick","fire","mana","kills","breaches","wave","run_seed","cursor","_id","_next_card"]
+const CARD_ZONES := ["deck","hand","discard","damaged"]
+const UNIT_FIELDS := ["id","lane","code","born","card","expires","hp","dist","previous","swing","hurt",
+	"next_attack","ability","slow_until","next_shot"]
+const TOWER_FIELDS := ["id","lane","slot","hp","next_attack","ability"]
+
+static func _record(obj: Object, fields: Array) -> Dictionary:
+	var result := {}
+	for field in fields:
+		result[field] = obj.get(field)
+	return result
+
+func dump_state() -> Dictionary:
+	var data := _record(self,COUNTERS)
+	data.version = SAVE_VERSION
+	data.content = CONTENT_VERSION
+	data.night = 1
+	data.shuffle = _shuffle.state
+	data.cards = cards.duplicate(true)
+	data.stationed = stationed.duplicate()
+	data.commands = _commands.duplicate(true)
+	data.arrivals = arrivals.duplicate(true)
+	for key in CARD_ZONES:
+		data[key] = get(key).duplicate()
+	data.units = []
+	data.towers = []
 	for u in units:
-		state.append([u.id, u.kind, u.lane, u.hp, u.dist, u.previous, u.next_attack, u.swing, u.hurt, u.born, u.heavy, u.card, u.expires])
-	return state
+		data.units.append(_record(u,UNIT_FIELDS))
+	for tower in towers:
+		data.towers.append(_record(tower,TOWER_FIELDS))
+	return data
+
+func snapshot() -> Array:
+	return [dump_state(),paused,holding]
+
+func restore_state(raw: Variant) -> bool:
+	if not raw is Dictionary:
+		return false
+	# Decode in isolation. Invalid saves must not even partially reset a running game.
+	var candidate: RefCounted = get_script().new()
+	if not candidate._decode(raw):
+		return false
+	for key in COUNTERS + CARD_ZONES + ["cards","stationed","_commands","arrivals","units","towers","_shuffle"]:
+		set(key,candidate.get(key))
+	paused = phase == Phase.PLAY
+	holding = false
+	events.clear()
+	return true
+
+static func _valid_record(row: Variant, fields: Array, sample: Object) -> bool:
+	if not row is Dictionary or row.size() != fields.size():
+		return false
+	for field in fields:
+		if typeof(row.get(field)) != typeof(sample.get(field)):
+			return false
+	return true
+
+func _decode(data: Dictionary) -> bool:
+	if not data.get("version") is int or not data.get("content") is String or not data.get("night") is int:
+		return false
+	if data.version != SAVE_VERSION or data.content != CONTENT_VERSION or data.night != 1:
+		return false
+	for key in COUNTERS + ["shuffle"]:
+		if not data.get(key) is int:
+			return false
+	for key in CARD_ZONES + ["units","towers","commands","arrivals"]:
+		if not data.get(key) is Array or data[key].size() > 256:
+			return false
+	if not data.get("cards") is Dictionary or not data.get("stationed") is Dictionary:
+		return false
+	start(data.run_seed)
+	if data.arrivals != arrivals:
+		return false
+	if data.phase not in [Phase.PLAY,Phase.WON,Phase.LOST,Phase.PREP]:
+		return false
+	for key in COUNTERS:
+		set(key,data[key])
+	if tick < 0 or tick > 100000 or fire < 0 or fire > FIRE_MAX or mana < 0 or mana > Cards.MANA_MAX:
+		return false
+	if wave < 1 or wave > WAVE_START.size() or cursor < 0 or cursor > arrivals.size():
+		return false
+	if kills < 0 or kills > cursor or breaches < 0 or breaches > cursor or _id < cursor or _id > 100000:
+		return false
+	if (wave > 1 and WAVE_START[wave-1]*HZ >= tick) or (wave < WAVE_START.size() and WAVE_START[wave]*HZ < tick):
+		return false
+	if (cursor > 0 and arrivals[cursor-1].at >= tick) or (cursor < arrivals.size() and arrivals[cursor].at < tick):
+		return false
+	if phase == Phase.PREP and (tick != 0 or not data.commands.is_empty()):
+		return false
+	if (phase == Phase.LOST) != (fire == 0) or (phase == Phase.WON) != (fire > 0 and kills+breaches == arrivals.size()):
+		return false
+	if phase != Phase.PLAY and not data.commands.is_empty():
+		return false
+	_shuffle.state = data.shuffle
+	if not _decode_cards(data):
+		return false
+	var pending := stationed.duplicate()
+	var rescues := []
+	if not _decode_units(data.units,pending,rescues) or not _decode_towers(data.towers,pending):
+		return false
+	return _decode_commands(data.commands,pending,rescues) and pending.is_empty()
+
+func _decode_cards(data: Dictionary) -> bool:
+	if data.cards.is_empty() or data.cards.size() > 128 or _next_card < data.cards.size() or _next_card > 100000:
+		return false
+	cards.clear()
+	for id in data.cards:
+		var row: Variant = data.cards[id]
+		if not id is int or id < 0 or id >= _next_card or not row is Dictionary:
+			return false
+		if not row.get("kind") is String or not Cards.NAMES.has(row.kind) or not row.get("ability") is String:
+			return false
+		if not row.ability.is_empty() and (not Cards.PREFIX.has(row.ability) or row.kind == Cards.PULSE):
+			return false
+		cards[id] = {"kind":row.kind,"ability":row.ability}
+	var remaining := cards.duplicate()
+	for zone in CARD_ZONES:
+		var ids: Array = get(zone)
+		ids.clear()
+		for id in data[zone]:
+			if not id is int or not cards.has(id):
+				return false
+			if zone == "damaged":
+				if id not in discard or id in damaged or kind(id) != Cards.TOWER:
+					return false
+			elif not remaining.erase(id):
+				return false
+			ids.append(id)
+	for id in data.stationed:
+		var lane: Variant = data.stationed[id]
+		if not id is int or not remaining.erase(id) or not lane is int or lane not in [0,1] or kind(id) == Cards.PULSE:
+			return false
+		stationed[id] = lane
+	for side in 2:
+		if count_at(side,Cards.TOWER) > Cards.TOWER_LIMIT or count_at(side,Cards.GUARD) > 1:
+			return false
+	return remaining.is_empty() and hand.size() <= Cards.HAND_MAX
+
+func _decode_units(rows: Array, pending: Dictionary, rescues: Array) -> bool:
+	var sample := Unit.new(0,0,"b",0)
+	var last_id := 0
+	var enemies := 0
+	for row in rows:
+		if not _valid_record(row,UNIT_FIELDS,sample):
+			return false
+		if row.code not in ["a","g","B","b","s"] or row.lane not in [0,1] or row.id <= last_id or row.id > _id:
+			return false
+		var u := Unit.new(row.id,row.lane,row.code,row.born)
+		for key in UNIT_FIELDS:
+			u.set(key,row[key])
+		if u.hp <= 0 or u.hp > u.max_hp or u.born < 0 or u.born > tick:
+			return false
+		for d: float in [u.dist,u.previous]:
+			if not is_finite(d) or d < 0 or d > REACH:
+				return false
+		for t: int in [u.next_attack,u.next_shot,u.slow_until]:
+			if t < 0 or t > tick + 10000:
+				return false
+		if u.swing < -100 or u.hurt < -100 or u.swing > tick or u.hurt > tick:
+			return false
+		if u.slow_until > tick + Cards.WEB_SECONDS*HZ or u.next_shot > tick + Cards.TOWER_PERIOD:
+			return false
+		if u.kind != "guard":
+			if u.card != -1 or u.expires != -1 or not u.ability.is_empty():
+				return false
+			enemies += 1
+		elif u.expires >= 0:
+			if u.card != -1 or u.lane in rescues or u.expires < tick or u.expires != u.born + Cards.RESCUE_SECONDS * HZ:
+				return false
+			if not u.ability.is_empty() and not Cards.PREFIX.has(u.ability):
+				return false
+			rescues.append(u.lane)
+		elif u.expires != -1 or pending.get(u.card,-1) != u.lane or kind(u.card) != u.role or trait_of(u.card) != u.ability:
+			return false
+		else:
+			pending.erase(u.card)
+		last_id = u.id
+		units.append(u)
+	return enemies + kills + breaches == cursor
+
+func _decode_towers(rows: Array, pending: Dictionary) -> bool:
+	var occupied := []
+	var sample := Tower.new()
+	for row in rows:
+		if not _valid_record(row,TOWER_FIELDS,sample):
+			return false
+		if row.lane not in [0,1] or row.slot not in [0,1] or row.hp < 1 or row.hp > Cards.TOWER_HP:
+			return false
+		if row.next_attack < 0 or row.next_attack > tick + Cards.TOWER_PERIOD:
+			return false
+		if pending.get(row.id,-1) != row.lane or kind(row.id) != Cards.TOWER or trait_of(row.id) != row.ability:
+			return false
+		var place := Vector2i(row.lane,row.slot)
+		if place in occupied:
+			return false
+		occupied.append(place)
+		pending.erase(row.id)
+		var tower := Tower.new()
+		for key in TOWER_FIELDS:
+			tower.set(key,row[key])
+		towers.append(tower)
+	return true
+
+func _decode_commands(rows: Array, pending: Dictionary, rescues: Array) -> bool:
+	var seen := []
+	var spent := 0
+	for row in rows:
+		if not row is Dictionary or not row.get("id") is int or not row.get("side") is int or not row.get("deploy") is bool:
+			return false
+		if row.id in seen or row.side not in [0,1]:
+			return false
+		if row.deploy:
+			if pending.get(row.id,-1) != row.side:
+				return false
+			pending.erase(row.id)
+		elif row.id not in discard or row.id in damaged:
+			return false
+		elif Cards.is_fighter(kind(row.id)):
+			if row.side in rescues:
+				return false
+			rescues.append(row.side)
+		elif enemy_count(row.side) == 0:
+			return false
+		seen.append(row.id)
+		spent += Cards.cost(row.deploy)
+		_commands.append({"id":row.id,"side":row.side,"deploy":row.deploy})
+	return spent + mana <= Cards.MANA_MAX

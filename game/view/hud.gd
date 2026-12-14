@@ -3,6 +3,12 @@ extends Node2D
 signal command(id: String)
 signal selected(id: int)
 signal dropped(id: int, lane: int, deploy: bool)
+signal fuse_requested(base: int, material: int)
+const Workshop = preload("res://view/workshop.gd")
+const Mark = preload("res://view/emblems.gd")
+var forge := Workshop.new()
+var resume_label := ""
+var confirm_new := false
 const Cards = preload("res://data/cards.gd")
 const TOWER := preload("res://art/units/watchtower.svg")
 const HALO := preload("res://art/halo.svg")
@@ -46,7 +52,7 @@ var _plates := {}
 # Each atlas cell includes four pixels for the selection rim and a one-pixel gutter.
 const CARD_SIZE := Vector2(126,134)
 const CELL := Vector2i(136,144)
-const FACES := [Cards.TOWER, Cards.GUARD, Cards.PULSE]
+const FACES := [Cards.TOWER, Cards.GUARD, Cards.PULSE, Cards.SPIDER]
 const PRICE_STATES := Cards.DEPLOY_COST + 1
 var _faces: Texture2D
 
@@ -79,7 +85,7 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	model = state
 	rate = speed
 	muted = silent
-	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,
+	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,confirm_new,
 		model.tick / Watch.HZ, model.hand.duplicate(),model.mana,model.deck.size(),model.discard.size(),
 		model.damaged.size(),model.stationed.size(),model.cursor,model.units.size(),
 		mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0]
@@ -94,9 +100,16 @@ func _layout() -> void:
 	hand_boxes.clear()
 	targets.clear()
 	var right := width * .5 - 50
+	if model.phase == Watch.Phase.PREP:
+		forge.layout()
+		return
 	boxes.sound = Rect2(right - 68,20,68,68)
 	if model.phase == Watch.Phase.READY:
-		boxes.start = Rect2(-165,568,330,82)
+		if resume_label.is_empty():
+			boxes.start = Rect2(-165,568,330,82)
+		else:
+			boxes.start = Rect2(-306,568,275,82)
+			boxes.load = Rect2(8,568,300,82)
 	elif model.phase == Watch.Phase.PLAY:
 		boxes.pause = Rect2(right - 148,20,68,68)
 		boxes.speed = Rect2(right - 240,20,78,68)
@@ -110,6 +123,7 @@ func _layout() -> void:
 		elif model.paused:
 			boxes.restart = Rect2(-245,287,228,70)
 			boxes.resume = Rect2(17,287,228,70)
+			boxes.home = Rect2(-113,406,226,58)
 	else:
 		boxes.restart = Rect2(-154,436,308,78)
 
@@ -117,6 +131,7 @@ func reset_feedback() -> void:
 	flash_time = 0
 	vitals.clear()
 	loss_tick = -100
+	confirm_new = false
 	cancel_pointer()
 
 func lost_fire(at: int, amount: int) -> void:
@@ -174,7 +189,7 @@ func _down(pointer: int, p: Vector2) -> void:
 	queue_redraw()
 
 func _move(pointer: int, p: Vector2) -> void:
-	if _pointer == pointer and held >= 0:
+	if _pointer == pointer and (held >= 0 or pressed.begins_with("pick:")):
 		_cursor = p
 		_dragging = _dragging or _origin.distance_to(p) >= DRAG_DISTANCE
 		queue_redraw()
@@ -187,7 +202,9 @@ func _up(pointer: int, p: Vector2, canceled: bool) -> void:
 		return
 	_move(pointer, p)
 	_pointer = NO_POINTER
-	if held >= 0:
+	if model.phase == Watch.Phase.PREP:
+		forge.release(pressed,_button(p),_dragging)
+	elif held >= 0:
 		var target := _hit(targets, p)
 		var from_hand := _hit(hand_boxes, _origin) >= 0
 		if target >= 0 and (from_hand or _hit(targets, _origin) == target):
@@ -227,6 +244,18 @@ func _words(content: String, x: float, y: float, size: int, col: Color=BONE, fac
 	var extent := face.get_string_size(content,HORIZONTAL_ALIGNMENT_LEFT,-1,size)
 	var at := Vector2(round(x-extent.x*.5),round(y + (face.get_ascent(size)-face.get_descent(size))*.5))
 	canvas.draw_string(face,at,content,HORIZONTAL_ALIGNMENT_LEFT,-1,size,col)
+
+func _fit(content: String, x: float, y: float, point: int, limit: float, col: Color=BONE, face: Font=LABEL) -> void:
+	var length := face.get_string_size(content,HORIZONTAL_ALIGNMENT_LEFT,-1,point).x
+	if length > limit:
+		point = maxi(14,floori(point * limit / length))
+	_words(content,x,y,point,col,face)
+
+func _secondary(id: String, label: String, point := 22, enabled := true) -> void:
+	var r: Rect2 = boxes[id]
+	var center := r.get_center()
+	_plate(r,Color("#273e50") if pressed==id else Color("#122438"),Color("#8fb3b9") if enabled else Color("#334863"))
+	_fit(label,center.x,center.y,point,r.size.x-12,BONE if enabled else STONE,FACE)
 
 func _gem(x: float,y: float,r: float,c: Color, canvas: Node2D=self) -> void:
 	canvas.draw_set_transform(Vector2(x,y),PI/4)
@@ -294,8 +323,13 @@ func _intro() -> void:
 	_words(name_text,1,107,size,Color("#0a1123"),FACE)
 	_words(name_text,0,103,size,BONE,FACE)
 	_rule(167,145)
-	_primary("start","开始守夜",33)
-	_words("点选或拖动手牌，驻城或施放战术，守住三波敌军",0,688,22,Color("#cee1e4"))
+	if resume_label.is_empty():
+		_primary("start","战前整备",33)
+		_words("带上蜘蛛和箭塔，试试交换它们的合成顺序",0,688,22,Color("#cee1e4"))
+	else:
+		_secondary("start","确认重开" if confirm_new else "新的一局",27)
+		_primary("load","保留存档" if confirm_new else "继续守夜",28)
+		_words("重开将替换当前进度" if confirm_new else resume_label,0,688,22,RED if confirm_new else MINT)
 
 func _top() -> void:
 	var x := -width * .5 + 50
@@ -324,13 +358,24 @@ func _top() -> void:
 
 func _card(id: int, rect: Rect2) -> void:
 	var row := mini(model.mana,PRICE_STATES-1) + (PRICE_STATES if held == id else 0)
-	var origin := Vector2(CELL * Vector2i(FACES.find(Cards.PACK[id]),row))
+	var body := model.kind(id)
+	var ability := model.trait_of(id)
+	if not ability.is_empty():
+		var c := rect.get_center()
+		_plate(rect.grow(4 if held==id else 0),Color("#2e2746"),BONE if held==id else Color("#c2a0e7"))
+		_plate(rect.grow(-5),Color("#231f38"),Color("#725b96"),9)
+		_words("驻2",c.x-24,c.y-48,18,MINT if model.mana >= 2 else RED)
+		_words("术1",c.x+24,c.y-48,18,MINT if model.mana >= 1 else RED)
+		Mark.portrait(self,body,ability,c+Vector2(0,-2),68)
+		_fit(model.card_name(id),c.x,c.y+45,21,115,Color("#eadaff"),FACE)
+		return
+	var origin := Vector2(CELL * Vector2i(FACES.find(body),row))
 	draw_texture_rect_region(_faces,rect.grow(4),Rect2(origin+Vector2.ONE,rect.grow(4).size))
 
 func _paint_card(brush: Node2D, kind: String, rect: Rect2, mana: int, active: bool) -> void:
 	var cx := rect.get_center().x
 	var y := rect.position.y
-	var accent := GOLD if kind == Cards.TOWER else MINT if kind == Cards.GUARD else Color("#ff9c73")
+	var accent := Mark.color(kind)
 	var fill := Color("#272335") if kind == Cards.TOWER else Color("#10343f") if kind == Cards.GUARD else Color("#402431")
 	if active:
 		_plate(rect.grow(4),accent,BONE,12,brush)
@@ -342,6 +387,8 @@ func _paint_card(brush: Node2D, kind: String, rect: Rect2, mana: int, active: bo
 		brush.draw_line(Vector2(cx+dir*45,y+40),Vector2(cx+dir*45,y+53),accent.darkened(.4),1.5)
 		brush.draw_line(Vector2(cx+dir*45,y+71),Vector2(cx+dir*45,y+84),accent.darkened(.4),1.5)
 	match kind:
+		Cards.SPIDER:
+			Mark.portrait(brush,kind,"",Vector2(cx,y+65),80)
 		Cards.TOWER:
 			brush.draw_texture_rect(TOWER,Rect2(cx-23,y+27,46,73),false)
 		Cards.GUARD:
@@ -386,9 +433,9 @@ func _commands() -> void:
 		_words("敌 %d"%foes,x+109,117,20,RED if foes else STONE)
 
 func _aim() -> void:
-	var kind: String = Cards.PACK[held]
+	var kind: String = model.kind(held)
 	_plate(Rect2(-183,103,366,74),Color("#0a192ef4"),Color("#927550"))
-	_words("%s   ·   %s" % [Cards.NAMES[kind],"战术暂停" if model.paused else "持牌暂停"],0,123,23,GOLD,FACE)
+	_fit("%s   ·   %s" % [model.card_name(held),"战术暂停" if model.paused else "持牌暂停"],0,123,23,340,GOLD,FACE)
 	_words("选择一侧目标，空白处取消",0,155,19,BONE)
 	var hover := _hit(targets, _cursor) if _pointer != NO_POINTER else -1
 	for i in targets.size():
@@ -411,7 +458,7 @@ func _aim() -> void:
 		else:
 			action += "   ·   %d 灵" % Cards.cost(deploy)
 		_words(action,p.x,p.y-17,23,color,FACE)
-		_words(Cards.description(kind,deploy) if ok else issue,p.x,p.y+17,20,BONE if ok else RED)
+		_fit(model.description(held,deploy) if ok else issue,p.x,p.y+17,20,291,BONE if ok else RED)
 	if _dragging and hover < 0:
 		draw_arc(_cursor,26,0,TAU,32,GOLD,3,true)
 		_gem(_cursor.x, _cursor.y,6,BONE)
@@ -428,6 +475,7 @@ func _pause_panel() -> void:
 	_plate(boxes.restart,Color("#27384c"),Color("#88a7b2"))
 	_words("重新守夜",-131,322,26,BONE,FACE)
 	_primary("resume","继续",27)
+	_secondary("home","保存并返回")
 
 func _finish() -> void:
 	var won := model.phase == Watch.Phase.WON
@@ -444,6 +492,12 @@ func _finish() -> void:
 func _draw() -> void:
 	if not model:
 		return
+	if model.phase == Watch.Phase.PREP:
+		forge.draw()
+		if flash_time > 0:
+			_plate(Rect2(-194,23,388,61),DARK,GOLD)
+			_fit(flash,0,52,22,365,GOLD)
+		return
 	for data in vitals:
 		var p: Vector2 = data[0]
 		draw_rect(Rect2(p-Vector2(24,4),Vector2(48,8)),DARK)
@@ -451,6 +505,9 @@ func _draw() -> void:
 	match model.phase:
 		Watch.Phase.READY:
 			_intro()
+			if flash_time > 0:
+				_plate(Rect2(-225,501,450,48),DARK,GOLD)
+				_fit(flash,0,525,21,425,GOLD)
 		Watch.Phase.PLAY:
 			_top()
 			_commands()
