@@ -13,6 +13,20 @@ var saw_cast := false
 var saw_king := false
 var saw_rage := false
 var saved_count := 0
+var gray := false
+
+# A test-only canvas. Keep the original hit regions and all simulation input,
+# omit label drawing and mask just the printed numbers on the cost tokens.
+class SilhouetteFaces extends "res://view/card_face.gd":
+	func _token(ui: Node2D, index: int, center: Vector2, span: float) -> void:
+		super._token(ui,index,center,span)
+		if index>=DEPLOY and index<=TACTIC+BLOCKED:
+			ui.draw_circle(center,span*.238,Color("#202832"))
+
+class SilhouetteHUD extends "res://view/hud.gd":
+	func _words(_content: String, _x: float, _y: float, _size: int, _col: Color=BONE,
+			_face: Font=LABEL, _canvas: Node2D=self) -> void:
+		pass
 
 func check(ok: bool, label: String) -> void:
 	if not ok:
@@ -20,7 +34,8 @@ func check(ok: bool, label: String) -> void:
 		printerr("FAIL ", label)
 
 func _initialize() -> void:
-	visual = "--visual" in OS.get_cmdline_user_args()
+	gray = "--gray" in OS.get_cmdline_user_args()
+	visual = gray or "--visual" in OS.get_cmdline_user_args()
 	_run.call_deferred()
 
 func _shot(label: String) -> void:
@@ -28,6 +43,7 @@ func _shot(label: String) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
+	if gray: image.convert(Image.FORMAT_L8)
 	var path := shot_dir.path_join(label+".png")
 	check(image!=null and image.save_png(path)==OK,"render "+label)
 	print("SCENE ",label)
@@ -149,10 +165,15 @@ func _run() -> void:
 	var plan := planner.run(1214,raid)
 	check(plan.phase==Watch.Phase.WON and plan.night==5,"playtest plan")
 	night = Night.new()
+	if gray:
+		night.hud.free()
+		night.hud=SilhouetteHUD.new()
+		night.hud.card_face=SilhouetteFaces.new()
 	root.add_child(night)
 	night.set_process(false)
 	night.sound.set_muted(true)
-	shot_dir = ProjectSettings.globalize_path("res://../build/avd-s1/desktop-"+str(int(night.view_size.x)))
+	var prefix := "gray-" if gray else "desktop-"
+	shot_dir = ProjectSettings.globalize_path("res://../build/avd-s1/"+prefix+str(int(night.view_size.x)))
 	if visual:
 		DirAccess.make_dir_recursive_absolute(shot_dir)
 		await process_frame

@@ -25,15 +25,19 @@ def adb(*args):
     return subprocess.check_output([str(ADB), "-s", TARGET, *map(str, args)], timeout=55)
 
 
+def confirm_emulator():
+    adb("wait-for-device")
+    if (adb("emu", "avd", "name").partition(b"\n")[0].strip() != b"Aigame_API36"
+            or adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1"):
+        raise RuntimeError("Wrong emulator")
+
+
 class Device:
     def __init__(self, version, label, width=1600):
         # A Godot export can restart the ADB server. The emulator console can
         # already know the AVD name while the shell is still reconnecting.
         # Wait only for the dedicated serial, within adb()'s existing timeout.
-        adb("wait-for-device")
-        if (adb("emu", "avd", "name").partition(b"\n")[0].strip() != b"Aigame_API36"
-                or adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1"):
-            raise RuntimeError("Wrong emulator")
+        confirm_emulator()
         installed = adb("shell", "dumpsys", "package", PACKAGE).decode(errors="replace")
         if "versionName=" + version not in installed:
             raise RuntimeError("Install the expected version first")
@@ -72,6 +76,8 @@ class Device:
 
     def start(self):
         self.attempt += 1
+        if self.attempt > 1:
+            confirm_emulator()
         adb("shell", "am", "start", "-S", "-W", "-n", PACKAGE + "/com.godot.game.GodotAppLauncher")
         self.pid = adb("shell", "pidof", PACKAGE).decode().strip()
         if not self.pid.isdigit():
@@ -92,7 +98,22 @@ class Device:
 
     def shot(self, name, delay=.45):
         time.sleep(delay)
-        image = adb("exec-out", "screencap", "-p")
+        # A daemon restart can return a truncated or empty buffer with exit 0.
+        # Only retry the read, never a preceding tap, swipe or card purchase.
+        for attempt in range(3):
+            if attempt:
+                confirm_emulator()
+                if adb("shell", "pidof", PACKAGE).decode().strip() != self.pid:
+                    raise RuntimeError("Game restarted while capturing " + name)
+            try:
+                image = adb("exec-out", "screencap", "-p")
+            except subprocess.CalledProcessError:
+                continue
+            if (len(image) >= 45 and image.startswith(b"\x89PNG\r\n\x1a\n")
+                    and image[-8:-4] == b"IEND"):
+                break
+        else:
+            raise RuntimeError("No complete AVD screenshot for " + name)
         if struct.unpack(">II", image[16:24]) != (self.width, 720):
             raise RuntimeError("Unexpected AVD size")
         (self.out / (name + ".png")).write_bytes(image)
