@@ -8,6 +8,9 @@ const Workshop = preload("res://view/workshop.gd")
 const Camp = preload("res://view/camp.gd")
 var forge := Workshop.new()
 var camp := Camp.new()
+const Codex = preload("res://view/codex.gd")
+var codex := Codex.new()
+var new_medals: Array[String] = []
 var resume_label := ""
 var confirm_new := false
 var next_seed := Watch.DEFAULT_SEED
@@ -85,12 +88,16 @@ func _layout() -> void:
 	boxes.clear()
 	hand_boxes.clear()
 	targets.clear()
+	if codex.visible:
+		codex.layout(self)
+		return
 	var right := width * .5 - 50
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.layout()
 		return
 	boxes.sound = Rect2(right - 68,20,68,68)
 	if model.phase == Watch.Phase.READY:
+		boxes.codex = Rect2(-right,22,160,62)
 		if resume_label.is_empty() or confirm_new:
 			boxes.start = Rect2(-520,570,250,75)
 			boxes.journey = Rect2(-193,562,386,89)
@@ -316,6 +323,7 @@ func _sound_button() -> void:
 	draw_set_transform(Vector2.ZERO)
 
 func _intro() -> void:
+	_secondary("codex","缝魂录",25)
 	_words("雾 谷    ·    无 冕 之 夜",0,39,21,GOLD,FACE)
 	var name_text := "长 夜 孤 城"
 	var size := 76
@@ -467,12 +475,18 @@ func _finish() -> void:
 	_words("守住 %d 秒     击退 %d     城火 %d / 100"%[model.tick / Watch.HZ,model.kills,model.fire],0,386,22,MINT)
 	_primary("restart","同种子重开",26)
 	_secondary("home","返回首页")
+	codex.medal_strip(self,new_medals)
 
 func _draw() -> void:
 	if not model:
 		return
+	if codex.visible:
+		codex.draw(self)
+		return
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.draw()
+		if model.phase==Watch.Phase.WON and model.is_final():
+			codex.medal_strip(self,new_medals)
 		if flash_time > 0:
 			_plate(Rect2(-194,23,388,61),DARK,GOLD)
 			_fit(flash,0,52,22,365,GOLD)

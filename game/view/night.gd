@@ -9,6 +9,8 @@ const Stage = preload("res://view/stage.gd")
 const Overlay = preload("res://view/hud.gd")
 const Mark = preload("res://view/emblems.gd")
 const RunStore = preload("res://platform/run_store.gd")
+const Profile = preload("res://data/profile.gd")
+var profile := Profile.new("")
 const Cards = preload("res://data/cards.gd")
 const HALO := preload("res://art/halo.svg")
 const EMBER := preload("res://art/ember.svg")
@@ -110,12 +112,18 @@ func _ready() -> void:
 	hud.selected.connect(_select)
 	hud.dropped.connect(_drop)
 	hud.fuse_requested.connect(_fuse)
+	hud.codex.replay_seed.connect(_replay)
 	_layout()
 	get_viewport().size_changed.connect(_layout)
 	# Test instances created by an external SceneTree do not touch the user's slot.
 	if get_tree().current_scene == self:
+		profile = Profile.new()
 		store = RunStore.new()
 		_read_continue()
+		if profile.recovered:
+			hud.note("档案异常，已备份并重建")
+		elif profile.failed:
+			hud.note("档案不可用，原件已保留")
 	_show_intro()
 	print("NIGHTWATCH ready version=",ProjectSettings.get_setting("application/config/version")," platform=", OS.get_name(), " viewport=",view_size)
 
@@ -173,11 +181,20 @@ func _enter_camp(suggest: bool) -> void:
 		" night=",sim.night," campaign=",sim.is_campaign," pool=",hud.forge.pool,
 		" stationed=",sim.stationed.keys()," damaged=",sim.damaged," gold=",sim.gold)
 
-func _new_run(campaign: bool=false) -> void:
+func _replay(seed_value: int, campaign: bool) -> void:
+	if campaign:
+		_next_seed = seed_value
+		hud.next_seed = seed_value
+	_new_run(campaign,seed_value)
+
+func _new_run(campaign: bool=false, trial_seed := Watch.DEFAULT_SEED) -> void:
 	if campaign:
 		sim.campaign(_next_seed)
 	else:
-		sim.prepare()
+		sim.prepare(trial_seed)
+	hud.new_medals.clear()
+	profile.begin_run(sim.run_seed,campaign)
+	profile.observe(sim)
 	_enter_camp(true)
 	_save()
 
@@ -185,6 +202,10 @@ func _load() -> void:
 	if saved.is_empty() or not sim.restore_state(saved):
 		hud.note("读取失败，已保留存档")
 		return
+	profile.resume(sim)
+	hud.new_medals.clear()
+	if sim.phase==Watch.Phase.WON:
+		hud.new_medals = profile.settle(sim)
 	if sim.phase in [Watch.Phase.PREP,Watch.Phase.WON]:
 		_enter_camp(false)
 	else:
@@ -221,10 +242,12 @@ func _cycle_seed() -> void:
 	hud.next_seed = _next_seed
 
 func _fuse(base: int, material: int) -> void:
+	var extracted := material in sim.materials
 	var result := sim.fuse(base,material)
 	if result < 0:
 		hud.note("卡牌已变化，请重新选择")
 		return
+	profile.record_fusion(sim.kind(result),sim.trait_of(result),sim.second_of(result),extracted)
 	hud.forge.completed(result)
 	sound.play_cue("summon")
 	_save()
@@ -302,7 +325,9 @@ func _system_back(kind: String, now_ms: int) -> bool:
 		_:
 			return false
 	_back_block_until = now_ms + BACK_MERGE_MS
-	if hud.show_book:
+	if hud.codex.visible:
+		hud.codex.back(hud)
+	elif hud.show_book:
 		_action("close_book")
 	elif sim.holding:
 		hud.cancel_pointer()
@@ -321,6 +346,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if hud.codex.visible:
+			if event.keycode==KEY_ESCAPE:
+				hud.codex.back(hud)
+			return
 		match event.keycode:
 			KEY_SPACE:
 				if hud.show_book:
@@ -390,6 +419,12 @@ func _pause(value: bool) -> void:
 	print("NIGHTWATCH pause=",value," tick=",sim.tick," state=",hash(sim.snapshot()))
 
 func _action(id: String) -> void:
+	if hud.codex.visible:
+		hud.codex.action(hud,id)
+		return
+	if id=="codex":
+		hud.codex.open(hud,profile)
+		return
 	if id == "sound":
 		mute = not mute
 		sound.set_muted(mute)
@@ -411,6 +446,7 @@ func _action(id: String) -> void:
 	elif id.begins_with("claim:"):
 		var action := id.get_slice(":",1)
 		if sim.claim(sim.offer_id,action):
+			profile.observe(sim)
 			hud.camp.choice = ""
 			hud._layout()
 			hud.queue_redraw()
@@ -421,6 +457,7 @@ func _action(id: String) -> void:
 		var key := id.get_slice(":",1)
 		var ok := sim.pick_card(key) if id.begins_with("draft:") else sim.pick_relic(key)
 		if ok:
+			profile.observe(sim)
 			hud.camp.choice = ""
 			hud._layout()
 			hud.queue_redraw()
@@ -458,7 +495,7 @@ func _action(id: String) -> void:
 			if sim.is_campaign:
 				_next_seed = sim.run_seed
 				hud.next_seed = _next_seed
-			_new_run(sim.is_campaign)
+			_new_run(sim.is_campaign,sim.run_seed)
 	elif id in ["start","journey"]:
 		if sim.phase == Watch.Phase.READY and not saved.is_empty() and not hud.confirm_new:
 			hud.confirm_new = true
@@ -514,6 +551,8 @@ func _consume_events() -> void:
 		var typ: String = e.type
 		var u: Watch.Unit = e.get("unit")
 		match typ:
+			"spawn":
+				profile.record_enemy_seen(u.code)
 			"boss_warn","boss_interrupt","boss_hit","boss_rage","boss_down":
 				var notice := {"boss_warn":"骨王蓄力","boss_interrupt":"成功打断","boss_hit":"城火受创",
 					"boss_rage":"骨王狂怒","boss_down":"无冕骨王已陨"}
@@ -584,6 +623,7 @@ func _process(delta: float) -> void:
 			if sim.tick - _last_write >= 5*Watch.HZ:
 				_save()
 			if sim.phase != Watch.Phase.PLAY:
+				hud.new_medals = profile.settle(sim)
 				if sim.phase == Watch.Phase.WON:
 					hud.flash_time = 0
 					hud.camp.open(hud)
