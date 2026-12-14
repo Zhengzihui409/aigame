@@ -6,6 +6,7 @@ const Actor = preload("res://view/unit_sprite.gd")
 const SHADOW = preload("res://art/shadow.svg")
 const Sfx = preload("res://view/sound.gd")
 const Stage = preload("res://view/stage.gd")
+const Curtain = preload("res://view/curtain.gd")
 const Overlay = preload("res://view/hud.gd")
 const Mark = preload("res://view/emblems.gd")
 const RunStore = preload("res://platform/run_store.gd")
@@ -17,6 +18,8 @@ const FLOOR_Y := 494.0
 var sim := Watch.new()
 var sound := Sfx.new()
 var hud := Overlay.new()
+var curtain := Curtain.new()
+var stage := Stage.new()
 var actors := {}
 var sparks: Array[Dictionary] = []
 var bank := 0.0
@@ -97,7 +100,6 @@ func _ready() -> void:
 	cache.disable_3d = true
 	cache.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(cache)
-	var stage := Stage.new()
 	stage.position.x = 960
 	cache.add_child(stage)
 	var backdrop := Sprite2D.new()
@@ -108,6 +110,10 @@ func _ready() -> void:
 	add_child(sound)
 	add_child(hud)
 	hud.z_index = 10
+	add_child(curtain)
+	curtain.z_index = 20
+	curtain.hud_opacity.connect(func(alpha: float) -> void: hud.modulate.a = alpha)
+	hud.camp.page_changed.connect(sound.play_cue.bind("page"))
 	hud.command.connect(_action)
 	hud.selected.connect(_select)
 	hud.dropped.connect(_drop)
@@ -117,11 +123,11 @@ func _ready() -> void:
 	# Test instances created by an external SceneTree do not touch the user's slot.
 	if get_tree().current_scene == self:
 		settings = Settings.new()
-		sound.start_music()
 		_apply_settings(false)
 		store = RunStore.new()
 		_read_continue()
 	_show_intro()
+	curtain.startup()
 	print("NIGHTWATCH ready version=",ProjectSettings.get_setting("application/config/version")," platform=", OS.get_name(), " viewport=",view_size)
 
 func _read_continue() -> void:
@@ -152,6 +158,8 @@ func _save() -> bool:
 	return ok
 
 func _reset_display() -> void:
+	curtain.skip()
+	stage.set_night(sim.night)
 	for actor in actors.values():
 		actor.queue_free()
 	actors.clear()
@@ -170,8 +178,11 @@ func _reset_display() -> void:
 
 func _enter_camp(suggest: bool) -> void:
 	_reset_display()
+	curtain.page()
+	sound.ambience("camp")
+	sound.play_cue("page")
 	hud.model = sim
-	hud.camp.open(hud,"forge" if sim.can_fuse() else "scout")
+	hud.camp.open(hud,"forge" if sim.can_fuse() else "scout",suggest and sim.is_campaign and sim.night==2)
 	hud.forge.open(hud,suggest and sim.can_fuse())
 	hud.configure(minf(view_size.x,1920.0),sim)
 	hud.refresh(sim,speed,mute)
@@ -196,6 +207,8 @@ func _load() -> void:
 	else:
 		_reset_display()
 		_sync_actors()
+		curtain.page()
+		sound.ambience("boss" if sim.boss_status().get("alive",false) else "battle")
 		sound.set_paused(true)
 		hud.refresh(sim,speed,mute)
 	print("NIGHTWATCH restored phase=",sim.phase," tick=",sim.tick," fire=",sim.fire," mana=",sim.mana," hand=",sim.hand)
@@ -209,6 +222,8 @@ func _go_home(save_progress := true) -> void:
 	if store:
 		_read_continue()
 	_show_intro()
+	curtain.page()
+	sound.play_cue("page")
 
 func _complete() -> void:
 	if store and not store.finish():
@@ -221,7 +236,8 @@ func _complete() -> void:
 func _apply_settings(persist := true) -> void:
 	mute = settings.values.muted
 	sound.set_muted(mute)
-	sound.set_levels(settings.values.music,settings.values.effects)
+	sound.set_bgm_volume(settings.values.music / 100.0)
+	sound.set_sfx_volume(settings.values.effects / 100.0)
 	if persist and not settings.save():
 		hud.note("设置未能保存")
 
@@ -234,8 +250,9 @@ func _fuse(base: int, material: int) -> void:
 	if result < 0:
 		hud.note("卡牌已变化，请重新选择")
 		return
+	hud.camp.unlock_time = 0
 	hud.forge.completed(result)
-	sound.play_cue("summon")
+	sound.play_cue("stitch")
 	_save()
 	print("NIGHTWATCH fused base=",base," donor=",material," result=",result," name=",sim.card_name(result),
 		" cards=",sim.cards.size()," pool=",hud.forge.pool," stationed=",sim.stationed.keys()," damaged=",sim.damaged)
@@ -246,6 +263,7 @@ func _layout() -> void:
 		return
 	var zoom := minf(bounds.y / 720.0, bounds.x / 1280.0)
 	view_size = bounds / zoom
+	curtain.span = view_size
 	_rest_position = bounds * .5 - Vector2(0,360) * zoom
 	scale = Vector2.ONE * zoom
 	_shake(Vector2.ZERO)
@@ -264,6 +282,8 @@ func _layout() -> void:
 	hud.configure(span,sim)
 
 func _show_intro() -> void:
+	stage.set_night(1)
+	sound.ambience("camp")
 	for side in [-1,1]:
 		for slot in 4:
 			var actor := Actor.new()
@@ -283,6 +303,7 @@ func _notification(what: int) -> void:
 		if is_node_ready():
 			_system_back("focus_out",Time.get_ticks_msec())
 			if sim.phase == Watch.Phase.PLAY and not sim.paused:
+				curtain.skip()
 				_pause(true)
 			hud.cancel_pointer()
 			_save()
@@ -313,7 +334,9 @@ func _system_back(kind: String, now_ms: int) -> bool:
 		_:
 			return false
 	_back_block_until = now_ms + BACK_MERGE_MS
-	if hud.settings_panel.opened or hud.expedition.preparing:
+	if curtain.mode in [Curtain.Mode.TITLE,Curtain.Mode.LOGO]:
+		curtain.skip()
+	elif hud.settings_panel.opened or hud.expedition.preparing:
 		_action("back")
 	elif hud.show_book:
 		_action("close_book")
@@ -435,6 +458,7 @@ func _action(id: String) -> void:
 	elif id == "home":
 		_go_home()
 	elif id in ["book","close_book"]:
+		sound.play_cue("page")
 		hud.show_book = id=="book"
 		hud.confirm_restart = false
 	elif id == "load":
@@ -502,8 +526,11 @@ func _action(id: String) -> void:
 	elif id == "begin" and sim.begin_night():
 		_reset_display()
 		_sync_actors()
+		queue_redraw()
 		_save()
-		sound.play_cue("start")
+		curtain.enter_night(sim.night)
+		sound.ambience("battle")
+		sound.play_cue("bell")
 		print("NIGHTWATCH start seed=", sim.run_seed, " initial=",hash(sim.snapshot()))
 		print("NIGHTWATCH forecast night=",sim.night," raid=",sim.offer_id," side=",sim.offer_side," count=",sim.arrivals.size())
 	elif sim.phase == Watch.Phase.PLAY:
@@ -555,7 +582,12 @@ func _consume_events() -> void:
 		var typ: String = e.type
 		var u: Watch.Unit = e.get("unit")
 		match typ:
+			"spawn":
+				if u.boss:
+					sound.ambience("boss")
 			"boss_warn","boss_interrupt","boss_hit","boss_rage","boss_down":
+				if typ=="boss_down":
+					sound.ambience("battle")
 				var notice := {"boss_warn":"骨王蓄力","boss_interrupt":"成功打断","boss_hit":"城火受创",
 					"boss_rage":"骨王狂怒","boss_down":"无冕骨王已陨"}
 				hud.note(notice[typ])
@@ -600,10 +632,16 @@ func _consume_events() -> void:
 					print("NIGHTWATCH garrison id=",u.card," role=",u.role," lane=",u.lane," ability=",u.ability)
 				var col := Color("65ffde") if u.kind == "guard" else Color("ff8f63")
 				sparks.append({"at":sim.tick,"p":_point(u,u.dist)-Vector2(0,36),"c":col,"big":typ!="hit"})
-		if typ != "spawn" and typ != "wave":
+		if typ not in ["spawn","wave","bell"]:
 			sound.play_cue(typ)
 
 func _process(delta: float) -> void:
+	var waiting := curtain.mode == Curtain.Mode.TITLE
+	curtain.advance(delta)
+	if waiting:
+		# Never feed the card's elapsed time into the fixed-step bank.
+		_skip_delta = false
+		return
 	if OS.is_debug_build() and Time.get_ticks_msec() - _last_probe >= 5000:
 		_last_probe = Time.get_ticks_msec()
 		print("NIGHTWATCH sample tick=",sim.tick," fps=",Engine.get_frames_per_second(),
@@ -620,6 +658,7 @@ func _process(delta: float) -> void:
 		bank += minf(delta,.25) * speed
 		while bank + 0.000001 >= Watch.STEP:
 			bank -= Watch.STEP
+			var fire_before := sim.fire
 			sim.step()
 			_consume_events()
 			if sim.tick - _last_write >= 5*Watch.HZ:
@@ -630,9 +669,13 @@ func _process(delta: float) -> void:
 					hud.flash_time = 0
 					hud.camp.open(hud)
 					_save()
-				elif store and not store.finish():
-					hud.note("未能保存结算")
-				sound.play_cue("win" if sim.phase == Watch.Phase.WON else "lose")
+				else:
+					hud.defeat_reason = Overlay.cause_of_defeat(sim.events,fire_before)
+					if store and not store.finish():
+						hud.note("未能保存结算")
+				curtain.page()
+				sound.ambience("camp")
+				sound.play_cue("stamp" if sim.phase == Watch.Phase.WON else "defeat")
 				print("NIGHTWATCH result=",Watch.Phase.keys()[sim.phase]," tick=",sim.tick," fire=",sim.fire," kills=",sim.kills," breaches=",sim.breaches)
 				if sim.phase==Watch.Phase.WON:
 					print("NIGHTWATCH rewards night=",sim.night," cards=",sim.card_choices()," relics=",sim.relic_choices()," gold=",sim.gold)

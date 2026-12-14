@@ -229,7 +229,8 @@ func draw() -> void:
 	_result()
 	var hint := info if not info.is_empty() else "点选主体和副材，或把副材拖到主体上"
 	if _s.can_mutate() and info.is_empty(): hint = "本局可再改造一张成品，限一次"
-	_ui._fit(hint,0,410,21,720,PALE)
+	if _ui.camp.unlock_time<=0:
+		_ui._fit(hint,0,410,21,720,PALE)
 	_ui._words("可选 %d 张"%pool.size(),-505,410,19,DIM)
 	_ui._words("%d / %d 页"%[page+1,maxi(1,ceili(pool.size()/float(PAGE)))],503,410,18,DIM)
 	for key in ["back_page","next_page"]:

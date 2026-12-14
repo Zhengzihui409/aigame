@@ -69,9 +69,10 @@ func run() -> void:
 	root.add_child(night)
 	night.set_process(false)
 	night.settings = Settings.new(base+".json")
-	night.sound.start_music()
+	night.curtain.skip()
+	for i in 10: night.sound._process(.05)
 	night._apply_settings(false)
-	check(night.sound._music.playing and is_equal_approx(night.sound._music.volume_linear,.6),"music")
+	check(night.sound._beds.camp.playing and is_equal_approx(night.sound._beds.camp.volume_linear,.6),"music")
 	night.store = Store.new(base)
 	night._read_continue()
 	var ui := night.hud
@@ -112,7 +113,7 @@ func run() -> void:
 	night._system_back("notify",1500)
 	check(ui.settings_panel.opened and not night.saved.is_empty(),"cancel deletion")
 	tap("muted")
-	check(night.mute and ui.muted and night.sound._muted and night.sound._music.volume_linear<.001,"master mute")
+	check(night.mute and ui.muted and night.sound._muted and night.sound._beds.camp.volume_linear<.001,"master mute")
 	for i in 12:
 		tap("music:10")
 		tap("effects:-10")
@@ -129,6 +130,7 @@ func run() -> void:
 	tap("load")
 	check(night.sim.is_campaign and night.sim.run_seed==1785,"preserved save")
 	tap("begin")
+	night.curtain.skip()
 	tap("speed")
 	night.last_breach = night.sim.tick
 	night._process(.05)

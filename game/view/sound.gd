@@ -4,82 +4,127 @@ extends Node
 
 const SAMPLE_RATE := 22050
 const VOICES := 5
+const BED_RATE := 11025
+const BED_SECONDS := 6
+const CROSSFADE := 0.38
+const UI_CUES := ["tap","page","stitch","bell","stamp","defeat"]
 const GAP_MS := {"tap": 45, "hit": 95, "kill": 125, "breach": 180, "summon": 90}
 const HIT_PITCHES := [1.0, 0.94, 1.06, 0.98, 1.03]
 
 var _bank: Dictionary[String, AudioStreamWAV] = {}
 var _voices: Array[AudioStreamPlayer] = []
 var _last_ms: Dictionary = {}
-var _music := AudioStreamPlayer.new()
-var _music_level := 0.0
 var _muted := false
 var _paused := false
 var _hit_index := 0
+var _suspended := false
+var _unfocused := false
+var _bgm_volume := 0.8
+var _sfx_volume := 0.85
+var _beds: Dictionary[String,AudioStreamPlayer] = {}
+var _levels: Dictionary[String,float] = {}
+var _scene := ""
+static var _loops: Dictionary[String,AudioStreamWAV] = {}
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	add_child(_music)
 	for i in VOICES:
 		var player := AudioStreamPlayer.new()
 		add_child(player)
 		_voices.append(player)
 	_build_bank()
+	for key: String in ["camp","battle","boss"]:
+		if not _loops.has(key):
+			_loops[key] = _render_bed(key)
+		var bed := AudioStreamPlayer.new()
+		bed.stream = _loops[key]
+		bed.volume_linear = 0
+		add_child(bed)
+		_beds[key] = bed
+		_levels[key] = 0.0
+	_apply_gain()
 
 
 func _exit_tree() -> void:
-	_music.stop()
-	_music.stream = null
-	for player in _voices:
+	for player in _voices + _beds.values():
 		player.stream_paused = false
 		player.stop()
 		player.stream = null
 
 
-func start_music() -> void:
-	# A quiet eight-bar loop of low fifths and distant chimes.
-	var layers := []
-	var notes := [220.0,329.63,440.0,392.0,293.66,246.94,329.63,220.0]
-	for i in notes.size():
-		var at := i*3.0
-		var root: float = notes[i]/2
-		layers.append([at,3.0,root,root,.044])
-		layers.append([at,3.0,root*1.5,root*1.5,.025])
-		layers.append([at+.75,2.25,root*4,root*4,.034])
-		if i%2 == 0:
-			layers.append([at+1.5,1.5,root*6,root*6,.018])
-	var track := _render(layers)
-	track.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	track.loop_end = track.data.size()/2
-	_music.stream = track
-	_music.volume_linear = 0
-	_music.play()
+func set_bgm_volume(v: float) -> void:
+	_bgm_volume = clampf(v,0,1)
+	_apply_gain()
 
+func set_sfx_volume(v: float) -> void:
+	_sfx_volume = clampf(v,0,1)
+	_apply_gain()
 
-func set_levels(music: int, effects: int) -> void:
-	_music_level = music/100.0
-	_music.volume_linear = 0.0 if _muted else _music_level
-	for voice in _voices:
-		voice.volume_linear = effects/100.0
+func set_muted(flag: bool) -> void:
+	_muted = flag
+	_apply_gain()
 
+func _silent() -> bool:
+	return _muted or _suspended or _unfocused
 
-func set_muted(value: bool) -> void:
-	_muted = value
-	_music.volume_linear = 0.0 if value else _music_level
-	if value:
-		for player in _voices:
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED: _suspended = true
+		NOTIFICATION_APPLICATION_RESUMED: _suspended = false
+		NOTIFICATION_APPLICATION_FOCUS_OUT: _unfocused = true
+		NOTIFICATION_APPLICATION_FOCUS_IN: _unfocused = false
+		_: return
+	_apply_gain()
+
+func _apply_gain() -> void:
+	# Player gains are interpolated by the mixer. Keep both groups local
+	# so switching scenes never touches Master or a sibling game instance.
+	var silent := _silent()
+	for player in _voices:
+		player.volume_linear = 0.0 if silent else _sfx_volume
+		if silent:
 			player.stop()
+	for key in _beds:
+		if silent:
+			_levels[key] = 0.0
+			_beds[key].stop()
+		_beds[key].volume_linear = _levels[key] * _bgm_volume * (.32 if _paused else 1.0)
+	set_process(not silent)
+
+func ambience(key: String) -> void:
+	assert(key in _beds)
+	_scene = key
+
+func _process(delta: float) -> void:
+	if _silent():
+		return
+	var changing := false
+	for key in _beds:
+		var bed := _beds[key]
+		var target := 1.0 if key == _scene else 0.0
+		if _levels[key] == target:
+			continue
+		changing = true
+		if target and not bed.playing:
+			bed.play()
+		_levels[key] = move_toward(_levels[key],target,minf(delta,.05)/CROSSFADE)
+		if _levels[key] == 0:
+			bed.stop()
+	if changing:
+		_apply_gain()
 
 
 func set_paused(value: bool) -> void:
 	_paused = value
+	_apply_gain()
 	# The first voice belongs to the UI, which stays usable during tactical pause.
 	for i in range(1, _voices.size()):
 		_voices[i].stream_paused = value
 
 
 func play_cue(id: String) -> void:
-	if _muted or not _bank.has(id) or (_paused and id != "tap"):
+	if _silent() or not _bank.has(id) or (_paused and id not in UI_CUES):
 		return
 	var now := Time.get_ticks_msec()
 	if now - int(_last_ms.get(id, -1000)) < int(GAP_MS.get(id, 0)):
@@ -92,12 +137,12 @@ func play_cue(id: String) -> void:
 			slot += 1
 		if slot == VOICES:
 			return
-	elif id != "tap":
+	elif id not in UI_CUES:
 		slot = 1
-		if id in ["start", "win", "lose"]:
-			for i in range(2, VOICES):
-				_voices[i].stop()
-			_last_ms.clear()
+	if id in ["start", "stamp", "defeat", "bell"]:
+		for i in range(1, VOICES):
+			_voices[i].stop()
+		_last_ms.clear()
 	_last_ms[id] = now
 	var player := _voices[slot]
 	player.stream = _bank[id]
@@ -128,13 +173,56 @@ func _build_bank() -> void:
 		[0, 1.15, 220, 220, 0.115], [0, 0.86, 442, 442, 0.077],
 		[0, 0.5, 593, 593, 0.048], [0, 0.36, 928, 928, 0.042],
 		[0.24, 0.92, 330, 330, 0.086]])
-	_bank["win"] = _render([
-		[0, 0.52, 294, 294, 0.14], [0.115, 0.58, 370, 370, 0.13],
-		[0.23, 0.68, 440, 440, 0.13], [0.4, 0.88, 587, 587, 0.15],
-		[0.4, 0.86, 294, 294, 0.085], [0.41, 0.42, 1178, 1178, 0.032]])
-	_bank["lose"] = _render([
-		[0, 0.65, 330, 330, 0.11], [0.18, 0.72, 277, 276, 0.107],
-		[0.42, 0.91, 220, 219, 0.128], [0.42, 0.85, 110, 106, 0.112]])
+	_bank["page"] = _render([[0,.22,0,0,.095],[.05,.19,0,0,.07]])
+	_bank["stitch"] = _render([[0,.15,0,0,.09],[0,.28,950,740,.07],
+		[.085,.56,554,554,.085],[.17,.68,831,834,.075]])
+	_bank["bell"] = _render([[0,2.4,98,98,.115],[0,1.8,197,197,.065],
+		[0,1.1,266,266,.056],[0,.52,603,603,.032],[0,.06,0,0,.09]])
+	_bank["stamp"] = _render([[0,.31,168,52,.165],[0,.15,0,0,.17],
+		[.12,.9,294,294,.1],[.12,.86,440,440,.085],[.18,.88,587,587,.065]])
+	_bank["defeat"] = _render([[0,.74,0,0,.17],[0,1.84,130,42,.14],[.14,1.66,196,55,.09]])
+
+
+# Render integral cycles into mono PCM once. The noise tapers to silence
+# at the seam, and each drum has its own attack and decay inside a beat.
+static func _render_bed(key: String) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4951
+	var count := BED_RATE * BED_SECONDS
+	var pcm := PackedByteArray()
+	pcm.resize(count*2)
+	var wind := 0.0
+	var crackle := 0.0
+	var boss := key=="boss"
+	var beats := 12 if boss else 8
+	for i in count:
+		var t := float(i)/BED_RATE
+		var phase := TAU*t/BED_SECONDS
+		var noise := rng.randf_range(-1,1)
+		wind = lerpf(wind,noise,.042)
+		var seam := minf(1,minf(t,BED_SECONDS-t)*10)
+		var sample := sin(TAU*55*t)*.031 + sin(TAU*82*t)*.016
+		if key=="camp":
+			crackle *= .965
+			if rng.randf()<.0015:
+				crackle = rng.randf_range(.012,.042)
+			sample *= .7+.28*cos(phase)
+			sample += (wind*(.088+.041*sin(phase*2)) + noise*crackle)*seam
+		else:
+			var beat := t*beats/BED_SECONDS
+			var age := fposmod(beat,1)
+			var envelope := minf(1,age*100)*exp(-age*7)*(1-age)
+			var accent := 1.0 if int(beat)%4==0 else .56
+			var drum := sin(TAU*(age*(26 if boss else 44)+.74*(1-exp(-age*22))))
+			sample += (drum + wind*1.3)*envelope*accent*(.135 if boss else .084)
+		pcm.encode_s16(i*2,roundi(32767*clampf(sample,-.19,.19)))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = BED_RATE
+	wav.data = pcm
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = count
+	return wav
 
 
 func _render(layers: Array) -> AudioStreamWAV:
@@ -162,11 +250,11 @@ func _render(layers: Array) -> AudioStreamWAV:
 				phase += TAU * lerpf(start_hz, end_hz, progress) / SAMPLE_RATE
 				mix[offset + i] += sin(phase) * envelope * gain
 
-	# Worst-case peak is below full scale even if all five voices coincide.
+	# Leave headroom for the ambience even at both sliders' maximum.
 	var pcm := PackedByteArray()
 	pcm.resize(mix.size() * 2)
 	for i in mix.size():
-		pcm.encode_s16(i * 2, roundi(32767.0 * clampf(mix[i], -0.18, 0.18)))
+		pcm.encode_s16(i * 2, roundi(32767.0 * clampf(mix[i], -0.16, 0.16)))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = SAMPLE_RATE

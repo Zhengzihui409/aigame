@@ -71,6 +71,7 @@ func _ui() -> void:
 	night._action("load")
 	verify(night.sim.hand==hand and night.sim.phase==Watch.Phase.PREP,"restore preparation")
 	night._action("begin")
+	night.curtain.skip()
 	night._drop(hand[0],0,true)
 	night._process(.05)
 	night._process(.20)
