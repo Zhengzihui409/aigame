@@ -13,9 +13,7 @@ def check(width):
         if width == 1280:
             adb("shell", "wm", "size", "720x1280")
             time.sleep(2)
-        if d.start():
-            d.tap(-170, 610)
-        d.click("prep seed=1214 ", 0, 610)
+        d.depart("prep seed=1214 ", d.start())
         d.click("forecast night=1 ", 480, 50)
         state = d.pause()
         tick, mana, hand = d.wait_until_tick(state, 246)

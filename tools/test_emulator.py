@@ -81,7 +81,7 @@ class Expedition:
         d = self.device
         assert d.start(), "Saved game missing"
         d.shot("continue-" + str(d.attempt))
-        d.click("restored " + pattern, 158, 610)
+        d.click("restored " + pattern, -d.width * .265, 299)
 
     def combat(self, plan, paused=None):
         d = self.device
@@ -207,13 +207,9 @@ class Expedition:
             if changed:
                 adb("shell", "wm", "size", f"720x{d.width}")
                 time.sleep(2)
-            if d.start():
-                d.tap(-170, 610)
-            if self.seed == 6402:
-                for _ in range(2):
-                    d.click("input=seed ", 395, 608)
+            saved = d.start()
             d.shot("00-home")
-            d.click(f"prep seed={self.seed} cards=12", 0, 608)
+            d.depart(f"prep seed={self.seed} cards=12", saved, self.seed)
             for plan in self.path:
                 self.prepare(plan)
                 self.combat(plan)

@@ -99,6 +99,19 @@ class Device:
         print("Captured", name, flush=True)
         return image
 
+    def depart(self, pattern, saved, seed=1214, trial=False):
+        self.click("input=prepare ", -self.width * .265, 393 if saved else 319)
+        if trial:
+            self.click("input=trial ", 240, 340)
+        if seed != 1214:
+            self.click("input=seeds ", 240, 458)
+            self.click(f"input=seed:{seed} ", {1785:165, 6402:320}[seed], 526)
+        if saved:
+            self.click("input=start " if trial else "input=journey ", 240, 630)
+            self.click(pattern, 137, 417)
+        else:
+            self.click(pattern, 240, 630)
+
     def pause(self):
         state = self.click(r"input=pause tick=(\d+) .*?paused=true .*?mana=(\d+) hand=(\[.*?\])",
                            self.width / 2 - 164, 54)
