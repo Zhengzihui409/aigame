@@ -4,6 +4,16 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
+| `game/art/valley.svg`、`citadel.svg`、`beacon.svg`、`halo.svg`、`ember.svg`、`shadow.svg` | 2026-12-14 本项目 AI 编程协作，原创 SVG 路径、渐变和程序化布景 | 项目自制 | 无外部底图或图像模型输入 | V0.1 原型 |
+| `game/art/units/` | 本项目原创 SVG 分件、程序化骨兵与蜘蛛步态，Godot 4.8 烘焙动作图集 | 项目自制 | 见下方重建方式 | V0.1 原型 |
+| `game/view/sound.gd` | 本项目原创运行时合成音效，正弦波与固定种子噪声 | 项目自制 | 无采样音频 | V0.1 原型 |
+| `game/art/type/` | Adobe，Noto CJK 简体中文 Serif Bold 与 Sans Medium，按游戏文本裁剪并重命名 | [SIL OFL 1.1](../game/art/type/OFL.txt) | 随 APK 保留两份版权声明与完整 OFL | V0.1 中文排版 |
+
+## 重建资源
+
+字体源文件取自 [Noto Serif CJK SC Bold](https://github.com/notofonts/noto-cjk/blob/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Bold.otf)、[Noto Sans CJK SC Medium](https://github.com/notofonts/noto-cjk/blob/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Medium.otf) 和 [LICENSE](https://github.com/notofonts/noto-cjk/blob/main/Serif/LICENSE)。本机 `build/` 下已有原文件，许可文件名为 `Serif-OFL.txt`。增加中文文本后，在仓库根目录用 Python 3.11+ 和 fontTools（本机 4.61.1）运行 `python tools/subset_fonts.py`。脚本按 SHA-256 校验来源、检查字形并写出两种子集。上游文件版本变化时，先核对来源和许可。
+
+修改角色分件或 `game/view/actors.gd` 后，先用 Godot 导入资源，再使用带图形设备的控制台程序执行 `& $Godot --path game --script res://tools/bake_actors.gd`。它将三套角色的待机、移动和出击共 96 帧写入 `poses.png`。重新导入后检查 `unit_sprite.gd` 的帧序及脚底对齐，连同导入设置提交。常规试玩无需重新生成。
 
 来源填写原始链接或可追溯的凭据编号。AI 生成内容记录工具、模型、生成日期和所用参考素材的来源。购买凭证等私人资料保存在仓库外。
 

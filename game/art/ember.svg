@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="260" viewBox="0 0 110 130"><defs>
+<linearGradient id="flare" x2=".09" y2="1"><stop stop-color="#ff812f"/><stop offset=".5" stop-color="#ff5329"/><stop offset="1" stop-color="#ffc947"/></linearGradient></defs>
+<path fill="url(#flare)" d="M55 126C25 127 2 97 14 58c0 19 10 17 12 24C18 53 64 36 49 2c19 11 36 34 21 69 11-7 17-17 16-29 20 35 16 74-31 84Z"/>
+<path fill="#ffca45" d="M55 125C24 118 19 91 40 65c-4 14 0 20 2 22 1-19 30-30 21-58 13 19 0 51 8 63 6-5 9-12 11-19 12 30-8 49-27 52Z"/>
+<path fill="#fff4a3" d="M57 124C26 116 56 94 55 72c20 21 23 40 2 52Z"/>
+<path fill="#fffaee" d="M55 121c-8-5 2-17 2-21 6 9 9 17-2 21"/>
+</svg>
