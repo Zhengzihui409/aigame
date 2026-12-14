@@ -51,6 +51,7 @@ var origin := Vector2.ZERO
 var pressed := ""
 var message := ""
 var message_time := 0.0
+var last_back_ms := -1000
 
 
 func _ready() -> void:
@@ -149,7 +150,11 @@ func _notification(what: int) -> void:
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_CLOSE_REQUEST:
 			interrupt()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			back()
+			# A single Android gesture can deliver more than one notification.
+			var now := Time.get_ticks_msec()
+			if now - last_back_ms >= 300:
+				last_back_ms = now
+				back()
 
 
 func back() -> void:

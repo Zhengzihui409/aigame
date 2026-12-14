@@ -231,6 +231,8 @@ func exercise() -> void:
 	await click("summon/s1")
 	check(u.view.reserved == 30 and u.message == "可用灵力不足", "insufficient")
 	u.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	u.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(u.hud.menu and u.battle.paused, "duplicate back keeps menu")
 	await click("reset")
 	await click("start")
 	await tap(point(1, 190))
