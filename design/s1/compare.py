@@ -19,12 +19,12 @@ MATCHES=[
 SHOTS=['01-hand','02-preview-14','03-scout','05-cast','05-outcome']
 
 
-def frames(run):
+def frames(run, seed=1214):
     report=json.loads((run/'report.json').read_text(encoding='utf8'))
     logs='\n'.join(f.read_text(encoding='utf8') for f in sorted(run.glob('game-*.log')))
     assert 'ERROR:' not in logs and 'FATAL EXCEPTION' not in logs
     assert logs.count('result=WON ')==5 and 'result=LOST' not in logs
-    assert 'start seed=1214 ' in logs and 'boss=boss_down ' in logs
+    assert f'start seed={seed} ' in logs and 'boss=boss_down ' in logs
     stats=[(int(fps),int(calls)) for tick,fps,calls,units in re.findall(
         r'sample tick=(\d+) fps=([0-9]+)\.0 draws=([0-9]+)\.0 units=(\d+)',logs)
         if int(tick)>1 and int(units)>0]
