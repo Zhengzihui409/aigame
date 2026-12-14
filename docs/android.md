@@ -43,6 +43,24 @@ if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
 - 开发版 APK 勾选 `x86_64` 供本机 Android 模拟器使用，可同时包含 `arm64-v8a`。只含 ARM64 的包不能作为本机 x86_64 模拟器的可靠测试基线。发布架构单独确定。
 - 完整版前，先在电脑模拟器验收。不要给用户手机安装测试包，也不要求用户提供手机下载反馈。完整版后再按[技术分册](architecture.md)单列触感、兼容和性能的真机测试。
 
+## S6 整合回归
+
+沿用下方的专用 AVD、端口和安装前检查。先从干净副本执行 `balance_campaign.gd`，将该副本生成的 `build/five-nights-1214.jsonl` 放在本工作区的 `build/verify-final/` 下。安装该目录的 `nightwatch-v0.5-final-debug.apk`。只在本次回放的 PowerShell 进程中设定下面两个变量。
+
+```powershell
+$env:AIGAME_QA_SERIES = 'final'
+$env:AIGAME_QA_ROOT = "$PWD\build\verify-final"
+& $python -B -u tools/test_emulator.py --route raid --width 1600 --restart
+& $python -B -u tools/test_emulator.py --route quiet --width 1280 --restart
+& $python -B -u tools/test_emulator.py --route raid --width 1280 --restart
+& $python -B -u tools/test_card_edges.py --width 1280
+& $python -B -u tools/test_card_edges.py --width 1600
+& $python -B -u tools/test_trial.py
+& $python -B -u tools/test_lifecycle.py
+```
+
+每项完成后核对退出码和 PASS 日志再继续。工坊回放按可见宽度计算单排卡位，交换两次后缝合。边牌回放同时检查系统返回、切后台、牌堆浮层和手动暂停。截图和应用日志在 `build/verify-final/avd/`。结束时核对并恢复原始尺寸，按下文规则关闭本次启动的实例。不同阶段的回放脚本依赖各自的界面布局，复验 S1 时用对应版本的脚本。
+
 ## S1 卡面回归
 
 S1 保留 V0.5 的游戏版本号和存档。使用单独的文件名和日志目录，避免覆盖原型对照证据。先在上文的导出命令中把输出名换成 `nightwatch-s1-debug.apk`，再沿用下节的准备步骤安装这个文件。开局会替换专用模拟器中的试玩进度。

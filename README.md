@@ -6,9 +6,9 @@
 
 这台 Windows 电脑可直接双击 [Play.cmd](Play.cmd)。其他机器用 Godot 4.8 标准版导入 [game/project.godot](game/project.godot)，按 F5 运行。首次导入会生成本地资源缓存。
 
-本机的 `build/review/` 保留 V0.3～V0.5 三个 Windows 试玩版。[三版验收指南](docs/playtest.md)列出了建议的对照操作和两条可选路线。
+**S6 整合试玩版**位于本机 `build/verify-final/Nightwatch-0.5-Final.exe`，同目录的 `REPORT.md` 记录验证范围和文件摘要。旧版对照操作见[三版验收指南](docs/playtest.md)。
 
-**S1 统一卡面**可直接打开 `build/review/Nightwatch-0.5.0-S1.exe`。和原 V0.5 共用续玩进度，避免同时运行两个版本写同一局。手牌左上的盾形标驻城费用，菱形标战术费用，红色斜线表示当前灵力不足。缝魂牌有冰蓝缝线和组合徽记。想比较后续视觉方向，可打开 `build/review/S0/index.html` 查看静态样稿。
+和原 V0.5 共用续玩进度，避免同时运行两个版本写同一局。手牌左上的盾形标驻城费用，菱形标战术费用，红色斜线表示当前灵力不足。冰蓝针脚表示缝魂造物，紫色第二圈表示二次异变。轻触可跳过入夜幕卡与缝合演出。
 
 **点「开始守夜」进入出征准备。** 默认选择「五夜远征」和种子 1214。展开「自定义种子」可切换到 1785、6402 或随机种子，选好后点「出发守夜」。第一夜点「开始守夜」，给两门各建一座塔。过关后选新牌和遗物，第二夜尝试合成，第三、四夜可主动邀请敌军，第五夜迎战无冕骨王。想直接比较两种造物，选「双夜试炼」。
 
@@ -25,6 +25,7 @@
 | --- | --- | --- |
 | 点牌后选目标，或拖牌到目标 | 鼠标点按或拖动 | 拿起牌时默认自动暂停。上排是驻城，下排是战术 |
 | 再次点选中的牌或点空白 | Esc | 取消选牌，不扣灵力。原本的手动暂停保留 |
+| 点左下抽牌堆或右下弃牌堆 | Esc 或点弹窗外 | 查看时自动暂停，关闭后恢复原暂停状态 |
 | 开始守夜 / 暂停 / 继续 | 空格 | 暂停时仍可下令，恢复后生效 |
 | 切换 1 倍与 2 倍速度 | F | 只改变时间推进速度 |
 | 声音开关 / 重开 | M / R | 远征中重开须再次确认，会回到第一夜。死亡后可按原种子重来 |
@@ -45,6 +46,7 @@ foreach ($file in Get-ChildItem game/tests/check_*.gd) {
     if ($LASTEXITCODE) { throw "Test failed $($file.Name)" }
 }
 & $Godot --headless --path game --script res://tests/check_journey_ui.gd -- --skip
+& $Godot --headless --path game --script res://tests/check_battle_fx.gd -- --skip
 ```
 
 Android 构建与模拟器回归步骤见[环境分册](docs/android.md)。游戏使用单独的包名 `org.aigame.nightwatch`。
