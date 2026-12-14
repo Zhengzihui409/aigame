@@ -119,7 +119,7 @@ def card_scene(key):
     return crop('art-frame',s)
 
 
-def build_face(key,small=False):
+def build_face(key,small=False,*,art_only=False):
     name,tag=CARDS[key]
     t,hi,lo,dark,_=['#'+u for u in THEMES[tag]]
     out=box(1,5,130,168,'#070714',13,'#040714',2)
@@ -148,12 +148,13 @@ def build_face(key,small=False):
             for y in range(27,151,10):
                 strand+=line(2,y+3,10,y-2,'#ceffff',1.55)
             out+=group(strand,132 if side else 0,0,-1 if side else 1,ky=1)
-        for i,part in enumerate(key.split('_')):
+        for i,part in enumerate([] if art_only else key.split('_')):
             x,y=111,25+32*i
             out+=circ(x,y,15,INK,ICE,1.8)+circ(x,y,12,'#11466a','#37789b',1)
             out+=use(part if part!='silk' else 'spider',x-12,y-12,.12)
     else:
         out+=diamond(111,26,11,'#111a2a',t,1.3)+group(tag_icon(tag),111,26,.85)
+    if art_only:return out
     out+=txt(66,151,name,24 if small else 19 if len(name)>4 else 21,ICE if tag=='soul' else IVORY,True,space=1 if len(name)<4 else 0,shadow=1)
     out+=gem(19,23,1 if tag=='spell' else 2,size=24 if small else 20)
     if tag!='spell':out+=gem(19,60,1,size=24 if small else 20)
