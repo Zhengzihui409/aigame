@@ -58,6 +58,7 @@ func _run() -> void:
 		_tap("confirm")
 		_tap("tab:scout")
 		_tap("begin")
+		night.curtain.skip()
 		check(w.cards.size()==12 and w.phase==Watch.Phase.PLAY,"commit then fight")
 		check(w.play(w.hand[0],1,true),"deploy tower")
 		night._process(.1)

@@ -1,4 +1,5 @@
 extends RefCounted
+signal page_changed
 ## Shared camp navigation with a view-only selection and a separate confirmation.
 const Watch = preload("res://sim/watch.gd")
 const Mark = preload("res://view/emblems.gd")
@@ -23,23 +24,80 @@ var _ui
 var _s: Watch
 var _roster: Array[int] = []
 var book := Chronicle.new()
+const UNLOCK_SECONDS := 1.4
+const ICE := Color("#8fe5ff")
+var unlock_time := 0.0
+var scouted := false
+var _pulse := 0.0
+var indicators := Node2D.new()
 
-func open(ui, initial: String="forge") -> void:
+func open(ui, initial: String="forge", unlocked := false) -> void:
 	_ui = ui
 	_s = ui.model
 	tab = initial
+	scouted = tab=="scout"
+	unlock_time = UNLOCK_SECONDS if unlocked else 0.0
 	choice = ""
 	page = 0
 
 func switch_to(where: String) -> void:
 	if where=="forge" and not _s.can_fuse():
-		_ui.note("第二夜解锁合成")
+		_ui.note("第二夜开启缝魂工坊")
 		return
+	if tab != where:
+		page_changed.emit()
+		unlock_time = 0.0
+	scouted = scouted or where=="scout"
 	tab = where
 	_ui.flash_time = 0
 	page = 0
 	_ui._layout()
 	_ui.queue_redraw()
+
+func repair_available() -> bool:
+	if _s.gold < _s.repair_cost():
+		return false
+	if not _s.damaged.is_empty():
+		return true
+	for tower in _s.towers:
+		if _s.needs_repair(tower.id):
+			return true
+	return false
+
+func animate(delta: float) -> void:
+	if unlock_time <= 0 and _s.materials.is_empty():
+		return
+	_pulse = fmod(_pulse+delta*3.5,TAU)
+	if unlock_time>0:
+		unlock_time = maxf(0,unlock_time-delta)
+		if unlock_time==0:
+			_ui.queue_redraw()
+	indicators.queue_redraw()
+
+func _dot(key: String, color: Color, glow: float) -> void:
+	var r: Rect2 = _ui.boxes["tab:"+key]
+	var p := Vector2(r.end.x-12,r.position.y+12)
+	Mark.image(indicators,Mark.HALO,p,42,Color(color,glow))
+	indicators.draw_circle(p,5,color,true,-1,true)
+
+# Redraw only this small overlay during the pulse, not all workshop cards.
+func draw_indicators() -> void:
+	if not _s or _s.phase!=Watch.Phase.PREP:
+		return
+	if repair_available():
+		_dot("gates",GOLD,.56)
+	if not scouted:
+		_dot("scout",MIST,.36)
+	if unlock_time>0 or not _s.materials.is_empty():
+		_dot("forge",ICE,.61+.37*sin(_pulse))
+	if unlock_time>0:
+		var alpha := smoothstep(0,.22,unlock_time)
+		var tint := Color(ICE,alpha)
+		Mark.image(indicators,Mark.HALO,Vector2(0,410),390,Color(ICE,.18*alpha))
+		for side in [-1,1]:
+			indicators.draw_line(Vector2(side*137,410),Vector2(side*278,410),tint,1.0)
+			_ui._gem(side*128,410,5,tint,indicators)
+		_ui._words("缝魂工坊已开启",0,410,26,tint,_ui.FACE,indicators)
 
 func layout() -> void:
 	var boxes: Dictionary = _ui.boxes

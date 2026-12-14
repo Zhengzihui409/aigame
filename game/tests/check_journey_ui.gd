@@ -141,6 +141,7 @@ func _prepare(row: Dictionary) -> void:
 		button("west_raid" if row.offer[1]==0 else "east_raid")
 	await _shot("scout"+str(w.night))
 	button("begin")
+	night.curtain.skip()
 	check(w.phase==Watch.Phase.PLAY,"battle start")
 
 func _settle(row: Dictionary) -> void:
@@ -171,6 +172,7 @@ func _run() -> void:
 		night.hud.card_face=SilhouetteFaces.new()
 	root.add_child(night)
 	night.set_process(false)
+	night.curtain.skip()
 	night.sound.set_muted(true)
 	var prefix := "gray-" if gray else "desktop-"
 	shot_dir = ProjectSettings.globalize_path("res://../build/avd-s1/"+prefix+str(int(night.view_size.x)))
@@ -178,8 +180,10 @@ func _run() -> void:
 		DirAccess.make_dir_recursive_absolute(shot_dir)
 		await process_frame
 		await _shot("landing")
+	button("prepare")
 	button("journey")
 	for row in planner.telemetry:
+		night.curtain.advance(.2)
 		if failures>0:
 			break
 		await _prepare(row)
@@ -197,6 +201,7 @@ func _run() -> void:
 			if failures>0: break
 		if failures>0: break
 		await _advance(3700)
+		night.curtain.advance(.2)
 		check(w.phase==Watch.Phase.WON and w.fire==row.fire and w.tick==row.tick,"UI battle parity "+str(w.night))
 		if failures>0: break
 		if not w.is_final():
@@ -207,6 +212,7 @@ func _run() -> void:
 		await _shot("ending")
 		button("advance")
 		check(night.sim.phase==Watch.Phase.READY,"final return")
+		button("prepare")
 		button("journey")
 		check(night.sim.night==1 and night.sim.gold==0 and night.sim.relics.is_empty(),"campaign restarts clean")
 	night.queue_free()

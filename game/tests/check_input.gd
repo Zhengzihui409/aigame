@@ -75,11 +75,14 @@ func _run() -> void:
 	for width in [1280,1600]:
 		hud.configure(width,s)
 		if s.phase == Watch.Phase.READY:
+			_tap(hud.boxes.prepare.get_center())
+			_tap(hud.boxes.trial.get_center())
 			_tap(hud.boxes.start.get_center())
 		else:
 			night._action("restart")
 		_tap(hud.boxes["tab:scout"].get_center())
 		_tap(hud.boxes.begin.get_center())
+		night.curtain.skip()
 		var initial := s.snapshot()
 		var first := Vector2(-280,638)
 		var west := Vector2(-370,190)
@@ -141,6 +144,7 @@ func _run() -> void:
 		_tap(hud.boxes.restart.get_center())
 		_tap(hud.boxes["tab:scout"].get_center())
 		_tap(hud.boxes.begin.get_center())
+		night.curtain.skip()
 		check(initial==s.snapshot() and hud.held==-1 and night.arrows.is_empty(),"clean restart")
 		for code in [KEY_A,KEY_D,KEY_S,KEY_LEFT,KEY_RIGHT]:
 			var key := InputEventKey.new()

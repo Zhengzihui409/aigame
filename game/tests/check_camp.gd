@@ -54,6 +54,7 @@ func run() -> void:
 		tap("east_raid")
 		tap("begin")
 		check(sim.arrivals.size()==44 and sim.offer_side==1,"44 enemies, east")
+		night.curtain.skip()
 		tap("pause")
 		var frozen := sim.snapshot()
 		tap("book")

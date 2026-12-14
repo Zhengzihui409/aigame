@@ -8,10 +8,14 @@ const Workshop = preload("res://view/workshop.gd")
 const Camp = preload("res://view/camp.gd")
 var forge := Workshop.new()
 var camp := Camp.new()
+const Codex = preload("res://view/codex.gd")
+var codex := Codex.new()
+var new_medals: Array[String] = []
 var resume_label := ""
-var confirm_new := false
-var next_seed := Watch.DEFAULT_SEED
+var expedition := preload("res://view/expedition.gd").new()
+var settings_panel := preload("res://view/settings_panel.gd").new()
 var confirm_restart := false
+var defeat_reason := ""
 var show_book := false
 const Cards = preload("res://data/cards.gd")
 const NO_POINTER := -2
@@ -58,6 +62,8 @@ const PITCH := 140.0
 var card_face := CardFace.new()
 
 func _ready() -> void:
+	add_child(camp.indicators)
+	camp.indicators.draw.connect(camp.draw_indicators)
 	# The smallest workshop cells use the same atlas as the full-size hand.
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
@@ -71,7 +77,7 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	model = state
 	rate = speed
 	muted = silent
-	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,confirm_new,next_seed,
+	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,
 		model.tick / Watch.HZ, model.hand.duplicate(),model.mana,model.deck.size(),model.discard.size(),
 		model.damaged.size(),model.stationed.size(),model.cursor,model.units.size(),
 		mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0,show_book,confirm_restart,model.gold]
@@ -82,25 +88,26 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	queue_redraw()
 
 func _layout() -> void:
+	camp.indicators.visible = model.phase == Watch.Phase.PREP
+	camp.indicators.queue_redraw()
 	boxes.clear()
 	hand_boxes.clear()
 	targets.clear()
+	if settings_panel.opened:
+		settings_panel.layout(self)
+		return
+	if codex.visible:
+		codex.layout(self)
+		return
 	var right := width * .5 - 50
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.layout()
 		return
-	boxes.sound = Rect2(right - 68,20,68,68)
 	if model.phase == Watch.Phase.READY:
-		if resume_label.is_empty() or confirm_new:
-			boxes.start = Rect2(-520,570,250,75)
-			boxes.journey = Rect2(-193,562,386,89)
-			boxes.seed = Rect2(270,570,250,75)
-			if confirm_new:
-				boxes.load = Rect2(-101,491,202,55)
-		else:
-			boxes.start = Rect2(-306,568,275,82)
-			boxes.load = Rect2(8,568,300,82)
-	elif model.phase == Watch.Phase.PLAY:
+		expedition.layout(self)
+		return
+	boxes.sound = Rect2(right - 68,20,68,68)
+	if model.phase == Watch.Phase.PLAY:
 		if show_book:
 			boxes.close_book = Rect2(-131,608,262,72)
 			return
@@ -118,17 +125,20 @@ func _layout() -> void:
 		elif model.paused:
 			boxes.restart = Rect2(-245,287,228,70)
 			boxes.resume = Rect2(17,287,228,70)
-			boxes.home = Rect2(-244,407,227,61)
-			boxes.book = Rect2(17,407,227,61)
+			boxes.home = Rect2(-295,407,201,61)
+			boxes.settings = Rect2(-80,407,160,61)
+			boxes.book = Rect2(94,407,201,61)
 	else:
-		boxes.restart = Rect2(-154,436,308,78)
-		boxes.home = Rect2(-107,545,214,63)
+		boxes.restart = Rect2(-305,556,337,76)
+		boxes.home = Rect2(58,556,247,76)
 
 func reset_feedback() -> void:
+	defeat_reason = ""
 	flash_time = 0
 	vitals.clear()
 	loss_tick = -100
-	confirm_new = false
+	expedition.preparing = false
+	expedition.confirming = false
 	confirm_restart = false
 	show_book = false
 	cancel_pointer()
@@ -143,6 +153,8 @@ func note(message: String) -> void:
 	queue_redraw()
 
 func _process(delta: float) -> void:
+	if model and model.phase==Watch.Phase.PREP:
+		camp.animate(delta)
 	if flash_time > 0:
 		flash_time = maxf(0.0, flash_time-delta)
 		if flash_time == 0.0:
@@ -315,27 +327,6 @@ func _sound_button() -> void:
 				draw_line(Vector2.from_angle(start)*r,Vector2.from_angle(start+.215)*r,c,2.6,true)
 	draw_set_transform(Vector2.ZERO)
 
-func _intro() -> void:
-	_words("雾 谷    ·    无 冕 之 夜",0,39,21,GOLD,FACE)
-	var name_text := "长 夜 孤 城"
-	var size := 76
-	_words(name_text,1,107,size,Color("#0a1123"),FACE)
-	_words(name_text,0,103,size,BONE,FACE)
-	_rule(167,145)
-	if resume_label.is_empty() or confirm_new:
-		_secondary("start","双夜试炼",27)
-		_primary("journey","五夜远征",34)
-		_secondary("seed","换种子  ·  %d"%next_seed,23)
-		if confirm_new:
-			_secondary("load","保留旧进度",20)
-			_words("选择任一模式将替换已保存的进度",0,685,22,RED)
-		else:
-			_words("远征逐夜解锁合成与邀敌，试炼可直接体验两者",0,688,22,Color("#cee1e4"))
-	else:
-		_secondary("start","另开新局",27)
-		_primary("load","继续守夜",28)
-		_words(resume_label,0,688,22,MINT)
-
 func _top() -> void:
 	var x := -width * .5 + 50
 	_plate(Rect2(x,20,298,68),Color("#0a1729ec"), Color("#746551"))
@@ -398,7 +389,7 @@ func _commands() -> void:
 func _aim() -> void:
 	var kind: String = model.kind(held)
 	_plate(Rect2(-183,103,366,74),Color("#0a192ef4"),Color("#927550"))
-	_fit("%s   ·   %s" % [model.card_name(held),"战术暂停" if model.paused else "持牌暂停"],0,123,23,340,GOLD,FACE)
+	_fit("%s   ·   %s" % [model.card_name(held),"战术暂停" if model.paused else "持牌暂停" if model.holding else "实时选牌"],0,123,23,340,GOLD,FACE)
 	_words("选择一侧目标，空白处取消",0,155,19,BONE)
 	var hover := _hit(targets, _cursor) if _pointer != NO_POINTER else -1
 	for i in targets.size():
@@ -453,26 +444,93 @@ func _pause_panel() -> void:
 	_words("确认重开" if confirm_restart else "重开全局",-131,322,26,RED if confirm_restart else BONE,FACE)
 	_primary("resume","继续",27)
 	_secondary("home","保存并返回")
+	_secondary("settings","设置")
 	_secondary("book","查看遗物" if model.is_campaign else camp.book.TRIAL_TITLE)
 
-func _finish() -> void:
-	var won := model.phase == Watch.Phase.WON
-	var accent := GOLD if won else RED
-	draw_rect(Rect2(-960,0,1920,720),Color(.01,.04,.09,.52))
-	_plate(Rect2(-326,115,652,431), Color("#0a182bf7"),accent,22)
-	_words("第 %d 夜    ·    雾 谷"%model.night,0,164,21,accent,FACE)
-	_words("长夜已尽" if won else "城火熄灭",0,226,57,accent,FACE)
-	_rule(283,175)
-	_fit("骨王蓄力时，用同侧震荡、缚影或临时援军打断" if model.is_campaign and model.is_final() else "两门都要设防，敌军聚集时用齐射或震荡",0,326,23,590,BONE)
-	_words("守住 %d 秒     击退 %d     城火 %d / 100"%[model.tick / Watch.HZ,model.kills,model.fire],0,386,22,MINT)
-	_primary("restart","同种子重开",26)
-	_secondary("home","返回首页")
+static func cause_of_defeat(events: Array, fire_before: int) -> String:
+	# There can be several breaches in one tick, including a shielded one.
+	for e in events:
+		if e.type not in ["boss_hit","breach"] or e.loss<=0:
+			continue
+		fire_before -= e.loss
+		if fire_before>0:
+			continue
+		var gate: String = Camp.SIDES[e.side if e.type=="boss_hit" else e.unit.lane]
+		if e.type=="boss_hit":
+			return "无冕骨王在%s蓄力，震灭城火"%gate
+		if e.unit.boss:
+			return "无冕骨王冲破%s，城火燃尽"%gate
+		return "%s失守，城火燃尽"%gate
+	return "城火燃尽"
+
+func _defeat_lineup() -> void:
+	var builds: Array[int] = []
+	for id in model.cards:
+		if not model.trait_of(id).is_empty():
+			builds.append(id)
+	var count := model.relics.size()+builds.size()
+	if count==0:
+		_words("尚未获得遗物或合成造物",0,447,23,STONE)
+		return
+	var pitch := minf(142,880.0/count)
+	for i in count:
+		var x := (i-(count-1)*.5)*pitch
+		var w := minf(79,pitch-6)
+		var rect := Rect2(x-w*.5,430-w*.65,w,w*1.3)
+		if i < model.relics.size():
+			var key := model.relics[i]
+			card_face.draw_item(self,rect,camp.book.RUNE[key])
+			_fit(model.relic_info(key).name,x,509,19,pitch-4,GOLD)
+		else:
+			var id := builds[i-model.relics.size()]
+			card_face.draw_card(self,rect,model.kind(id),model.trait_of(id),model.second_of(id),-1,false,id in model.damaged)
+			_fit(model.card_name(id),x,509,19,pitch-4,MINT)
+
+func _defeat() -> void:
+	var kills := model.kills
+	var breaches := model.breaches
+	for row in model.history():
+		kills += row.kills
+		breaches += row.breaches
+	draw_rect(Rect2(-960,0,1920,720),Color("#020710ca"))
+	_plate(Rect2(-497,44,994,627),Color("#091425f8"),Color("#965950"),30)
+	_plate(Rect2(-489,52,978,611),Color("#0b1524"),Color("#432e35"),26)
+	draw_texture_rect(Camp.Mark.HALO,Rect2(-234,55,468,207),false,Color("#e160453a"))
+	_words("第 %d 夜   ·   第 %d 波     /     种子 %d"%[model.night,model.wave,model.run_seed],0,94,21,GOLD,FACE)
+	_words("城火熄灭",0,156,54,RED,FACE)
+	_words(defeat_reason,0,218,26,BONE)
+	_rule(254,390)
+	_words("本局击退   %d"%kills,-177,294,26,MINT,FACE)
+	_words("突破   %d"%breaches,177,294,26,RED,FACE)
+	_gem(0,294,4,STONE)
+	_words("遗 物   ·   核 心 造 物",0,347,20,STONE,FACE)
+	_defeat_lineup()
+	_primary("restart","同种子重试本局",26)
+	_secondary("home","返回首页",25)
+	codex.medal_strip(self,new_medals)
 
 func _draw() -> void:
 	if not model:
 		return
+	if codex.visible:
+		codex.draw(self)
+		return
+	if settings_panel.opened or model.phase == Watch.Phase.READY:
+		if settings_panel.opened:
+			settings_panel.draw(self)
+		else:
+			expedition.draw(self)
+			if boxes.has("sound"):
+				_sound_button()
+		if flash_time > 0:
+			var x := 0.0 if settings_panel.opened or expedition.preparing else 100.0
+			_plate(Rect2(x-225,650,450,48),DARK,GOLD)
+			_fit(flash,x,674,21,425,GOLD)
+		return
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.draw()
+		if model.phase==Watch.Phase.WON and model.is_final():
+			codex.medal_strip(self,new_medals)
 		if flash_time > 0:
 			_plate(Rect2(-194,23,388,61),DARK,GOLD)
 			_fit(flash,0,52,22,365,GOLD)
@@ -487,11 +545,6 @@ func _draw() -> void:
 		draw_rect(Rect2(p-Vector2(24,4),Vector2(48,8)),DARK)
 		draw_rect(Rect2(p-Vector2(22,2),Vector2(44*float(data[1]),4)),MINT if data[2] else RED)
 	match model.phase:
-		Watch.Phase.READY:
-			_intro()
-			if flash_time > 0:
-				_plate(Rect2(-225,501,450,48),DARK,GOLD)
-				_fit(flash,0,525,21,425,GOLD)
 		Watch.Phase.PLAY:
 			if show_book:
 				_pause_panel()
@@ -508,7 +561,7 @@ func _draw() -> void:
 			if not model.paused or held>=0:
 				_boss_warning()
 		_:
-			_finish()
+			_defeat()
 	_sound_button()
 
 func _boss_warning() -> void:

@@ -4,9 +4,7 @@ from avd_watch import Device
 
 def run():
     d = Device("0.5.0", "trial")
-    if d.start():
-        d.tap(-170, 610)
-    d.click("prep seed=", -395, 610)
+    d.depart("prep seed=", d.start(), trial=True)
     d.tap(-365, 52)
     d.shot("trial-guide")
     d.tap(480, 50)
@@ -51,7 +49,7 @@ def run():
     d.click("claimed action=extract card=15", 0, 550)
     d.shot("receipt")
     assert d.start()
-    d.click("restored phase=", 158, 610)
+    d.click("restored phase=", -d.width * .265, 299)
     d.shot("receipt-restored")
     d.click(r"advanced night=2 gold=0 materials=\[15\]", 0, 493)
     d.shot("camp")
