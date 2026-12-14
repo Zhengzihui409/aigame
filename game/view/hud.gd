@@ -17,6 +17,11 @@ var settings_panel := preload("res://view/settings_panel.gd").new()
 var confirm_restart := false
 var defeat_reason := ""
 var show_book := false
+var pile := ""
+const PILE_PANEL := Rect2(-495,105,990,510)
+const FLAME_ZONE := Rect2(-94,95,188,232)
+const SOUL := CardFace.SOUL
+var _badges: Texture2D
 const Cards = preload("res://data/cards.gd")
 const NO_POINTER := -2
 const MOUSE := -1
@@ -61,9 +66,13 @@ const LIFT := 14.0
 const PITCH := 140.0
 var card_face := CardFace.new()
 
-func _ready() -> void:
+func _init() -> void:
+	# A silhouette capture can replace the HUD before it enters the scene.
 	add_child(camp.indicators)
 	camp.indicators.draw.connect(camp.draw_indicators)
+
+func _ready() -> void:
+	_cache_badges()
 	# The smallest workshop cells use the same atlas as the full-size hand.
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
@@ -78,9 +87,9 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	rate = speed
 	muted = silent
 	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,
-		model.tick / Watch.HZ, model.hand.duplicate(),model.mana,model.deck.size(),model.discard.size(),
+		model.tick / 3, model.hand.duplicate(),model.mana,model.deck.size(),model.discard.size(),
 		model.damaged.size(),model.stationed.size(),model.cursor,model.units.size(),
-		mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0,show_book,confirm_restart,model.gold]
+		mini(model.tick-loss_tick,18),show_book,confirm_restart,model.gold,pile]
 	if next == _shown:
 		return
 	_shown = next
@@ -89,10 +98,14 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 
 func _layout() -> void:
 	camp.indicators.visible = model.phase == Watch.Phase.PREP
-	camp.indicators.queue_redraw()
+	if camp.indicators.visible:
+		camp.indicators.queue_redraw()
 	boxes.clear()
 	hand_boxes.clear()
 	targets.clear()
+	if not pile.is_empty():
+		boxes.close_pile = Rect2(-106,524,212,64)
+		return
 	if settings_panel.opened:
 		settings_panel.layout(self)
 		return
@@ -111,6 +124,8 @@ func _layout() -> void:
 		if show_book:
 			boxes.close_book = Rect2(-131,608,262,72)
 			return
+		for side in [-1,1]:
+			boxes["draw_pile" if side<0 else "discard_pile"] = Rect2(side*(width*.5-43)-34,544,68,155)
 		boxes.pause = Rect2(right - 148,20,68,68)
 		boxes.speed = Rect2(right - 240,20,78,68)
 		for i in model.hand.size():
@@ -133,6 +148,7 @@ func _layout() -> void:
 		boxes.home = Rect2(58,556,247,76)
 
 func reset_feedback() -> void:
+	pile = ""
 	defeat_reason = ""
 	flash_time = 0
 	vitals.clear()
@@ -155,7 +171,8 @@ func note(message: String) -> void:
 func _process(delta: float) -> void:
 	if model and model.phase==Watch.Phase.PREP:
 		camp.animate(delta)
-	if flash_time > 0:
+	var frozen := model!=null and model.phase==Watch.Phase.PLAY and (model.paused or model.holding)
+	if flash_time > 0 and not frozen:
 		flash_time = maxf(0.0, flash_time-delta)
 		if flash_time == 0.0:
 			queue_redraw()
@@ -217,7 +234,10 @@ func _up(pointer: int, p: Vector2, canceled: bool) -> void:
 		return
 	_move(pointer, p)
 	_pointer = NO_POINTER
-	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
+	if not pile.is_empty():
+		if (pressed=="close_pile" and _button(p)==pressed) or (not PILE_PANEL.has_point(_origin) and not PILE_PANEL.has_point(p)):
+			command.emit("close_pile")
+	elif model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.release(pressed,_button(p),_dragging)
 	elif held >= 0:
 		var target := _hit(targets, p)
@@ -340,10 +360,16 @@ func _top() -> void:
 	draw_rect(Rect2(x+65,65,209,8),Color("#413341"))
 	draw_rect(Rect2(x+65,65,209*model.fire/100.0,8),Color("#f89c54") if model.fire>35 else RED)
 	if model.tick-loss_tick < 18:
-		_words("-%d"%loss,x+338,61-(model.tick-loss_tick),25,RED)
-	_words("第 %d / %d 夜  ·  第%s波"%[model.night,model.night_limit(),WAVE_NAMES[model.wave-1]],0,37,26,GOLD,FACE)
-	var sec := model.tick / Watch.HZ
-	_words("%02d:%02d   ·   击退 %d   ·   %d 金"%( [sec/60,sec%60,model.kills,model.gold] ),0,77,21,BONE)
+		var y := 365 - (model.tick-loss_tick)*2
+		_words("-%d"%loss,2,y+2,38,DARK,FACE)
+		_words("-%d"%loss,0,y,38,Color("ff6653"),FACE)
+	if held<0:
+		_words("第 %d / %d 夜  ·  第%s波"%[model.night,model.night_limit(),WAVE_NAMES[model.wave-1]],0,37,26,GOLD,FACE)
+		var sec := model.tick / Watch.HZ
+		if flash_time>0 and not model.paused:
+			_fit(flash,0,77,21,350,SOUL)
+		else:
+			_words("%02d:%02d   ·   击退 %d   ·   %d 金"%[sec/60,sec%60,model.kills,model.gold],0,77,21,BONE)
 	for id in ["pause","speed"]:
 		var rect: Rect2 = boxes[id]
 		_plate(rect,Color("#2d465a") if pressed==id else Color("#0c1b30e8"),Color("#627786"))
@@ -360,19 +386,141 @@ func _card(id: int, rect: Rect2) -> void:
 	card_face.draw_card(self,Rect2(rect.position,CARD_SIZE),model.kind(id),model.trait_of(id),
 		model.second_of(id),model.mana,held==id,id in model.damaged)
 
+# One small transparent atlas for the pennant, pile backs, counters and crystals.
+func _cache_badges() -> void:
+	var cache := SubViewport.new()
+	cache.size = Vector2i(384,128)
+	cache.transparent_bg = true
+	cache.disable_3d = true
+	cache.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(cache)
+	var brush := Node2D.new()
+	brush.draw.connect(_paint_badges.bind(brush))
+	cache.add_child(brush)
+	_badges = cache.get_texture()
+
+func _paint_badges(b: Node2D) -> void:
+	var banner := PackedVector2Array([Vector2(10,7),Vector2(122,7),Vector2(122,69),Vector2(66,85),Vector2(10,69),Vector2(10,7)])
+	b.draw_colored_polygon(banner,Color("102734"))
+	b.draw_polyline(banner,Color("071221"),5,true)
+	b.draw_polyline(banner,Color("ab9067"),1.5,true)
+	for x in [15,117]:
+		b.draw_dashed_line(Vector2(x,11),Vector2(x,66),Color("657267"),1,3)
+	b.draw_line(Vector2(4,6),Vector2(128,6),Color("362636"),6)
+	b.draw_line(Vector2(4,5),Vector2(128,5),GOLD,2)
+	for x in [5,127]:
+		b.draw_circle(Vector2(x,6),4,GOLD,true,-1,true)
+	# Crenellations and shield locate the building and fighter slots.
+	b.draw_rect(Rect2(22,49,11,13),GOLD)
+	for x in [20,26,32]:
+		b.draw_rect(Rect2(x,45,3,6),GOLD)
+	b.draw_rect(Rect2(26,56,3,6),DARK)
+	b.draw_colored_polygon(PackedVector2Array([Vector2(77,47),Vector2(84,44),Vector2(91,47),Vector2(90,56),Vector2(84,63),Vector2(78,56)]),SOUL)
+	b.draw_line(Vector2(84,48),Vector2(84,58),DARK,2)
+	for i in 2:
+		var col := SOUL if i==0 else GOLD
+		var center := Vector2(172+68*i,44)
+		for j in [2,1,0]:
+			b.draw_set_transform(center+Vector2(-3*j,2*j),-.095*j)
+			b.draw_rect(Rect2(-21,-30,42,60),DARK)
+			b.draw_rect(Rect2(-21,-30,42,60),col, false,2,true)
+			b.draw_rect(Rect2(-17,-26,34,52),Color(col,.5),false,1,true)
+		b.draw_set_transform(Vector2.ZERO)
+		_gem(center.x,44,16,col,b)
+		_gem(center.x,44,13,Color("1d3952"),b)
+		_gem(center.x,44,8,col,b)
+		b.draw_line(center+Vector2(-6,0),center+Vector2(6,0),DARK,2)
+		if i==0: b.draw_line(center+Vector2(0,-6),center+Vector2(0,6),DARK,2)
+		var x := 302+i*50
+		if i:
+			b.draw_texture_rect(Camp.Mark.HALO,Rect2(x-23,0,46,46),false,Color("62fbdbb0"))
+		_gem(x,23,12,Color("d9fff4") if i else Color("597489"),b)
+		_gem(x,23,10,Color("39a8a1") if i else DARK,b)
+		if i:
+			b.draw_colored_polygon(PackedVector2Array([Vector2(x,13),Vector2(x+10,23),Vector2(x-10,23)]),MINT)
+			_gem(x,21,4,Color.WHITE,b)
+		var at := Vector2(x,71)
+		b.draw_circle(at,16,Color("ffac88") if i else GOLD,true,-1,true)
+		b.draw_circle(at,14,Color("971d34") if i else Color("15283a"),true,-1,true)
+
+		# Fixed marks share the same texture even when all eight cards are in hand.
+		_words("抽牌" if i==0 else "弃牌",center.x,102,20,col,FACE,b)
+		_words("西门" if i==0 else "东门",32+68*i,107,21,GOLD,FACE,b)
+
+func _badge(center: Vector2, region: Rect2, factor:=1.0) -> void:
+	var size := region.size*factor
+	draw_texture_rect_region(_badges,Rect2(center-size*.5,size),region)
+
+func _counter(center: Vector2, number: int, danger: bool) -> void:
+	_badge(center,Rect2(285+50*int(danger),54,34,34))
+	_words(str(number),center.x,center.y,18,BONE)
+
+func _flag(side: int) -> void:
+	var x := roundf((side*2-1)*width*.14)
+	_badge(Vector2(x,168),Rect2(0,0,132,90))
+	var foes := model.enemy_count(side)
+	_badge(Vector2(x-15 if foes else x,151),Rect2(side*68,90,64,34))
+	if foes:
+		_counter(Vector2(x+28,151),foes,true)
+	var towers := model.count_at(side,Cards.TOWER)
+	var guards := model.count_at(side,Cards.GUARD)
+	for i in 3:
+		var filled := i<towers if i<2 else guards>0
+		_badge(Vector2(x+[-22,-6,36][i],177),Rect2(279+50*int(filled),0,46,46),.57)
+
+func _pile_icon(draw_side: bool) -> void:
+	var id := "draw_pile" if draw_side else "discard_pile"
+	var x: float = boxes[id].get_center().x
+	var y := 616 if pressed==id else 612
+	_badge(Vector2(x,y),Rect2(138 if draw_side else 206,0,68,88))
+	_counter(Vector2(x+15,y+26),model.deck.size() if draw_side else model.discard.size()-model.damaged.size(),false)
+	_badge(Vector2(x,676),Rect2(138 if draw_side else 206,88,68,28))
+	if not draw_side and not model.damaged.is_empty():
+		_counter(Vector2(x-12,y-39),model.damaged.size(),true)
+		for j in 3:
+			draw_line(Vector2(x+3+6*j,y-38),Vector2(x+7+6*j,y-46),RED,2,true)
+
+func _pile_preview() -> void:
+	draw_rect(Rect2(-960,0,1920,720),Color("#020814bc"))
+	_plate(PILE_PANEL,Color("0b192bf9"),Color("b1936c"),24)
+	var draw_side := pile=="draw_pile"
+	var cards := model.deck.duplicate() if draw_side else model.discard.duplicate()
+	# Group identical cards without exposing the upcoming draw order.
+	cards.sort_custom(func(a:int,b:int)->bool: return model.card_name(a)<model.card_name(b))
+	_words("抽牌堆" if draw_side else "弃牌堆",0,156,32,SOUL if draw_side else GOLD,FACE)
+	_words("抽牌 %d     弃牌 %d     驻城 %d     损坏 %d"%[model.deck.size(),model.discard.size()-model.damaged.size(),model.stationed.size(),model.damaged.size()],0,202,21,BONE)
+	if cards.is_empty():
+		_words("暂无卡牌",0,361,26,STONE,FACE)
+	var rows := maxi(1,ceili(cards.size()/10.0))
+	var cols := ceili(float(cards.size())/rows)
+	var span := minf(132,minf(910.0/maxi(cols,1),207.0/rows))
+	for i in cards.size():
+		var id: int = cards[i]
+		var count := mini(cols,cards.size()-(i/cols)*cols)
+		var pos := Vector2((i%cols-(count-1)*.5)*(span+5),363+(i/cols-(rows-1)*.5)*(span*1.31+6))
+		var size := CARD_SIZE*span/CARD_SIZE.x
+		card_face.draw_card(self,Rect2(pos-size*.5,size),model.kind(id),model.trait_of(id),model.second_of(id),-1,false,id in model.damaged)
+	_secondary("close_pile","返回战场",24)
+
 func _commands() -> void:
-	draw_rect(Rect2(-960,492,1920,228),Color("#0b1321ed"))
-	draw_rect(Rect2(-960,492,1920,2),Color("#aa8a62"))
-	_words("灵力  %d / %d" % [model.mana, Cards.MANA_MAX],-169,509,19,MINT)
+	draw_rect(Rect2(-960,498,1920,222),Color("#0b1321ed"))
+	draw_rect(Rect2(-960,498,1920,2),Color("#aa8a62"))
+	if held<0:
+		_flag(0)
+		_flag(1)
+	_pile_icon(true)
+	_pile_icon(false)
 	for i in Cards.MANA_MAX:
-		_gem(-90+i*26,509,9,MINT if i < model.mana else Color("#465977"))
-	var regen := Cards.MANA_SECONDS - (model.tick / Watch.HZ) % Cards.MANA_SECONDS
-	var draw := Cards.DRAW_SECONDS - (model.tick / Watch.HZ) % Cards.DRAW_SECONDS
-	_words("已满" if model.mana == Cards.MANA_MAX else "%d 秒回灵"%regen,154,509,18,MINT)
-	_words("满手" if model.hand.size()==Cards.HAND_MAX else "%d 秒抽牌"%draw,262,509,18,GOLD)
-	_words("手 %d/%d    抽 %d    弃 %d" % [model.hand.size(),Cards.HAND_MAX,model.deck.size(),
-		model.discard.size()-model.damaged.size()],-461,509,19,BONE)
-	_words("驻城 %d    损坏 %d" % [model.stationed.size(),model.damaged.size()],464,509,19,BONE)
+		_badge(Vector2((i-3.5)*31,517),Rect2(279+50*int(i<model.mana),0,46,46))
+	for side in [-1,1]:
+		var period := Watch.MANA_TICKS if side>0 else Watch.DRAW_TICKS
+		var full := model.mana==Cards.MANA_MAX if side>0 else model.hand.size()==Cards.HAND_MAX
+		var progress := 1.0 if full else float(model.tick%period)/period
+		var x := 145 if side>0 else -280
+		var col := MINT if side>0 else GOLD
+		draw_rect(Rect2(x,516,135,3),Color("314356"))
+		draw_rect(Rect2(x,516,135*progress,3),col)
+		_gem(x+135*progress,517,4,col)
 	for i in hand_boxes.size():
 		if model.hand[i]!=held:
 			_card(model.hand[i],hand_boxes[i])
@@ -380,21 +528,12 @@ func _commands() -> void:
 		_card(held,hand_boxes[model.hand.find(held)])
 	if model.hand.is_empty():
 		_words("等待抽牌",0,632,26,STONE,FACE)
-	for side in 2:
-		var x := -370 if side == 0 else 370
-		var foes := model.enemy_count(side)
-		var towers := model.count_at(side, Cards.TOWER)
-		var guards := model.count_at(side, Cards.GUARD)
-		_plate(Rect2(x-153,98,306,40),Color("#081628dd"),Color("#43576c"),9)
-		_words("西门" if side==0 else "东门",x-112,117,21,GOLD,FACE)
-		_words("塔 %d/2   卫 %d/1"%[towers,guards],x-6,117,19,MINT)
-		_words("敌 %d"%foes,x+109,117,20,RED if foes else STONE)
 
 func _aim() -> void:
 	var kind: String = model.kind(held)
-	_plate(Rect2(-183,103,366,74),Color("#0a192ef4"),Color("#927550"))
-	_fit("%s   ·   %s" % [model.card_name(held),"战术暂停" if model.paused else "持牌暂停" if model.holding else "实时选牌"],0,123,23,340,GOLD,FACE)
-	_words("选择一侧目标，空白处取消",0,155,19,BONE)
+	_plate(Rect2(-183,17,366,74),Color("#0a192ef4"),Color("#927550"))
+	_fit("%s   ·   %s" % [model.card_name(held),"战术暂停" if model.paused else "持牌暂停" if model.holding else "实时选牌"],0,37,23,340,GOLD,FACE)
+	_words("选择一侧目标，空白处取消",0,69,19,BONE)
 	var hover := _hit(targets, _cursor) if _pointer != NO_POINTER else -1
 	for i in targets.size():
 		var rect := targets[i]
@@ -415,17 +554,17 @@ func _aim() -> void:
 			action = "仅限战术"
 		else:
 			action += "   ·   %d 灵" % Cards.cost(deploy)
-		_words(action,p.x,p.y-17,23,color,FACE)
+		_words(("西门  " if i<2 else "东门  ")+action,p.x,p.y-17,23,color,FACE)
 		_fit(model.description(held,deploy) if ok else issue,p.x,p.y+17,20,291,BONE if ok else RED)
 	var traits := [model.trait_of(held),model.second_of(held)]
 	if not str(traits[0]).is_empty():
 		var second := not str(traits[1]).is_empty()
-		_plate(Rect2(-189,184,378,82 if second else 47),Color("#141b31f5"),Color("#735e9c"))
+		_plate(Rect2(-189,322,378,82 if second else 47),Color("#141b31f5"),Color("#735e9c"))
 		for i in (2 if second else 1):
-			_fit(Cards.effect(kind,traits[i],Watch.HZ),0,207+i*34,19,359,Color("#e6d6fa"))
+			_fit(Cards.effect(kind,traits[i],Watch.HZ),0,345+i*34,19,359,Color("#e6d6fa"))
 	elif not model.issue(held,0,false).is_empty() and not model.issue(held,1,false).is_empty():
-		_plate(Rect2(-189,184,378,47),Color("#141b31f5"),Color("#735e9c"))
-		_fit("战术  "+model.description(held,false),0,207,19,359,GOLD)
+		_plate(Rect2(-189,322,378,47),Color("#141b31f5"),Color("#735e9c"))
+		_fit("战术  "+model.description(held,false),0,345,19,359,GOLD)
 	if _dragging and hover < 0:
 		draw_arc(_cursor,26,0,TAU,32,GOLD,3,true)
 		_gem(_cursor.x, _cursor.y,6,BONE)
@@ -550,6 +689,9 @@ func _draw() -> void:
 		draw_rect(Rect2(p-Vector2(22,2),Vector2(44*float(data[1]),4)),MINT if data[2] else RED)
 	match model.phase:
 		Watch.Phase.PLAY:
+			if not pile.is_empty():
+				_pile_preview()
+				return
 			if show_book:
 				_pause_panel()
 				return
@@ -559,34 +701,50 @@ func _draw() -> void:
 				_aim()
 			elif model.paused:
 				_pause_panel()
-			elif flash_time > 0:
-				_plate(Rect2(-152,108,304,48),Color("#0d1b2ef2"),Color("#907954"))
-				_words(flash,0,132,22,GOLD)
 			if not model.paused or held>=0:
 				_boss_warning()
 		_:
 			_defeat()
 	_sound_button()
 
+func warning_rect(side: int, casting: bool) -> Rect2:
+	var h := 48 if held>=0 else 110 if casting else 61
+	return Rect2(16-width*.5 if side==0 else width*.5-390,96,374,h)
+
 func _boss_warning() -> void:
 	var boss := model.boss_status()
-	if boss.is_empty():
+	if boss.is_empty() or (not boss.alive and boss.time-model.tick/Watch.HZ>12):
 		return
-	var gate := "西门" if boss.side == 0 else "东门"
-	var y := 282 if held >= 0 else 165
-	if not boss.alive and int(boss.time) - model.tick/Watch.HZ > 12:
-		return
+	var r := warning_rect(boss.side,boss.casting)
+	var x := r.get_center().x
+	var gate := "西门" if boss.side==0 else "东门"
+	var edge := Color("ff896d") if boss.casting else GOLD
+	_plate(r,Color("441323f7") if boss.casting else Color("1f1524f9"),edge,11)
 	if not boss.alive:
-		_plate(Rect2(-185, y,370,47),DARK,RED)
-		_words("%s  ·  骨王将在 %d 秒后入场"%[gate,maxi(0,boss.time-model.tick/Watch.HZ)],0,y+23,21,RED)
+		_words("%s  ·  骨王将在 %d 秒后入场"%[gate,maxi(0,boss.time-model.tick/Watch.HZ)],x,r.get_center().y,21,RED)
 		return
-	var dim := 384 if held>=0 else 510
-	var color := RED if boss.casting else GOLD
-	_plate(Rect2(-dim/2, y,dim,102 if boss.casting else 64),Color("#1f1524f9"),color)
-	var phase := "狂怒" if boss.stage == 2 else "降临"
-	var alert := "蓄力 %d 秒"%boss.left if boss.casting else phase
-	_fit("%s · %s   %d/%d   %s"%[gate,boss.name,boss.hp,boss.max_hp,alert],0,y+22,22,dim-16,color,FACE)
-	draw_rect(Rect2(-dim/2+18,y+43,dim-36,8),Color("#492338"))
-	draw_rect(Rect2(-dim/2+18,y+43,(dim-36)*float(boss.hp)/boss.max_hp,8),Color("#fb6b61"))
+	var alert := "蓄力 %d 秒"%boss.left if boss.casting else "狂怒" if boss.stage==2 else "降临"
+	var title := "%s  %s    %d/%d    %s"%[gate,boss.name,boss.hp,boss.max_hp,alert]
+	var progress := 0.0
 	if boss.casting:
-		_fit("同门打断  "+str(boss.counter),0,y+76,20,dim-15,BONE)
+		var king := model._boss()
+		progress = 1.0-float(king.cast_end-model.tick)/(Watch.Journey.BOSS_CAST*Watch.HZ)
+	if held>=0:
+		_fit(title,x,108,18,352,edge,FACE)
+		if boss.casting:
+			_fit("同门打断  "+boss.counter,x,129,17,352,BONE)
+			draw_rect(Rect2(x-170,138,340*progress,4),Color("ff2841"))
+		else:
+			draw_rect(Rect2(x-170,127,340.0*boss.hp/boss.max_hp,5),RED)
+		return
+	_fit(title,x,118,22,350,BONE,FACE)
+	draw_rect(Rect2(x-170,137,340,8),DARK)
+	draw_rect(Rect2(x-170,137,340.0*boss.hp/boss.max_hp,8),Color("fb685a"))
+	if boss.casting:
+		draw_rect(Rect2(x-170,154,340,11),Color("230919"))
+		draw_rect(Rect2(x-170,154,340*progress,11),Color("ff2841"))
+		_gem(x-170+340*progress,159,7,GOLD)
+		draw_colored_polygon(PackedVector2Array([Vector2(x-170,192),Vector2(x-160,172),Vector2(x-150,192)]),GOLD)
+		draw_rect(Rect2(x-161,178,2,7),DARK)
+		draw_rect(Rect2(x-161,187,2,2),DARK)
+		_fit("同门打断  "+boss.counter,x+14,183,19,318,BONE)

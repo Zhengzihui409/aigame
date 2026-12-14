@@ -20,6 +20,7 @@ var _raven: Sprite2D
 var _king: Sprite2D
 var _crown_glow: Sprite2D
 var _hands: Array[Sprite2D] = []
+var base_scale := Vector2.ONE
 var _casting := false
 var _rage := false
 var _charm: Sprite2D
@@ -119,14 +120,18 @@ void fragment() {
 	if slowed and not _web:
 		_web = Sprite2D.new()
 		_web.texture = Mark.WEB
-		_web.position.y = -33
-		_web.scale = Vector2.ONE * .37
-		_web.modulate.a = .84
+		_web.position.y = -23
+		_web.scale = Vector2.ONE * .27
+		_web.modulate.a = .75
 		add_child(_web)
 	if _web:
 		_web.visible = slowed
 
 func pose(kind: String, clock: float, moving: bool, swing: float, hurt: float) -> void:
+	# Ground pivot keeps feet planted. A single damped overshoot, never cumulative.
+	var squash := hurt*cos((1.0-hurt)*TAU)
+	scale = base_scale*Vector2(1.0+.13*squash,1.0-.14*squash)
+	modulate = Color(1.0+.7*hurt,1.0+.65*hurt,1.0+.55*hurt)
 	if _king:
 		var float_y := sin(clock*2.2)*3.8
 		var reach := swing*16 - hurt*5

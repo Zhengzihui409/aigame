@@ -15,7 +15,19 @@ var profile := Profile.new("")
 const Cards = preload("res://data/cards.gd")
 const HALO := preload("res://art/halo.svg")
 const EMBER := preload("res://art/ember.svg")
-const FLOOR_Y := 494.0
+const FLOOR_Y := 495.0
+const UNIT_SCALE := 1.4
+const FIRE_CENTER := Vector2(0,207)
+const SHAKE_SECONDS := .18
+const FLIGHT_TICKS := 6.0
+const LAND_TICKS := 7.0
+const ASH_TICKS := 18.0
+var embers: Array[Dictionary] = []
+var flights: Array[Dictionary] = []
+var _impact := -100
+var _ranks := {}
+var _rank_tick := -1
+var _foreground := Node2D.new()
 
 var sim := Watch.new()
 var sound := Sfx.new()
@@ -31,6 +43,7 @@ var mute := false
 var last_pulse := [-100, -100]
 var arrows: Array[Dictionary] = []
 var _skip_delta := false
+var _pile_was_paused := false
 var last_breach := -100
 var view_size := Vector2.ZERO
 var reach_scale := 1.0
@@ -55,7 +68,10 @@ var _spark_frames: Array[Rect2] = []
 const SPARK_FRAMES := 11
 const EMBER_REGION := Rect2(84,96,10,12)
 const HEAD_REGION := Rect2(106,94,12,12)
-const TRAIL_REGION := Rect2(110,126,2,8)
+const TRAIL_REGION := Rect2(80,335,85,14)
+const GLOW_REGION := Rect2(263,108,72,72)
+const RING_REGION := Rect2(170,105,87,87)
+const EDGE_REGION := Rect2(176,376,1,23)
 const PULSE_REGIONS := [Rect2(0,258,78,142),Rect2(0,58,78,142)]
 
 func _cache_effects() -> void:
@@ -88,8 +104,14 @@ func _paint_effects(brush: Node2D) -> void:
 				brush.draw_line(p,p+vec*7,Color.WHITE,3.0,true)
 	brush.draw_line(Vector2(88,100),Vector2(89,103),Color.WHITE,2.4,true)
 	brush.draw_circle(HEAD_REGION.get_center(),4,Color.WHITE,true,-1,true)
-	# Stretch only the middle of this line, keeping the antialiased edges.
-	brush.draw_line(Vector2(88,130),Vector2(138,130),Color.WHITE,4,true)
+	brush.draw_texture_rect(HALO,GLOW_REGION,false)
+	brush.draw_arc(RING_REGION.get_center(),40,0,TAU,48,Color.WHITE,3,true)
+	for i in 85:
+		var a := sqrt(i/85.0)
+		brush.draw_rect(Rect2(80+i,336,1,12),Color(1,1,1,.29*a))
+		brush.draw_rect(Rect2(80+i,342-2.5*a,1,5*a),Color(1,1,1,a))
+	for i in 23:
+		brush.draw_rect(Rect2(176,376+i,1,1),Color(1,1,1,pow(1-i/23.0,2)))
 	brush.draw_arc(Vector2(78,329),66,.55*PI,1.45*PI,28,Color.WHITE,5,true)
 	brush.draw_arc(Vector2(0,129),66,-.45*PI,.45*PI,28,Color.WHITE,5,true)
 
@@ -109,6 +131,9 @@ func _ready() -> void:
 	backdrop.position.y = 360
 	backdrop.z_index = -1
 	add_child(backdrop)
+	_foreground.z_index = 6
+	_foreground.draw.connect(_draw_foreground)
+	add_child(_foreground)
 	add_child(sound)
 	add_child(hud)
 	hud.z_index = 10
@@ -173,6 +198,12 @@ func _reset_display() -> void:
 		actor.queue_free()
 	actors.clear()
 	sparks.clear()
+	embers.clear()
+	flights.clear()
+	_impact = -100
+	_ranks.clear()
+	_rank_tick = -1
+	_foreground.queue_redraw()
 	bank = 0.0
 	speed = settings.values.speed if settings.values.remember_speed else 1
 	_shake(Vector2.ZERO)
@@ -256,6 +287,8 @@ func _complete() -> void:
 	_go_home(false)
 
 func _apply_settings(persist := true) -> void:
+	if not settings.values.shake:
+		_shake(Vector2.ZERO)
 	mute = settings.values.muted
 	sound.set_muted(mute)
 	sound.set_bgm_volume(settings.values.music / 100.0)
@@ -264,6 +297,8 @@ func _apply_settings(persist := true) -> void:
 		hud.note("设置未能保存")
 
 func _shake(offset: Vector2) -> void:
+	if not settings.values.shake:
+		offset = Vector2.ZERO
 	position = _rest_position + offset * scale
 	hud.position = -offset
 
@@ -293,15 +328,16 @@ func _layout() -> void:
 	_shake(Vector2.ZERO)
 	var span := minf(view_size.x,1920.0)
 	var old_scale := reach_scale
-	reach_scale = (span * .5 - 44.0) / Watch.REACH
+	reach_scale = (span * .5 - 82.0) / Watch.REACH
 	# A pause freezes the simulation, not the screen layout.
 	var ratio := reach_scale / old_scale
 	for actor in actors.values():
 		actor.position.x *= ratio
 	for data in hud.vitals:
 		data[0].x *= ratio
-	for fx in sparks:
+	for fx in sparks + embers:
 		fx.p.x *= ratio
+	_foreground.queue_redraw()
 	hud.cancel_pointer()
 	hud.configure(span,sim)
 
@@ -348,7 +384,8 @@ func _show_intro() -> void:
 func _intro_actor(role: String, x: float, y: float, factor: float, ally: bool, ability := "", code := "") -> void:
 	var actor := IntroActor.new()
 	actor.position = Vector2(x*reach_scale,y)
-	actor.scale = Vector2(factor if ally else -factor,factor)
+	actor.base_scale = Vector2(factor if ally else -factor,factor)
+	actor.scale = actor.base_scale
 	actor.z_index = 1 if code=="K" else 3
 	actor.set_meta("role",role)
 	actor.decorate(role,ally,ability,false,"",code,code=="K",code=="K")
@@ -386,6 +423,8 @@ func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		if is_node_ready():
 			_system_back("focus_out",Time.get_ticks_msec())
+			if not hud.pile.is_empty():
+				_pile_was_paused = true
 			if sim.phase == Watch.Phase.PLAY and not sim.paused:
 				curtain.skip()
 				_pause(true)
@@ -428,6 +467,8 @@ func _back(now_ms: int) -> void:
 		hud.forge.skip()
 	elif hud.settings_panel.opened or hud.expedition.preparing or hud.codex.visible:
 		_action("back")
+	elif not hud.pile.is_empty():
+		_action("close_pile")
 	elif hud.confirm_restart:
 		hud.confirm_restart = false
 		hud.flash_time = 0
@@ -457,7 +498,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if event.keycode == KEY_ESCAPE:
 			_back(Time.get_ticks_msec())
 			return
-		if hud.codex.visible or hud.settings_panel.opened:
+		if hud.codex.visible or hud.settings_panel.opened or not hud.pile.is_empty():
 			return
 		if hud.expedition.preparing:
 			if event.keycode == KEY_SPACE and not hud.expedition.confirming:
@@ -501,7 +542,10 @@ func _select(id: int) -> void:
 
 func _drop(id: int, side: int, deploy: bool) -> void:
 	var issue := sim.issue(id,side,deploy)
+	var slot := sim.hand.find(id)
 	if sim.play(id,side,deploy):
+		var start := hud.hand_boxes[slot].get_center() if slot>=0 and slot<hud.hand_boxes.size() else Vector2(0,620)
+		flights.append({"at":sim.tick+bank/Watch.STEP,"p":start,"side":side,"deploy":deploy})
 		sound.play_cue("tap")
 		_save()
 		if sim.paused:
@@ -525,6 +569,21 @@ func _pause(value: bool) -> void:
 	print("NIGHTWATCH pause=",value," tick=",sim.tick," state=",hash(sim.snapshot()))
 
 func _action(id: String) -> void:
+	if id in ["draw_pile","discard_pile","close_pile"] and sim.phase==Watch.Phase.PLAY:
+		hud.cancel_pointer()
+		if id=="close_pile":
+			if hud.pile.is_empty():
+				return
+			hud.pile = ""
+			sim.set_paused(_pile_was_paused)
+		else:
+			_pile_was_paused = sim.paused
+			hud.pile = id
+			sim.set_paused(true)
+		_skip_delta = true
+		sound.set_paused(sim.paused)
+		hud.refresh(sim,speed,mute)
+		return
 	if _exit_until or (sim.phase==Watch.Phase.READY and id=="prepare"):
 		hud.flash_time = 0
 	_exit_until = 0
@@ -679,9 +738,57 @@ func _choose_raid(id: String) -> void:
 		hud.queue_redraw()
 		print("NIGHTWATCH invitation id=",sim.offer_id," side=",sim.offer_side)
 
+# Pack congested waves into staggered rows inside the visible bridge.
+# The view offsets are shared by actors, hit markers and missile endpoints.
+func _rank_foes() -> void:
+	if _rank_tick==sim.tick:
+		return
+	_rank_tick = sim.tick
+	var lanes := [[],[]]
+	for u in sim.units:
+		if u.kind!="guard" and not u.boss:
+			lanes[u.lane].append(u)
+	var king := sim._boss() if sim.is_final() else null
+	var previous := _ranks
+	_ranks = {}
+	for side in 2:
+		var line: Array = lanes[side]
+		line.sort_custom(func(a,b): return a.dist>b.dist or (a.dist==b.dist and a.id>b.id))
+		var with_boss := king!=null and king.lane==side
+		var limit := 590.0
+		if with_boss and line.size()==1:
+			limit = 446
+		var gap := minf(103,(limit-369)/maxi(1,line.size()-1))
+		for i in line.size():
+			var u: Watch.Unit = line[i]
+			var x := _road(u.dist)
+			var dx := clampf(limit-x,minf(0,103-x),0)
+			var rise := -48.0 if i%2 and dx<-18 and (not with_boss or line.size()>3) else 0.0
+			var shift := Vector2(dx,rise)
+			var old: Vector2 = previous.get(u.id,shift)
+			_ranks[u.id] = old.move_toward(shift,19)
+			limit = x+dx-gap
+
+func _road(distance: float) -> float:
+	if distance<=Watch.LINE+56:
+		return remap(distance,Watch.GATE,Watch.LINE+56,104,387)
+	return remap(distance,Watch.LINE+56,Watch.REACH,387,600)
+
 func _point(u: Watch.Unit, distance: float) -> Vector2:
-	var lane_x := (-1 if u.lane == 0 else 1) * reach_scale * distance
-	return Vector2(lane_x, FLOOR_Y + ((u.id % 3)-1)*5)
+	var x := distance*1.10 if u.kind=="guard" else _road(distance)
+	var y := FLOOR_Y - (u.id%3)*4
+	if u.boss:
+		x = minf(557,x+48)
+		y -= 17
+	elif _ranks.has(u.id):
+		var rank: Vector2 = _ranks[u.id]
+		x += rank.x
+		y += rank.y
+	return Vector2((-1 if u.lane==0 else 1)*reach_scale*x,y)
+
+func _target(u: Watch.Unit, distance: float) -> Vector2:
+	var height := 129 if u.boss or u.role==Cards.RAVEN else 68 if u.heavy else 53
+	return _point(u,distance)-Vector2(0,height)
 
 func _consume_events() -> void:
 	for e in sim.events:
@@ -695,9 +802,15 @@ func _consume_events() -> void:
 			"boss_warn","boss_interrupt","boss_hit","boss_rage","boss_down":
 				if typ=="boss_down":
 					sound.ambience("battle")
-				var notice := {"boss_warn":"骨王蓄力","boss_interrupt":"成功打断","boss_hit":"城火受创",
+				var notice := {"boss_interrupt":"成功打断","boss_hit":"城火受创",
 					"boss_rage":"骨王狂怒","boss_down":"无冕骨王已陨"}
-				hud.note(notice[typ])
+				if typ!="boss_warn":
+					hud.note(notice[typ])
+				else:
+					hud.flash_time = 0
+					hud.queue_redraw()
+				if typ=="boss_interrupt":
+					_impact = sim.tick
 				_last_alert = sim.tick
 				sound.play_cue("breach" if typ=="boss_hit" else "start" if typ=="boss_warn" else "burst")
 				if typ=="boss_hit":
@@ -710,11 +823,13 @@ func _consume_events() -> void:
 				if typ=="bell":
 					sound.play_cue("tap")
 				if typ=="mirror":
+					_impact = sim.tick
 					last_pulse[e.side] = sim.tick
 			"invitation":
 				hud.note(("西门" if e.side==0 else "东门")+" · "+str(sim.offers()[e.offer_id].name)+"抵达")
 				sound.play_cue("start")
 			"burst":
+				_impact = sim.tick
 				last_pulse[e.side] = sim.tick
 			"volley":
 				hud.note(("西门" if e.side == 0 else "东门") + " · 齐射")
@@ -738,7 +853,9 @@ func _consume_events() -> void:
 				if typ=="summon" and u.card >= 0:
 					print("NIGHTWATCH garrison id=",u.card," role=",u.role," lane=",u.lane," ability=",u.ability)
 				var col := Color("65ffde") if u.kind == "guard" else Color("ff8f63")
-				sparks.append({"at":sim.tick,"p":_point(u,u.dist)-Vector2(0,36),"c":col,"big":typ!="hit"})
+				if typ=="kill" and u.kind!="guard":
+					embers.append({"at":sim.tick,"p":_target(u,u.dist),"count":3+u.id%3})
+				sparks.append({"at":sim.tick,"p":_target(u,u.dist),"c":col,"big":typ!="hit"})
 		if typ not in ["spawn","wave","bell"]:
 			sound.play_cue(typ)
 
@@ -794,27 +911,35 @@ func _process(delta: float) -> void:
 				break
 		_sync_actors()
 		hud.refresh(sim, speed, mute)
-	var age := sim.tick-last_breach
-	if settings.values.shake and sim.phase==Watch.Phase.PLAY and not sim.paused and not sim.holding and age>=0 and age<6:
-		_shake(Vector2(4 if age%2 else -4,2)*(1.0-age/6.0))
-	elif hud.position != Vector2.ZERO:
-		_shake(Vector2.ZERO)
+	if not settings.values.shake or sim.phase!=Watch.Phase.PLAY:
+		if hud.position!=Vector2.ZERO:
+			_shake(Vector2.ZERO)
+	elif not sim.paused and not sim.holding:
+		var age := (sim.tick-maxi(last_breach,_impact))*Watch.STEP+bank
+		if age>=0 and age<SHAKE_SECONDS:
+			_shake(Vector2(-4.5*cos(age*73),2*cos(age*95))*(1-age/SHAKE_SECONDS))
+		elif hud.position!=Vector2.ZERO:
+			_shake(Vector2.ZERO)
 	queue_redraw()
+	_foreground.queue_redraw()
 
 func _sync_actors() -> void:
+	_rank_foes()
 	var alive := {}
 	for u in sim.units:
 		alive[u.id] = true
 		if not actors.has(u.id):
 			var fresh := Actor.new()
 			var facing := (-1 if u.lane == 0 else 1) * (1 if u.kind == "guard" else -1)
-			var factor := 1.24 if u.heavy and not u.boss else 1.0
-			fresh.scale = Vector2(factor * facing,factor)
-			fresh.z_index = 3 if u.boss else 2
+			var factor := UNIT_SCALE*(1.24 if u.heavy and not u.boss else 1.0)
+			fresh.base_scale = Vector2(factor * facing,factor)
+			fresh.z_index = 1 if u.boss else 3 if u.kind=="guard" else 2
 			add_child(fresh)
 			actors[u.id] = fresh
 		var a: Node2D = actors[u.id]
 		a.position = _point(u,lerpf(u.previous, u.dist, clampf(bank / Watch.STEP,0,1)))
+		if not u.boss and u.kind!="guard":
+			a.z_index = 2 if a.position.y>460 else 1
 		a.decorate(u.role,u.kind == "guard",u.ability,u.slow_until > sim.tick or u.root_until > sim.tick,
 			u.secondary,u.code,u.cast_end>0,u.stage==2)
 		a.pose(u.role, sim.tick * Watch.STEP + bank + u.id*.29, absf(u.dist-u.previous) > .01,
@@ -824,6 +949,10 @@ func _sync_actors() -> void:
 		if not alive.has(key):
 			actors[key].queue_free()
 			actors.erase(key)
+	while not embers.is_empty() and sim.tick-int(embers[0].at)>=ASH_TICKS:
+		embers.pop_front()
+	while not flights.is_empty() and sim.tick-float(flights[0].at)>=FLIGHT_TICKS+LAND_TICKS:
+		flights.pop_front()
 	while not sparks.is_empty() and sim.tick - int(sparks[0].at) >= SPARK_FRAMES:
 		sparks.pop_front()
 	while not arrows.is_empty() and sim.tick - int(arrows[0].at) >= 8:
@@ -831,70 +960,87 @@ func _sync_actors() -> void:
 	hud.vitals.clear()
 	for u in sim.units:
 		if u.invited:
-			var marker: Vector2 = actors[u.id].position - Vector2(0,137 if u.heavy else 113)
+			var marker: Vector2 = actors[u.id].position - Vector2(0,186 if u.heavy else 148)
 			hud.vitals.append([marker,-1.0,false])
 		if u.hp < u.max_hp and not u.boss:
 			var pos: Vector2 = actors[u.id].position
-			pos.y -= 158.0 if u.role==Cards.RAVEN or u.code=="h" else 113.0 if u.heavy or u.kind=="guard" else 92.0
+			pos.y -= 218.0 if u.role==Cards.RAVEN or u.code=="h" else 153.0 if u.heavy or u.kind=="guard" else 124.0
 			hud.vitals.append([pos,float(u.hp)/u.max_hp,u.kind == "guard"])
 
 func _tower_x(tower: Watch.Tower) -> float:
-	return (-1 if tower.lane == 0 else 1) * (144 + 98*tower.slot) * reach_scale
+	return (-1 if tower.lane == 0 else 1) * (164 + 128*tower.slot) * reach_scale
 
 func _defences() -> void:
 	for tower in sim.towers:
 		var x := _tower_x(tower)
-		draw_texture_rect(Mark.icon(sim.kind(tower.id)),Rect2(x-54,284,108,185),false)
+		draw_texture_rect(Mark.icon(sim.kind(tower.id)),Rect2(x-73,222,146,250),false)
 		if not tower.ability.is_empty():
-			Mark.seam(self,Vector2(x,452),47,not tower.secondary.is_empty())
+			Mark.seam(self,Vector2(x,450),63,not tower.secondary.is_empty())
 			Mark.image(self,Mark.WEB if tower.ability == Cards.SPIDER else Mark.icon(tower.ability),
-				Vector2(x,367),84 if tower.ability == Cards.SPIDER else 46)
+				Vector2(x,334),113 if tower.ability == Cards.SPIDER else 62)
 		if not tower.secondary.is_empty():
-			Mark.image(self,Mark.icon(tower.secondary),Vector2(x,424),43)
+			Mark.image(self,Mark.icon(tower.secondary),Vector2(x,413),56)
 		for i in Watch.Cards.TOWER_HP:
-			draw_rect(Rect2(x-22+15*i,278,13,5),Color("#ffdc93") if i<tower.hp else Color("#533544"))
+			draw_rect(Rect2(x-28+19*i,215,18,8),Color("131225"))
+			draw_rect(Rect2(x-27+19*i,216,16,6),Color("#ffdc93") if i<tower.hp else Color("#533544"))
+
+func _trails() -> void:
 	for arrow in arrows:
 		var t := (sim.tick - int(arrow.at) + bank / Watch.STEP) / 8.0
-		var tip := _point(arrow.unit,arrow.dist) - Vector2(0,36)
+		var tip := _target(arrow.unit,arrow.dist)
 		var source := Vector2(tip.x-76,175)
 		var volley: bool = arrow.tower == null and arrow.source == null
 		if arrow.source != null:
-			source = _point(arrow.source,arrow.source.dist) - Vector2(0,81)
+			source = _target(arrow.source,arrow.source.dist)-Vector2(0,30)
 		elif not volley:
-			source = Vector2(_tower_x(arrow.tower),359)
+			source = Vector2(_tower_x(arrow.tower),312)
 		for index in (3 if volley else 1):
 			var offset := Vector2((index-1)*25, (index%2)*15) if volley else Vector2.ZERO
-			var head := source.lerp(tip,minf(1,t*1.9)) + offset
+			var head := source.lerp(tip,minf(1,.12+t*1.65)) + offset
 			var tail := source.lerp(tip,maxf(0,t*1.4-.4)) + offset
-			var tint := Color(1,.77,.33,1-t) if volley else Color(.45,1,.92,1-t)
+			var tint := Color(1,.77,.33,1-t*t) if volley else Color(.53,.95,1,1-t*t)
 			var axis := head-tail
 			var length := axis.length()
-			draw_set_transform(tail,axis.angle())
+			_foreground.draw_set_transform(tail,axis.angle())
 			if length>0:
-				draw_texture_rect_region(_fx_atlas,Rect2(0,-4,length,8),TRAIL_REGION,tint)
-			draw_texture_rect_region(_fx_atlas,Rect2(length-6,-6,12,12),HEAD_REGION,Color(1,1,.84,1-t))
+				_foreground.draw_texture_rect_region(_fx_atlas,Rect2(0,-7,length,14),TRAIL_REGION,tint)
+			_foreground.draw_texture_rect_region(_fx_atlas,Rect2(length-6,-6,12,12),HEAD_REGION,Color(1,1,.84,1-t*t))
 	if not arrows.is_empty():
-		draw_set_transform(Vector2.ZERO)
+		_foreground.draw_set_transform(Vector2.ZERO)
 
 func _draw() -> void:
 	var clock := intro_time if sim.phase == Watch.Phase.READY else sim.tick*Watch.STEP + bank
 	var intensity := .45 + .55 * sim.fire / Watch.FIRE_MAX
-	var glow := Color(1,.44,.11,.82*intensity)
-	draw_texture_rect(HALO,Rect2(-166,92,332,332),false,glow)
+	var recoil := maxf(0,1.0-(sim.tick-last_breach+bank/Watch.STEP)/8)
+	intensity *= 1-.46*recoil
+	var glow := Color(1,.44,.11,.86*intensity)
+	draw_texture_rect(HALO,Rect2(-204,10,408,408),false,glow)
 	if sim.fire > 0:
-		var fire_height := (112 + 5*sin(clock*5.1) + 4*cos(clock*9.6))*intensity
-		draw_texture_rect(EMBER,Rect2(-50+sin(clock*6)*3,306-fire_height,100,fire_height),false)
+		var fire_height := (132 + 5*sin(clock*5.1) + 4*cos(clock*9.6))*intensity
+		draw_texture_rect(EMBER,Rect2(-65+sin(clock*6)*3+recoil*9*cos(clock*91),241-fire_height,130,fire_height),false,
+			Color.WHITE.darkened(.57*recoil))
 		for i in 22:
 			var k := fposmod(i*.376+clock*(.38+i*.008),1.0)
-			var p := Vector2(sin(i*13.7 + 3*k)*(25+k*32),274-119*k)
+			var p := Vector2(sin(i*13.7 + 3*k)*(25+k*32),217-117*k)
 			draw_texture_rect_region(_fx_atlas,Rect2(p-Vector2(4,4),EMBER_REGION.size),EMBER_REGION,Color(1,.79,.34,1.0-k))
 	if sim.phase == Watch.Phase.READY:
 		_intro_stage()
 	else:
 		_defences()
+	for u in sim.units:
+		if u.kind!="guard" and actors.has(u.id):
+			var feet: Vector2 = actors[u.id].position
+			var area := Vector2(276,310) if u.boss else Vector2(194,180)
+			draw_texture_rect(HALO,Rect2(feet-area*Vector2(.5,.86),area),false,Color("ff193cd9"))
+			draw_texture_rect(HALO,Rect2(feet-Vector2(96,24),Vector2(192,44)),false,Color("ff072ea8"))
 	for value in actors.values():
 		var pos: Vector2 = value.position
-		draw_texture_rect(SHADOW,Rect2(pos-Vector2(38,7),Vector2(76,14)),false)
+		draw_texture_rect(SHADOW,Rect2(pos-Vector2(49,8),Vector2(98,16)),false)
+
+func _draw_foreground() -> void:
+	# Projectiles and embers travel above actors, below the HUD.
+	_trails()
+	_souls()
 	for fx in sparks:
 		var age := sim.tick - int(fx.at)
 		var t := float(age)/SPARK_FRAMES
@@ -902,14 +1048,56 @@ func _draw() -> void:
 		c.a = 1-t
 		var region := _spark_frames[age + (SPARK_FRAMES if fx.big else 0)]
 		var top_left: Vector2 = fx.p + Vector2(0,32*t*t) - region.size*.5
-		draw_texture_rect_region(_fx_atlas,Rect2(top_left,region.size),region,c)
+		_foreground.draw_texture_rect_region(_fx_atlas,Rect2(top_left,region.size),region,c)
 	for i in 2:
 		var side := -1 if i == 0 else 1
 		var pulse := (sim.tick-int(last_pulse[i]))/14.0
 		if pulse < 1.0:
 			var p := Vector2(side * (80 + pulse*Watch.REACH*reach_scale),441)
-			draw_texture_rect(HALO,Rect2(p-Vector2(144,144),Vector2(288,288)),false,Color(1,.65,.19,1-pulse))
+			_foreground.draw_texture_rect(HALO,Rect2(p-Vector2(144,144),Vector2(288,288)),false,Color(1,.65,.19,1-pulse))
 			var arc := Rect2(p-Vector2(78 if i==0 else 0,71),PULSE_REGIONS[i].size)
-			draw_texture_rect_region(_fx_atlas,arc,PULSE_REGIONS[i],Color(1,.86,.38,1-pulse))
-	if sim.tick-last_breach < 6:
-		draw_rect(Rect2(-960,0,1920,720),Color(1,.18,.05,.22*(1-(sim.tick-last_breach)/6.0)))
+			_foreground.draw_texture_rect_region(_fx_atlas,arc,PULSE_REGIONS[i],Color(1,.86,.38,1-pulse))
+	var hurt := sim.tick-last_breach+bank/Watch.STEP
+	if hurt<8:
+		var tint := Color(.64,.015,.06,.84*(1-hurt/8))
+		for i in 4:
+			var half := hud.width*.5 if i%2==0 else 360.0
+			var origin: Vector2 = hud.position+Vector2(0,360)+Vector2.UP.rotated(i*PI*.5)*(360 if i%2==0 else hud.width*.5)
+			_foreground.draw_set_transform(origin,i*PI*.5)
+			_foreground.draw_texture_rect_region(_fx_atlas,Rect2(-half,0,2*half,112),EDGE_REGION,tint)
+		_foreground.draw_set_transform(Vector2.ZERO)
+
+func _souls() -> void:
+	var now := sim.tick+bank/Watch.STEP
+	for fx in embers:
+		for i in fx.count:
+			var t := clampf((now-fx.at-i)/(ASH_TICKS-4),0,1)
+			var p: Vector2 = fx.p.lerp(FIRE_CENTER,t)
+			p.y -= (69+i*12)*sin(PI*t)
+			var tint := Color("ffcc62") if i%2==0 else Color("ff6842")
+			tint.a = minf(1,4*(1-t))
+			_foreground.draw_texture_rect_region(_fx_atlas,Rect2(p-Vector2(24,24),Vector2(48,48)),GLOW_REGION,tint)
+			_foreground.draw_texture_rect_region(_fx_atlas,Rect2(p-Vector2(10,10),Vector2(20,20)),HEAD_REGION,tint)
+			_foreground.draw_texture_rect_region(_fx_atlas,Rect2(p-Vector2(4,4),Vector2(8,8)),HEAD_REGION,Color(1,1,.8,tint.a))
+	for fx in flights:
+		var age := now-float(fx.at)
+		if age<=0:
+			continue
+		var end := Vector2((fx.side*2-1)*reach_scale*265,441)
+		var tint := Color("a7ecff") if fx.deploy else Color("ffad54")
+		if age<FLIGHT_TICKS:
+			var t := age/FLIGHT_TICKS
+			var p: Vector2 = fx.p.lerp(end,t)-Vector2(0,80*sin(t*PI))
+			var trail: Vector2 = p-fx.p
+			_foreground.draw_set_transform(p,trail.angle())
+			_foreground.draw_texture_rect_region(_fx_atlas,Rect2(-trail.length(),-10,trail.length(),20),TRAIL_REGION,tint)
+			_foreground.draw_set_transform(p,t*PI)
+			_foreground.draw_rect(Rect2(-12,-16,24,32),tint)
+			_foreground.draw_rect(Rect2(-10,-14,20,28),Color("182a40"))
+			_foreground.draw_rect(Rect2(-5,-5,10,10),tint)
+			_foreground.draw_set_transform(Vector2.ZERO)
+		else:
+			var t := minf(1,(age-FLIGHT_TICKS)/LAND_TICKS)
+			var size := Vector2(180,89)*(.25+t)
+			tint.a = 1-t
+			_foreground.draw_texture_rect_region(_fx_atlas,Rect2(end-size*.5,size),RING_REGION,tint)
