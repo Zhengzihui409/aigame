@@ -1,6 +1,16 @@
 # Windows 与 Android 开发环境
 
-[返回开发手册](handbook.md) · [本轮实测与交接](progress.md)
+[返回开发手册](handbook.md) · [当前进度](progress.md) · [旧版实测](archive/v0.5/progress.md)
+
+## 当前适用范围
+
+| 材料 | 现在可以说明什么 |
+| --- | --- |
+| 工具链与独立样例 | 本机 Windows、Godot 与 Android 模拟器的开发环境。环境样例只验证安装和启动 |
+| 下文的导出与回放命令 | 面向现有双门守城 V0.5 / S1。旧版命令保留给有明确制作或回归任务的工作区 |
+| 军团方案 | 当前只有[玩法草案](gameplay.md)和[验证设计](playtest.md)。尚无对应 APK、输入坐标、存档格式或性能基线 |
+
+本轮文档整理无需运行下方命令。将来若制作新实验，先核对当前工作树、实际入口、包名与输出目录，隔离旧存档和回放证据。新实验另建同阵容、同敌情的性能基线。继续只操作已确认的专用模拟器。
 
 在 Windows x64 上编辑并导出横屏 Android 调试 APK。下面使用相对工具根目录的路径，工具、签名文件、SDK 和构建产物均留在 Git 仓库外。保留已有 Java、Gradle、IDE 和系统环境变量。
 
@@ -27,10 +37,10 @@ $python = ((Get-Content .env.local | Where-Object { $_ -like 'AIGAME_PYTHON=*' }
 
 工具目录内的 `Open-Godot.cmd` 打开项目管理器。独立样例位于 `checks/android-smoke/`，包名 `org.aigame.envcheck`。复验会重新导入样例，运行无界面场景，覆盖 `checks/aigame-environment-test.apk` 与三份检查日志，并校验签名、包名及 CPU 架构。脚本不会安装到手机，不影响系统 Java 与 Gradle。样例仅验证工具链。
 
-## 验证顺序
+## 旧版工程的验证顺序
 
 - 用控制台版本查询引擎版本，确认 JDK、ADB 与 SDK 组件可用。通过不依赖游戏的测试工程验证编辑器导入、脚本执行、命令行导出、APK 包信息和签名。记录实际结果及遗漏项。
-- 正式工程位于 `game/`，已配置名为 `Android` 的调试导出预设。下例假定当前目录为仓库根目录且 `$Godot` 指向控制台程序。
+- 双门守城工程位于 `game/`，已配置名为 `Android` 的调试导出预设。下例演示原 V0.5 导出。使用 S1 源码时，应在导出和安装两处均改用 `nightwatch-s1-debug.apk`，避免覆盖旧包。文件名不会切换源码版本。
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\build | Out-Null
@@ -43,7 +53,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
 - 开发版 APK 勾选 `x86_64` 供本机 Android 模拟器使用，可同时包含 `arm64-v8a`。只含 ARM64 的包不能作为本机 x86_64 模拟器的可靠测试基线。发布架构单独确定。
 - 完整版前，先在电脑模拟器验收。不要给用户手机安装测试包，也不要求用户提供手机下载反馈。完整版后再按[技术分册](architecture.md)单列触感、兼容和性能的真机测试。
 
-## S1 卡面回归
+## 旧版 S1 卡面回归
 
 S1 保留 V0.5 的游戏版本号和存档。使用单独的文件名和日志目录，避免覆盖原型对照证据。先在上文的导出命令中把输出名换成 `nightwatch-s1-debug.apk`，再沿用下节的准备步骤安装这个文件。开局会替换专用模拟器中的试玩进度。
 
@@ -59,7 +69,7 @@ $env:AIGAME_QA_SERIES = 's1'
 
 战斗回放完成后再按[卡面重建与验证](../design/s1/README.md)出前后对照。触摸回放中不要同时运行导入、导出、桌面图形预览。再次运行原 V0.5 回归前，在当前 PowerShell 会话中清空 `$env:AIGAME_QA_SERIES`。
 
-## V0.5 游戏回归
+## 旧版 V0.5 游戏回归
 
 下例在专用模拟器上更新并测试游戏。安装使用覆盖更新，随后脚本会重新开局，覆盖测试实例的续玩进度。先完成所有 Godot 导入、导出和干净副本检查，再启动或核对模拟器。运行触摸测试期间，避免同时启动或退出本机 Godot 进程。曾观察到 ADB 服务重启，模拟器仍在运行，回归脚本错过出牌时机。遇到这种情况，等目标恢复为 `device`，重新核对 AVD 名，整局重测。需 Python 3.11+，仅用标准库。
 
