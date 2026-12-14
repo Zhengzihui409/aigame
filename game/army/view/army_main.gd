@@ -7,6 +7,7 @@ const PrepUI = preload("res://army/view/army_prep_ui.gd")
 const Hud = preload("res://army/view/army_hud.gd")
 const Sound = preload("res://army/view/army_sound.gd")
 const STAGE_PATH := "res://army/view/army_stage.gd"
+const RECYCLE_SECONDS := 1.8
 const SANS = preload("res://art/type/watch-sans.otf")
 const SERIF = preload("res://art/type/watch-serif.otf")
 const CARDS = preload("res://art/cards/soul_cards.png")
@@ -52,6 +53,7 @@ var pressed := ""
 var message := ""
 var message_time := 0.0
 var last_back_ms := -1000
+var recycle_time := 0.0
 
 
 func _ready() -> void:
@@ -102,6 +104,7 @@ func transition(next: int, reset := false) -> void:
 	if reset:
 		prep = Forge.initial_state()
 	phase = next
+	recycle_time = 0.0
 	accumulator = 0
 	speed = 1
 	workshop = PrepUI.new()
@@ -111,6 +114,8 @@ func transition(next: int, reset := false) -> void:
 		battle = Battle.new(prep)
 		sound.play("start")
 	elif phase == RESULT:
+		if stage and battle.battle_summary().result != Battle.DEFEAT:
+			recycle_time = RECYCLE_SECONDS
 		sound.play("lose" if battle.battle_summary().result == Battle.DEFEAT else "win")
 	refresh()
 	save_run()
@@ -118,7 +123,7 @@ func transition(next: int, reset := false) -> void:
 
 func refresh(sync_stage := true) -> void:
 	if stage:
-		stage.visible = phase == BATTLE
+		stage.visible = phase == BATTLE or recycle_time > 0
 	if phase != PREP:
 		view = battle.ui_state()
 		if stage:
@@ -166,6 +171,8 @@ func back() -> void:
 			hud.lane = -1
 		else:
 			interrupt()
+	elif recycle_time > 0:
+		recycle_time = 0.0
 	elif phase == RESULT:
 		transition(PREP)
 	elif not workshop.back():
@@ -176,6 +183,13 @@ func back() -> void:
 
 
 func _process(delta: float) -> void:
+	if recycle_time > 0:
+		stage.tick_visual(delta, false)
+		recycle_time = maxf(0, recycle_time - delta)
+		if recycle_time == 0:
+			regions.clear()
+			refresh()
+		return
 	if message_time > 0:
 		message_time -= delta
 		if message_time <= 0:
@@ -273,6 +287,7 @@ func activate(action: String, pos: Vector2) -> void:
 		sound.play("click")
 	match action:
 		"start", "again": transition(BATTLE)
+		"skip": recycle_time = 0.0
 		"restart":
 			if save_run(slot + "_previous"):
 				transition(BATTLE)
@@ -298,6 +313,11 @@ func tell(s: String) -> void:
 
 func _draw() -> void:
 	regions.clear()
+	if recycle_time > 0:
+		panel(Rect2(width / 2 - 230, 614, 460, 78), PANEL, GOLD, true)
+		label("灵魂回收 · 入账 %d 灵" % view.summary.recycle.received, width / 2 - 75, 653, 22, ICE, true)
+		button("skip", Rect2(width / 2 + 70, 630, 135, 46), "查看复盘")
+		return
 	if phase != BATTLE or not stage:
 		draw_texture_rect(VALLEY, Rect2(0, 0, width, 720), false)
 		draw_rect(Rect2(0, 0, width, 720), Color("061327a6"))

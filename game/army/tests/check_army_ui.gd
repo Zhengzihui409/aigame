@@ -240,6 +240,10 @@ func exercise() -> void:
 	await advance(55)
 	check(u.phase == Main.RESULT and u.view.result == B.VICTORY_BREACH, "breach")
 	check(u.view.summary.recycle.has("received"), "receipt")
+	if u.stage:
+		var digest_after := u.battle.state_hash()
+		await click("skip")
+		check(u.battle.state_hash() == digest_after, "skip without new settlement")
 	await shot("09-result")
 	await click("again")
 	await click("lane/1")
@@ -251,6 +255,10 @@ func exercise() -> void:
 	check(not u.view.window_open and u.phase == Main.BATTLE, "tail")
 	await advance(25)
 	check(u.view.result == B.VICTORY_DEFEND, "defend")
+	if u.stage:
+		u._process(1.9)
+		await frame()
+		check(u.recycle_time == 0 and not u.stage.visible, "recycle finished")
 	await click("prep")
 	await click("preview")
 	await click("fuse")
