@@ -10,6 +10,10 @@ const ICE := Color("#93ebd8")
 const TEXT := Color("#fff3d7")
 const SOFT := Color("#b2c8d6")
 const CORAL := Color("#ff9a82")
+const ENEMY_ICONS := {
+	"b":preload("res://art/units/bone.svg"), "s":preload("res://art/units/spider.svg"),
+	"B":Mark.ARMOR, "w":Mark.WOLF, "K":Mark.KING
+}
 const RUNE := {
 	"mirror":preload("res://art/relics/mirror.svg"), "echo":preload("res://art/relics/echo.svg"),
 	"mutate":preload("res://art/relics/mutate.svg"), "kit":preload("res://art/relics/kit.svg"),
@@ -120,40 +124,92 @@ func draft_type(s: Watch) -> String:
 	if s.chosen_relic.is_empty(): return "relic"
 	return ""
 
+const COLLECT := Rect2(-163,570,326,74)
+
+static func choice_rect(index: int) -> Rect2:
+	return Rect2((index-1)*398-188,177,376,374)
+
+# One cut-cloth surround for contracts, rewards and the final collection.
+func frame(ui, rect: Rect2, selected: bool, contract := false) -> void:
+	var trim := GOLD if selected else Color("#82606a") if contract else GREY
+	var fill := Color("#202439") if contract else Color("#0e2135")
+	if selected:
+		Mark.image(ui,Mark.HALO,rect.get_center(),rect.size.x*1.65,Color(GOLD,.5))
+		ui._plate(rect.grow(3),Color("#8c2531") if contract else Color("#744725"),GOLD,21)
+		trim = Color("#ff7060") if contract else GOLD
+	ui._plate(rect,fill,trim,18)
+	var a := rect.position
+	var b := rect.end
+	for y in [a.y+7,b.y-7]:
+		ui.draw_dashed_line(Vector2(a.x+20,y),Vector2(b.x-20,y),Color(trim,.65),1.5,5)
+	for x in [a.x+7,b.x-7]:
+		ui.draw_dashed_line(Vector2(x,a.y+20),Vector2(x,b.y-20),Color(trim,.65),1.5,5)
+		for y in [a.y+15,b.y-15]:
+			ui._gem(x+(6 if x<a.x+10 else -6),y,4,trim)
+	if selected:
+		Mark.image(ui,Mark.HALO,rect.get_center(),rect.size.x*1.12,Color(trim,.28))
+
+func coins(ui, center: Vector2, scale: float) -> void:
+	Mark.image(ui,Mark.HALO,center,272*scale,Color("#ffa6278c"))
+	for stack in 3:
+		var pos := center+Vector2([-53,1,47][stack],[35,24,53][stack])*scale
+		var n: int = [5,9,4][stack]
+		for i in n:
+			ui.draw_set_transform(pos-Vector2(0,10*i)*scale,0,Vector2(1,.38)*scale)
+			ui.draw_circle(Vector2(0,8),38,Color("#642e21"),true,-1,true)
+			ui.draw_circle(Vector2(0,4),36,Color("#cc722b"),true,-1,true)
+			ui.draw_circle(Vector2(0,-5),36,Color("#ffda74"),true,-1,true)
+		ui.draw_circle(Vector2(0,-5),29,Color("#cb7229"),true,-1,true)
+		ui.draw_circle(Vector2(0,-5),24,GOLD,true,-1,true)
+	ui.draw_set_transform(center+Vector2(-10,21)*scale,.22,Vector2.ONE*scale)
+	for pair in [[42,"#753f22"],[39,"#fff0a4"],[35,"#ec9a32"],[30,"#a95426"],[27,"#ffc249"]]:
+		ui.draw_circle(Vector2.ZERO,pair[0],Color(pair[1]),true,-1,true)
+	ui.draw_circle(Vector2.ZERO,32,Color("#fff2b3"),false,2,true)
+	ui.draw_set_transform(Vector2.ZERO)
+	Mark.image(ui,Mark.FIRE,center+Vector2(-10,21)*scale,43*scale)
+	for offset in [Vector2(-54,-33),Vector2(36,-73),Vector2(76,4)]:
+		var p: Vector2 = center+offset*scale
+		ui.draw_line(p-Vector2(0,10)*scale,p+Vector2(0,10)*scale,TEXT,2,true)
+		ui.draw_line(p-Vector2(7,0)*scale,p+Vector2(7,0)*scale,TEXT,2,true)
+
 func draft_layout(ui, s: Watch) -> void:
-	var kind := draft_type(s)
-	var rows := s.card_choices() if kind=="draft" else s.relic_choices()
+	var rows := s.card_choices() if draft_type(s)=="draft" else s.relic_choices()
 	for i in rows.size():
-		ui.boxes["take:"+rows[i]] = Rect2((i-1)*393-186,248,372,259)
-	ui.boxes.collect = Rect2(-163,551,326,77)
+		ui.boxes["take:"+rows[i]] = choice_rect(i)
+	ui.boxes.collect = COLLECT
 
 func draft(ui, s: Watch, choice: String) -> void:
 	var picking_card := draft_type(s)=="draft"
 	var rows := s.card_choices() if picking_card else s.relic_choices()
-	ui._words("选一张牌带到下一夜" if picking_card else "选一件持续生效的遗物",0,207,26,TEXT,ui.FACE)
-	for i in rows.size():
-		var key := rows[i]
+	ui._words("选一张牌带到下一夜" if picking_card else "选一件持续生效的遗物",0,145,26,TEXT,ui.FACE)
+	for key in rows:
 		var rect: Rect2 = ui.boxes["take:"+key]
 		var x := rect.get_center().x
 		var active := choice == key
-		ui._plate(rect,Color("#1d3543") if active else PANEL,GOLD if active else GREY,16)
-		if active:
-			ui._plate(rect.grow(-5),Color("#1d3543"),Color("#ac8155"),13)
+		frame(ui,rect,active)
 		if picking_card:
-			ui.card_face.draw_card(ui,Rect2(x-56,261,112,146),key,"","",-1,active)
+			ui.card_face.draw_card(ui,Rect2(x-94,200,188,245),key,"","",-1,active)
 			var deploy := "仅限战术" if Cards.is_spell(key) else "驻 2  "+Cards.description(key,true)
-			ui._fit(deploy,x,435,20,337,TEXT)
-			ui._fit("术 1  "+Cards.description(key,false),x,473,20,337,ICE)
+			ui._fit(deploy,x,472,20,337,TEXT)
+			ui._fit("术 1  "+Cards.description(key,false),x,511,20,337,ICE)
 		else:
-			ui.card_face.draw_item(ui,Rect2(x-40,262,80,104),RUNE[key],active)
+			var p := Vector2(x,304)
+			Mark.image(ui,Mark.HALO,p,320,Color(GOLD,.65 if active else .35))
+			for radius in [91,98]:
+				ui.draw_arc(p,radius,0,TAU,72,Color(GOLD,.72 if active else .36),1.5,true)
+			for i in 12:
+				var point := p+Vector2.from_angle(TAU*i/12)*98
+				ui._gem(point.x,point.y,6 if i%3==0 else 3,GOLD)
+			Mark.image(ui,RUNE[key],p,169)
 			var row := s.relic_info(key)
-			ui._words(row.name,x,391,27,GOLD,ui.FACE)
+			ui._words(row.name,x,436,29,GOLD,ui.FACE)
 			var text: String = row.effect
 			var split := text.find("，")
 			if split < 4 or split > 15: split = 12
-			ui._fit(text.left(split) if text.length()>15 else text,x,430,21,335,TEXT)
+			ui._fit(text.left(split) if text.length()>15 else text,x,476 if text.length()>15 else 492,21,335,TEXT)
 			if text.length()>15:
-				ui._fit(text.substr(split).trim_prefix("，"),x,467,21,335,TEXT)
+				ui._fit(text.substr(split).trim_prefix("，"),x,510,21,335,TEXT)
+
 	if choice.is_empty():
 		ui._secondary("collect","请先选择",25,false)
 	else:
@@ -167,40 +223,9 @@ func draft(ui, s: Watch, choice: String) -> void:
 
 func recap(ui, s: Watch) -> void:
 	if s.is_final():
-		var history := s.history()
-		var kills := 0
-		var breaches := 0
-		var ticks := 0
-		var interrupts := 0
-		for row in history:
-			kills += int(row.kills)
-			breaches += int(row.breaches)
-			ticks += int(row.tick)
-			interrupts += int(row.interrupts)
-		var constructs: Array[int] = []
-		for id in s.cards:
-			if not s.trait_of(id).is_empty():
-				constructs.append(id)
-		_lineup(ui,s,constructs)
-		Mark.image(ui,Mark.HALO,Vector2(-477,396),116,Color(1,.64,.25,.58))
-		Mark.image(ui,Mark.FIRE,Vector2(-477,396),56)
-		ui._words("五夜守成",-324,396,49,GOLD,ui.FACE)
-		ui._words("无冕骨王已陨，雾谷重见天日",-356,460,22,TEXT)
-		ui._plate(Rect2(-134,203,685,280),PANEL,GREY)
-		ui._words("战报    ·    击退 %d    突破 %d    打断 %d"%[kills,breaches,interrupts],207,239,22,ICE)
-		for i in history.size():
-			var row := history[i]
-			var extra := "未邀敌" if row.offer_id<0 else str(s.offers()[row.offer_id].name)
-			if i==4: extra = s.boss_name()
-			var y := 292 + i*39
-			ui._words("第 %d 夜"%(i+1),-63,y,20,GOLD)
-			ui._words(extra,95,y,20,SOFT)
-			ui._words("击退 %d"%row.kills,276,y,20,TEXT)
-			ui._words("城火 %d"%row.fire,451,y,20,TEXT)
-		var seconds := int(ticks*Watch.STEP)
-		ui._words("种子 %d    ·    战斗 %02d:%02d    ·    遗物 %d 件    ·    现有造物 %d 件"%[s.run_seed,seconds/60,seconds%60,s.relics.size(),constructs.size()],0,533,21,ICE)
-		ui._primary("advance","结束远征",26)
+		_victory(ui,s)
 		return
+
 	ui._plate(Rect2(-450,222,900,261),PANEL,GREY,16)
 	ui.card_face.draw_card(ui,Rect2(-420,266,132,172),s.chosen_card)
 	ui.card_face.draw_item(ui,Rect2(288,266,132,172),RUNE[s.chosen_relic])
@@ -218,16 +243,80 @@ func recap(ui, s: Watch) -> void:
 	ui._words("城火与驻军生命回满，建筑耐久与牌组保留",0,448,19,SOFT)
 	ui._primary("advance","第 %d 夜整备"%(s.night+1),26)
 
-func _lineup(ui, s: Watch, constructs: Array[int]) -> void:
-	# Up to three recent constructs fit beside the history. Runs without
-	# fusion still have real card picks from the preceding nights.
+func _victory(ui, s: Watch) -> void:
+	var history := s.history()
+	var kills := 0
+	var breaches := 0
+	var ticks := 0
+	var interrupts := 0
+	for row in history:
+		kills += int(row.kills)
+		breaches += int(row.breaches)
+		ticks += int(row.tick)
+		interrupts += int(row.interrupts)
+	var seconds := int(ticks*Watch.STEP)
+	var trophy := Vector2(-162,54)
+	Mark.image(ui,Mark.HALO,trophy,168,Color("#ff8a38be"))
+	ui.draw_circle(trophy,41,GOLD,false,2,true)
+	Mark.image(ui,Mark.KING,trophy,75)
+	ui._words("五 夜 守 成",12,47,46,GOLD,ui.FACE)
+	ui._words("无冕骨王已陨，雾谷重见天日",34,96,21,TEXT,ui.FACE)
+	ui._words("种子 %d     ·     战斗 %02d:%02d"%[s.run_seed,seconds/60,seconds%60],427,56,20,SOFT)
+	ui._rule(128,488)
+	_lineup(ui,s)
+	ui._words("累计击退 %d    ·    突破 %d    ·    打断 %d"%[kills,breaches,interrupts],306,165,22,ICE)
+	var offers := s.offers()
+	for i in history.size():
+		var row := history[i]
+		var y := 224+i*75
+		var boss: bool = row.night==Watch.Journey.NIGHTS
+		ui._plate(Rect2(24,y-33,566,66),Color("#322432") if boss else PANEL,Color("#b88154") if boss else GREY)
+		if i>0:
+			ui.draw_line(Vector2(58,y-56),Vector2(58,y-17),GOLD,2,true)
+		ui._gem(58,y,20,GOLD)
+		ui._gem(58,y,17,PANEL)
+		ui._words(str(row.night),58,y,19,GOLD)
+		ui._words(NIGHTS[row.night-1],133,y,21,TEXT,ui.FACE)
+		if boss or row.offer_id>=0:
+			var icon: Texture2D = Mark.KING if boss else ENEMY_ICONS[offers[row.offer_id].code]
+			Mark.image(ui,icon,Vector2(213,y),47)
+			ui._words(s.boss_name() if boss else offers[row.offer_id].name,282,y,19,GOLD if boss else CORAL)
+		else:
+			ui._words("未邀敌",263,y,19,SOFT)
+		ui._words("击退 %d"%row.kills,382,y,20,TEXT)
+		Mark.image(ui,Mark.FIRE,Vector2(461,y),34)
+		ui._words(str(row.fire),523,y-8,20,GOLD)
+		ui.draw_rect(Rect2(484,y+9,78,6),GREY)
+		ui.draw_rect(Rect2(484,y+9,78.0*row.fire/Watch.FIRE_MAX,6),GOLD)
+	ui._words("终夜击退 %d    ·    突破 %d"%[s.kills,s.breaches],-375,611,21,SOFT)
+	ui._words("城火 %d / %d    ·    金币 %d"%[s.fire,Watch.FIRE_MAX,s.gold],375,611,21,SOFT)
+	ui._primary("advance","结束远征",26)
+
+func _lineup(ui, s: Watch) -> void:
+	var builds: Array[int] = []
+	for id in s.cards:
+		if not s.trait_of(id).is_empty():
+			builds.append(id)
 	var picks := s.acquired_cards()
-	var count := mini(3,picks.size() if constructs.is_empty() else constructs.size())
+	var count := mini(4,picks.size() if builds.is_empty() else builds.size())
+	var caption := "本局选牌    ·    未缝合" if builds.is_empty() else "本局缝合阵容    ·    %d 件"%builds.size()
+	frame(ui,Rect2(-594,150,596,411),false)
+	ui._words(caption,-296,185,26,GOLD,ui.FACE)
+	var width := 134 if count==4 else 162
 	for i in count:
-		var x := -356 + (i-(count-1)*.5)*135
-		var rect := Rect2(x-60,194,120,156)
-		if constructs.is_empty():
+		var x := -296 + (i-(count-1)*.5)*(width+8)
+		var rect := Rect2(x-width*.5,319-width*.65,width,width*1.3)
+		if builds.is_empty():
 			ui.card_face.draw_card(ui,rect,picks[picks.size()-count+i])
 		else:
-			var id := constructs[constructs.size()-count+i]
-			ui.card_face.draw_card(ui,rect,s.kind(id),s.trait_of(id),s.second_of(id),-1,false,id in s.damaged)
+			var id := builds[builds.size()-count+i]
+			ui.card_face.draw_card(ui,rect,s.kind(id),s.trait_of(id),s.second_of(id),-1,false,id in s.damaged,false,true,false)
+	ui.draw_line(Vector2(-558,438),Vector2(-34,438),GREY,1.5)
+	ui._words("领主遗物",-509,482,21,GOLD,ui.FACE)
+	ui._words("%d 件"%s.relics.size(),-509,513,19,SOFT)
+	for i in s.relics.size():
+		var key := s.relics[i]
+		var x := -394+i*101
+		Mark.image(ui,Mark.HALO,Vector2(x,481),94,Color(GOLD,.29))
+		Mark.image(ui,RUNE[key],Vector2(x,479),61)
+		ui._fit(s.relic_info(key).name,x,524,18,96,TEXT)

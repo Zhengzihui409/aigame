@@ -28,12 +28,16 @@ const UNLOCK_SECONDS := 1.4
 const ICE := Color("#8fe5ff")
 var unlock_time := 0.0
 var scouted := false
+var _detail := false
+var _tags: Array[Vector2] = []
 var _pulse := 0.0
 var indicators := Node2D.new()
 
 func open(ui, initial: String="forge", unlocked := false) -> void:
 	_ui = ui
 	_s = ui.model
+	_detail = false
+	_tags.clear()
 	tab = initial
 	scouted = tab=="scout"
 	unlock_time = UNLOCK_SECONDS if unlocked else 0.0
@@ -65,7 +69,7 @@ func repair_available() -> bool:
 	return false
 
 func animate(delta: float) -> void:
-	if unlock_time <= 0 and _s.materials.is_empty():
+	if unlock_time <= 0 and _s.materials.is_empty() and (tab!="scout" or _s.offer_id<0):
 		return
 	_pulse = fmod(_pulse+delta*3.5,TAU)
 	if unlock_time>0:
@@ -84,6 +88,9 @@ func _dot(key: String, color: Color, glow: float) -> void:
 func draw_indicators() -> void:
 	if not _s or _s.phase!=Watch.Phase.PREP:
 		return
+	if tab=="scout" and _s.offer_id>=0:
+		for tag in _tags:
+			Mark.image(indicators,Mark.HALO,tag,94,Color(1,.3,.11,.4+.26*sin(_pulse)))
 	if repair_available():
 		_dot("gates",GOLD,.56)
 	if not scouted:
@@ -121,6 +128,9 @@ func release(source: String, dest: String, dragged: bool) -> void:
 		return
 	if source.begins_with("tab:"):
 		switch_to(source.get_slice(":",1))
+	elif source == "wave_detail":
+		_detail = not _detail
+		_ui.queue_redraw()
 	elif source == "begin" and tab != "scout":
 		switch_to("scout")
 	elif source.begins_with("take:"):
@@ -166,85 +176,153 @@ func draw() -> void:
 			"scout": _scout()
 			"gates": _gates()
 
+const ENEMY_ICONS := Chronicle.ENEMY_ICONS
+const ENEMY_NAMES := {"b":"骨兵","s":"蜘蛛","B":"重甲","w":"疾狼","K":"首领"}
+const DANGER := {Cards.SPIDER:1, Cards.ARMOR:2, Cards.WOLF:3}
+
 func _scout_layout() -> void:
+	var boxes: Dictionary = _ui.boxes
+	boxes.wave_detail = Rect2(436,91,150,48)
 	if not _s.can_invite():
 		return
-	var boxes: Dictionary = _ui.boxes
-	boxes.skip_raid = Rect2(-88,291,185,60)
-	boxes.west_raid = Rect2(149,291,195,60)
-	boxes.east_raid = Rect2(385,291,195,60)
-	var rows := _s.offers()
-	for i in rows.size():
-		boxes["offer:%d"%rows[i].id] = Rect2((i-(rows.size()-1)*.5)*398-188,374,376,273)
+	boxes.skip_raid = Rect2(-90,286,180,54)
+	for row in _s.offers():
+		var x: int = (row.id-1)*398
+		boxes["offer:%d"%row.id] = Rect2(x-188,350,376,274)
+		for side in 2:
+			boxes["offer:%d:%d"%[row.id,side]] = Rect2(x-171+176*side,624,166,56)
 
-func _pill(key: String, label: String, active: bool) -> void:
-	var r: Rect2 = _ui.boxes[key]
-	_ui._plate(r,Color("#293d4b") if active else INK,GOLD if active else GREY)
-	_ui._fit(label,r.get_center().x,r.get_center().y,21,r.size.x-18,GOLD if active else MIST)
+# Preview with the same entry times as combat. On night four the two
+# armoured enemies straddle the wave boundary at 30 seconds.
+func _forecast() -> Array[Dictionary]:
+	var waves: Array[Dictionary] = []
+	var starts := _s.wave_starts()
+	for start in starts:
+		waves.append({"start":start,"count":[0,0],"types":[{},{}],"extra":[0,0]})
+	var schedule: Array[Dictionary] = _s.arrivals.duplicate()
+	Watch.Raids.merge(schedule,_s.offer_id,_s.offer_side,Watch.HZ)
+	for unit in schedule:
+		var w := starts.size()-1
+		while w>0 and unit.at<starts[w]*Watch.HZ:
+			w-=1
+		var wave := waves[w]
+		if unit.invited:
+			wave.extra[unit.lane]+=1
+		else:
+			wave.count[unit.lane]+=1
+			var types: Dictionary = wave.types[unit.lane]
+			types[unit.code] = types.get(unit.code,0)+1
+	return waves
+
+func _threat(x: float, wave: Dictionary, side: int, peak: int) -> void:
+	var y := 207+44*side
+	var count: int = wave.count[side]
+	var added: int = wave.extra[side]
+	var types: Dictionary = wave.types[side]
+	_ui._words(SIDES[side],x-149,y-4,19,LIGHT)
+	_ui._words(str(count),x-107,y-4,21,LIGHT)
+	var pressure := float(count)/peak
+	_ui.draw_rect(Rect2(x-169,y+12,89,5),GREY)
+	_ui.draw_rect(Rect2(x-169,y+12,89*pressure,5),Color("#dcad73").lerp(Color("#ff584c"),pressure))
+	if added:
+		_ui.draw_rect(Rect2(x-169+89*pressure,y+12,89.0*added/peak,5),GOLD)
+		var at := Vector2(x+154,y)
+		_ui._plate(Rect2(at-Vector2(22,17),Vector2(44,34)),Color("#852835"),GOLD,6)
+		_ui._words("+%d"%added,at.x,at.y,21,GOLD)
+		_tags.append(at)
+	var width := 199 if added else 245
+	var step := minf(59.0,float(width)/maxi(1,types.size()))
+	var pos := x-70
+	var parts := PackedStringArray()
+	for code in ENEMY_ICONS:
+		if not types.has(code):
+			continue
+		if _detail:
+			parts.append("%s%d"%[ENEMY_NAMES[code],types[code]])
+		else:
+			Mark.image(_ui,ENEMY_ICONS[code],Vector2(pos+17,y-1),43 if code=="b" else 36)
+			_ui.draw_circle(Vector2(pos+38,y+5),11,Color("#080f1b"))
+			_ui._words(str(types[code]),pos+38,y+5,18,LIGHT)
+		pos+=step
+	if _detail:
+		_ui._fit(" ".join(parts),x-70+width*.5,y,18,width,LIGHT)
 
 func _scout() -> void:
-	var selection := _s.offer_id
-	var extra := {}
-	var offers := _s.offers()
-	for row in offers:
-		if row.id == selection:
-			extra = row
-	_ui._words("第 %d 夜    ·    城火 %d / 100"%[_s.night,_s.fire],-413,120,23,GOLD,_ui.FACE)
-	_ui._words("必来 %d 名"%_s.arrivals.size(),0,120,21,LIGHT)
-	var forecast := "只守基础波次" if extra.is_empty() else "%s额外来敌  +%d 名"%[SIDES[_s.offer_side],extra.count]
-	_ui._words(forecast,401,120,21,SEA if extra.is_empty() else RED)
-	var starts := _s.wave_starts()
-	for w in starts.size():
-		var start := int(starts[w])
-		var end := int(starts[w+1]) if w+1 < starts.size() else 10000
-		var lanes := [0,0]
-		var heavy := 0
-		var spiders := 0
-		var wolves := 0
-		var boss := 0
-		for arrival in _s.arrivals:
-			if arrival.at >= start * Watch.HZ and arrival.at < end * Watch.HZ:
-				lanes[arrival.lane] += 1
-				heavy += int(arrival.code=="B")
-				spiders += int(arrival.code=="s")
-				wolves += int(arrival.code=="w")
-				boss += int(arrival.code=="K")
-		var plus: bool = not extra.is_empty() and extra.time >= start and extra.time < end
-		var x := float((w-1)*398)
-		_ui._plate(Rect2(x-188,149,376,121),Color("#292538") if plus else INK,RED if plus else GREY)
-		_ui._words("第 %d 波    %d 秒起"%[w+1,start],x,175,22,GOLD,_ui.FACE)
-		for i in 2:
-			var suffix := " +%d"%extra.count if plus and _s.offer_side==i else ""
-			_ui._words("%s %d%s"%[SIDES[i],lanes[i],suffix],x+(i-.5)*168,211,21,RED if suffix else LIGHT)
-		var parts := PackedStringArray()
-		var counts := [lanes[0]+lanes[1]-heavy-spiders-wolves-boss,spiders,heavy,wolves,boss]
-		for k in counts.size():
-			if counts[k]>0:
-				parts.append("%s %d"%[["骨兵","蜘蛛","重甲","疾狼","首领"][k],counts[k]])
-		_ui._fit("   ".join(parts),x,245,18,351,MIST)
+	_tags.clear()
+	var waves := _forecast()
+	var peak := 1
+	for wave in waves:
+		for lane in 2:
+			peak = maxi(peak,wave.count[lane]+wave.extra[lane])
+	_ui._words("第 %d 夜    ·    城火 %d / 100"%[_s.night,_s.fire],-442,115,22,LIGHT,_ui.FACE)
+	var extra := "未邀敌"
+	if _s.offer_id>=0:
+		var raid := _s.offers()[_s.offer_id]
+		extra = "%s   %s +%d"%[SIDES[_s.offer_side],raid.name,raid.count]
+	_ui._words("必来 %d 名    ·    %s"%[_s.arrivals.size(),extra],0,115,21,RED if _s.offer_id>=0 else MIST)
+	_ui._secondary("wave_detail","图标概览" if _detail else "波次明细",19)
+	for w in waves.size():
+		var wave := waves[w]
+		var x := (w-1)*398
+		var hot: bool = wave.extra.max()>0
+		_ui._plate(Rect2(x-188,146,376,130),Color("#302130") if hot else INK,RED if hot else GREY)
+		_ui._words("第 %d 波    ·    %d 秒起"%[w+1,wave.start],x,167,20,GOLD if hot else MIST,_ui.FACE)
+		for side in 2:
+			_threat(x,wave,side,peak)
+	indicators.queue_redraw()
 	if not _s.can_invite():
 		book.guidance(_ui,_s)
 		return
-	_ui._words("额外邀请    ·    至多一支",-394,321,23,GOLD,_ui.FACE)
-	_pill("skip_raid","跳过邀请",selection<0)
-	_pill("west_raid","引至西门",selection>=0 and _s.offer_side==0)
-	_pill("east_raid","引至东门",selection>=0 and _s.offer_side==1)
-	for row in offers:
-		var r: Rect2 = _ui.boxes["offer:%d"%row.id]
-		var x := r.get_center().x
-		var picked: bool = selection==row.id
-		var accent := Mark.color(row.kind)
-		_ui._plate(r,Color("#1d3643") if picked else INK,GOLD if picked else GREY,16)
-		if picked:
-			_ui._plate(r.grow(-5),Color("#182d3d"),Color("#946c41"),13)
-		_ui.card_face.draw_card(_ui,Rect2(x-170,392,112,146),row.kind,"","",-1,picked)
-		_ui._words("%s ×%d"%[row.name,row.count],x+60,415,28,accent,_ui.FACE)
-		_ui._words("%s  ·  %d 秒起"%[row.risk,row.time],x+60,456,20,LIGHT)
-		_ui.draw_line(Vector2(x-37,481),Vector2(x+157,481),GREY,1.5)
-		_ui._fit("%s / %s / %d 金币"%[row.reward,row.material,row.gold],x+60,510,20,220,SEA)
-		_ui._fit(row.effect,x,563,19,340,MIST)
-		_ui._words(("已选    ·    "+SIDES[_s.offer_side]) if picked else "选择这支敌军",x,607,22,GOLD if picked else LIGHT,_ui.FACE)
-	_ui._words("守住本夜后，复活、提取或变卖三选一。开战前可改选。",0,683,20,MIST)
+	_ui._words("赏金契约    ·    限邀一支",-398,312,24,GOLD,_ui.FACE)
+	_ui._secondary("skip_raid","跳过邀请",22)
+	_ui._words("守住后，复活、提取或变卖三选一",398,312,20,MIST)
+	for row in _s.offers():
+		_contract(row)
+
+func _skull(p: Vector2) -> void:
+	var dark := Color("#361824")
+	_ui.draw_circle(p,10,RED,true,-1,true)
+	_ui.draw_rect(Rect2(p+Vector2(-6,5),Vector2(12,7)),RED)
+	for sign_x in [-1,1]:
+		_ui.draw_circle(p+Vector2(4*sign_x,1),3.1,dark,true,-1,true)
+		_ui.draw_line(p+Vector2(2*sign_x,9),p+Vector2(2*sign_x,13),dark,1.5)
+	_ui.draw_circle(p+Vector2(0,6),1.5,dark)
+
+func _contract(row: Dictionary) -> void:
+	var r: Rect2 = _ui.boxes["offer:%d"%row.id]
+	var x := r.get_center().x
+	var picked: bool = _s.offer_id==row.id
+	r.size.y = 346
+	book.frame(_ui,r,picked,true)
+	var center := Vector2(x-94,418)
+	Mark.image(_ui,Mark.HALO,center,204,Color("#ee303daa"))
+	_ui.draw_arc(center,54,0,TAU,48,Color("#f465514f"),1.5,true)
+	if row.kind==Cards.WOLF:
+		Mark.portrait(_ui,Cards.WOLF,"",center,134)
+	elif row.kind==Cards.ARMOR:
+		Mark.image(_ui,ENEMY_ICONS.b,center+Vector2(-14,1),124)
+		Mark.image(_ui,Mark.ARMOR,center+Vector2(24,23),68)
+	else:
+		Mark.image(_ui,ENEMY_ICONS.s,center,139)
+	_ui._words("%s ×%d"%[row.name,row.count],x+75,387,28,LIGHT,_ui.FACE)
+	var danger: int = DANGER[row.kind]
+	for i in danger:
+		_skull(Vector2(x+75+(i-(danger-1)*.5)*28,422))
+	_ui._words("%s  ·  %d 秒起"%[row.risk,row.time],x+75,456,19,RED)
+	_ui.draw_line(Vector2(x-155,481),Vector2(x+155,481),GREY,1)
+	_ui.card_face.draw_card(_ui,Rect2(x-145,490,58,76),row.kind)
+	_ui.card_face.draw_card(_ui,Rect2(x-29,490,58,76),row.kind,"","",-1,false,false,true)
+	book.coins(_ui,Vector2(x+116,529),.39)
+	_ui._words(row.reward,x-116,576,18,SEA)
+	_ui._words(row.material,x,576,18,ICE)
+	_ui._words("%d 金币"%row.gold,x+116,576,18,GOLD)
+	_ui._fit(row.effect,x,605,19,336,LIGHT)
+	for side in 2:
+		var key := "offer:%d:%d"%[row.id,side]
+		if picked and _s.offer_side==side:
+			_ui._primary(key,"已引至"+str(SIDES[side]),21)
+		else:
+			_ui._secondary(key,"引至"+str(SIDES[side]),21)
 
 func _gate_layout() -> void:
 	_roster.clear()
@@ -289,8 +367,8 @@ func _reward_layout() -> void:
 	var reward := _s.loot()
 	if not reward.is_empty() and not reward.claimed:
 		for i in ACTIONS.size():
-			_ui.boxes["take:"+str(ACTIONS[i])] = Rect2((i-1)*363-169,265,338,203)
-		_ui.boxes.collect = Rect2(-156,518,312,77)
+			_ui.boxes["take:"+str(ACTIONS[i])] = Chronicle.choice_rect(i)
+		_ui.boxes.collect = Chronicle.COLLECT
 	elif book.draft_type(_s)!="":
 		book.draft_layout(_ui,_s)
 	elif _s.is_campaign:
@@ -304,37 +382,46 @@ func _loot_face(rect: Rect2, loot: Dictionary, action: String, selected: bool) -
 	else:
 		_ui.card_face.draw_card(_ui,rect,loot.kind,"","",-1,selected,false,action=="extract",false)
 
+func _bounty(loot: Dictionary) -> void:
+	_ui._words("来自%s的战利品    ·    三选一"%loot.name,0,145,27,LIGHT,_ui.FACE)
+	for i in ACTIONS.size():
+		var rect: Rect2 = _ui.boxes["take:"+str(ACTIONS[i])]
+		var x := rect.get_center().x
+		var selected: bool = choice==ACTIONS[i]
+		book.frame(_ui,rect,selected)
+		_ui._words(CHOICES[i],x,216,27,GOLD if selected else LIGHT,_ui.FACE)
+		var detail := "加入起手，可独立出战或作主体"
+		var color := SEA
+		if i==2:
+			book.coins(_ui,Vector2(x,340),1.15)
+			_ui._words("+%d 金币"%loot.gold,x,465,35,GOLD,_ui.FACE)
+			detail = "整备时修复建筑或留作后手"
+			color = GOLD
+		elif i==1:
+			_loot_face(Rect2(x-82,245,164,214),loot,"extract",selected)
+			_ui._words(loot.material,x,479,24,ICE,_ui.FACE)
+			detail = loot.effect
+			color = ICE
+		else:
+			_ui.card_face.draw_card(_ui,Rect2(x-94,247,188,245),loot.kind,"","",-1,selected)
+		_ui._fit(detail,x,520,20,338,color)
+	if choice.is_empty():
+		_ui._secondary("collect","选择战利品",25,false)
+	else:
+		_ui._primary("collect","确认"+str(CHOICES[ACTIONS.find(choice)]),25)
+	_ui._words("提取的材料只能用于合成，确认前可改选",0,678,20,MIST)
+
 func _rewards() -> void:
 	_ui._secondary("home","保存返回")
-	_ui._words("第 %d 夜    ·    守城成功"%_s.night,0,65,35,GOLD,_ui.FACE)
-	_ui._words("城火 %d / 100      本夜击退 %d      突破 %d      金币 %d"%[_s.fire,_s.kills,_s.breaches,_s.gold],0,134,23,SEA)
-	_ui._rule(174,275)
+	if _s.is_campaign and _s.is_final():
+		book.recap(_ui,_s)
+		return
+	_ui._words("第 %d 夜    ·    守城成功"%_s.night,0,43,32,GOLD,_ui.FACE)
+	_ui._words("城火 %d / 100      本夜击退 %d      突破 %d      金币 %d"%[_s.fire,_s.kills,_s.breaches,_s.gold],0,87,21,SEA)
+	_ui._rule(114,275)
 	var loot := _s.loot()
 	if not loot.is_empty() and not loot.claimed:
-		_ui._words("来自%s的战利品   ·   三选一"%loot.name,0,219,25,LIGHT,_ui.FACE)
-		for i in 3:
-			var key := "take:"+str(ACTIONS[i])
-			var rect: Rect2 = _ui.boxes[key]
-			var x := rect.get_center().x
-			var picked: bool = choice==ACTIONS[i]
-			_ui._plate(rect,Color("#1f3940") if picked else INK,GOLD if picked else GREY,18)
-			var name := "%d 金币"%loot.gold
-			var detail := "在整备时修复损伤"
-			if i == 0:
-				name = loot.reward
-				detail = "作为完整生物牌加入起手"
-			elif i == 1:
-				name = loot.material
-				detail = loot.effect
-			_loot_face(Rect2(x-148,279,104,136),loot,ACTIONS[i],picked)
-			_ui._words(CHOICES[i],x+58,317,25,LIGHT,_ui.FACE)
-			_ui._words(name,x+58,372,31,GOLD if picked else SEA,_ui.FACE)
-			_ui._fit(detail,x,438,19,312,MIST)
-		if choice.is_empty():
-			_ui._secondary("collect","选择战利品",25,false)
-		else:
-			_ui._primary("collect","确认"+str(CHOICES[ACTIONS.find(choice)]),25)
-		_ui._words("只有完整生物能独立出战，提取的材料只能用于合成",0,649,20,MIST)
+		_bounty(loot)
 	elif book.draft_type(_s)!="":
 		book.draft(_ui,_s,choice)
 	elif _s.is_campaign:
