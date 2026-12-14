@@ -43,6 +43,22 @@ if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
 - 开发版 APK 勾选 `x86_64` 供本机 Android 模拟器使用，可同时包含 `arm64-v8a`。只含 ARM64 的包不能作为本机 x86_64 模拟器的可靠测试基线。发布架构单独确定。
 - 完整版前，先在电脑模拟器验收。不要给用户手机安装测试包，也不要求用户提供手机下载反馈。完整版后再按[技术分册](architecture.md)单列触感、兼容和性能的真机测试。
 
+## S1 卡面回归
+
+S1 保留 V0.5 的游戏版本号和存档。使用单独的文件名和日志目录，避免覆盖原型对照证据。先在上文的导出命令中把输出名换成 `nightwatch-s1-debug.apk`，再沿用下节的准备步骤安装这个文件。开局会替换专用模拟器中的试玩进度。
+
+```powershell
+$env:AIGAME_QA_SERIES = 's1'
+& $python -B -u tools/test_emulator.py --route raid --width 1600 --restart
+& $python -B -u tools/test_emulator.py --route quiet --width 1280 --restart
+& $python -B -u tools/test_card_edges.py --width 1280
+& $python -B -u tools/test_card_edges.py --width 1600
+& $python -B -u tools/test_trial.py
+& $python -B -u tools/test_lifecycle.py
+```
+
+战斗回放完成后再按[卡面重建与验证](../design/s1/README.md)出前后对照。触摸回放中不要同时运行导入、导出、桌面图形预览。再次运行原 V0.5 回归前，在当前 PowerShell 会话中清空 `$env:AIGAME_QA_SERIES`。
+
 ## V0.5 游戏回归
 
 下例在专用模拟器上更新并测试游戏。安装使用覆盖更新，随后脚本会重新开局，覆盖测试实例的续玩进度。先完成所有 Godot 导入、导出和干净副本检查，再启动或核对模拟器。运行触摸测试期间，避免同时启动或退出本机 Godot 进程。曾观察到 ADB 服务重启，模拟器仍在运行，回归脚本错过出牌时机。遇到这种情况，等目标恢复为 `device`，重新核对 AVD 名，整局重测。需 Python 3.11+，仅用标准库。
