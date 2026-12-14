@@ -39,6 +39,33 @@ func _mouse(p: Vector2, emulated: bool) -> void:
 		event.device = InputEvent.DEVICE_ID_EMULATION if emulated else 0
 		night.hud._input(event)
 
+func _back_inputs(now: int) -> void:
+	var s := night.sim
+	var hud := night.hud
+	var before := s.snapshot()
+	_tap(hud.boxes.pause.get_center())
+	var paused := s.snapshot()
+	_tap(hud.boxes.book.get_center())
+	# One physical press crosses two Android frames. The notification can
+	# precede the key, follow it, or arrive again at release.
+	check(night._system_back("down",now),"back closes guide")
+	check(not night._system_back("notify",now),"first duplicate")
+	check(not night._system_back("notify",now+25),"next frame duplicate")
+	night._system_back("up",now+26)
+	check(not hud.show_book and s.snapshot()==paused, "one back keeps the game paused")
+	_tap(hud.hand_boxes[0].get_center())
+	check(s.holding and night._system_back("notify",now+350),"notification first cancels hand")
+	check(not night._system_back("down",now+353),"duplicate press")
+	check(not night._system_back("notify",now+755),"long press notification")
+	check(not night._system_back("echo",now+756),"long press repeat")
+	night._system_back("up",now+757)
+	check(not night._system_back("notify",now+758),"notification after release")
+	check(not s.holding and s.snapshot()==paused,"long press does not spend a card or resume")
+	check(night._system_back("notify",now+1050) and s.snapshot()==before,"separate system gesture")
+	check(night._system_back("down",now+1400) and s.paused,"new press")
+	night._system_back("focus_out",now+1410)
+	check(night._system_back("notify",now+1900) and s.snapshot()==before,"focus loss without key release")
+
 func _run() -> void:
 	night = Night.new()
 	root.add_child(night)
@@ -59,6 +86,7 @@ func _run() -> void:
 		var east := Vector2(370,190)
 		var blank := Vector2(0,400)
 		check(hud.hand_boxes[0].has_point(first) and hud.hand_boxes.size() == 5,"centred opening")
+		_back_inputs(width*100)
 		_touch(0,first,true)
 		_move(0,west)
 		_tap(east,1)

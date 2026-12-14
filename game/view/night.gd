@@ -37,6 +37,9 @@ var store: RunStore
 var saved: Dictionary = {}
 var _last_write := 0
 var _save_failed := false
+const BACK_MERGE_MS := 120
+var _back_held := false
+var _back_block_until := 0
 var _fx_atlas: Texture2D
 var _spark_frames: Array[Rect2] = []
 
@@ -268,6 +271,7 @@ func _show_intro() -> void:
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		if is_node_ready():
+			_system_back("focus_out",Time.get_ticks_msec())
 			if sim.phase == Watch.Phase.PLAY and not sim.paused:
 				_pause(true)
 			hud.cancel_pointer()
@@ -275,18 +279,47 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
 		_save()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
-		if hud.show_book:
-			_action("close_book")
-		elif sim.holding:
-			hud.cancel_pointer()
-		elif sim.phase == Watch.Phase.PLAY:
-			_pause(not sim.paused)
-		elif sim.phase != Watch.Phase.READY:
-			_go_home()
-		else:
-			get_tree().quit()
+		_system_back("notify",Time.get_ticks_msec())
+
+# Android can deliver two WM notifications around one key press, in either
+# order. Keep the latch across screen changes, including a return to the title.
+func _system_back(kind: String, now_ms: int) -> bool:
+	match kind:
+		"up","focus_out":
+			if _back_held or kind=="up":
+				_back_block_until = now_ms + BACK_MERGE_MS
+			_back_held = false
+			return false
+		"echo":
+			return false
+		"down","notify":
+			if _back_held:
+				return false
+			# Latch even when a preceding notification already took the action.
+			_back_held = kind=="down"
+			if now_ms < _back_block_until:
+				return false
+		_:
+			return false
+	_back_block_until = now_ms + BACK_MERGE_MS
+	if hud.show_book:
+		_action("close_book")
+	elif sim.holding:
+		hud.cancel_pointer()
+	elif sim.phase == Watch.Phase.PLAY:
+		_pause(not sim.paused)
+	elif sim.phase != Watch.Phase.READY:
+		_go_home()
+	else:
+		get_tree().quit()
+	return true
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_BACK:
+		var kind := "up" if not event.pressed else "echo" if event.echo else "down"
+		_system_back(kind,Time.get_ticks_msec())
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_SPACE:
