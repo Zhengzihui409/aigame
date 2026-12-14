@@ -4,7 +4,7 @@ const C = preload("res://army/data/config.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const Effects = preload("res://army/view/army_fx.gd")
-const SKY := preload("res://art/valley.svg")
+const Landscape = preload("res://army/view/army_landscape.gd")
 const CITY := preload("res://art/citadel.svg")
 const EMBER := preload("res://art/ember.svg")
 const LIGHT := preload("res://art/halo.svg")
@@ -114,14 +114,23 @@ func _formation() -> void:
 			return a.uid < b.uid
 		return a.x < b.x if a.enemy else a.x > b.x)
 	var occupied := [[],[]]
+	var by_id := {}
+	for u in units:
+		by_id[u.uid] = u
 	for u in units:
 		var p := _map(Vector2(u.x,u.y))
 		var dy: float = u.y-C.LANE_Y[u.lane]
 		if u.to_lane < 0 and absf(dy) <= 14:
 			p += Vector2(-dy*0.62,dy*1.55)
+			# Reserve a little silhouette space for both lunges at melee contact.
+			if by_id.has(u.target):
+				var target: Dictionary = by_id[u.target]
+				var distance := absf(target.x-u.x)*_projection.x.x
+				if absf(target.y-u.y) < 22:
+					p.x += (1 if u.enemy else -1)*clampf((76-distance)*0.5,0,21)
 		var team: Array = occupied[int(u.enemy)]
 		var exit_x := _map(Vector2(C.GATE_X,C.LANE_Y[u.lane])).x
-		var spacing := 23.0 if u.to_lane >= 0 else 40.0
+		var spacing := 27.0 if u.to_lane >= 0 else 46.0
 		var direction := 1 if u.enemy else -1
 		for rank in 2:
 			var crowded := false
@@ -194,152 +203,30 @@ func _gem(canvas: Node2D, p: Vector2, r: float, color: Color) -> void:
 	canvas.draw_colored_polygon([p+Vector2.DOWN*r,p,p+Vector2.RIGHT*r*0.68],color.darkened(0.43))
 
 
-# Retained draw commands. No per-frame stone, arch or branch generation.
 func _terrain() -> void:
-	var c := _ground
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4761
-	var sky_width := maxf(1920,_width)
-	c.draw_texture_rect(SKY,Rect2((_width-sky_width)*0.5,-36,sky_width,756),false)
-	_wash(c,Rect2(0,0,_width,720),Color("09162e05"),Color("09162e97"))
-	for i in 2:
-		var y: float = C.LANE_Y[i]
-		c.draw_set_transform_matrix(_projection)
-		# A dark lip and pointed arcade under each causeway, with the fog visible through.
-		for j in range(-2,12):
-			var x := j*97.0
-			var center := Vector2(x,y+120)
-			c.draw_arc(center,49,PI,TAU,30,Color("0b182c"),22,true)
-			c.draw_arc(center,49,PI,TAU,30,Color("344662"),10,true)
-			c.draw_arc(center,54,PI,TAU,30,Color("50627a"),1.4,true)
-			for k in 11:
-				var v := Vector2.from_angle(PI+PI*k/11)
-				c.draw_line(center+v*43,center+v*54,Color("17273f"),1.5,true)
-			c.draw_rect(Rect2(x-60,y+85,23,80),Color("102036"))
-			c.draw_rect(Rect2(x-60,y+85,6,77),Color("2c4059"))
-			c.draw_rect(Rect2(x-64,y+77,32,12),Color("32445b"))
-			c.draw_rect(Rect2(x-65,y+86,33,4),INK)
-			for k in 6:
-				var a := Vector2(x-65+rng.randf()*31,y+64)
-				for n in rng.randi_range(2,11):
-					var b := a+Vector2(rng.randf_range(-4,4),5)
-					c.draw_line(a,b,Color("102637"),2,true)
-					c.draw_circle(b+Vector2(3 if n%2 else -3,1),2,Color("295055"))
-					a = b
-		c.draw_rect(Rect2(-130,y-55,1280,125),Color("18273a"))
-		for j in range(-4,31):
-			var x := j*42.0
-			for edge in [-1,1]:
-				var rim := Vector2(x,y+edge*51-4)
-				c.draw_rect(Rect2(rim,Vector2(41,10)),Color("48596b"))
-				c.draw_line(rim,rim+Vector2(41,0),Color("94adb3"),1.6,true)
-				if edge == 1:
-					c.draw_rect(Rect2(rim+Vector2(0,11),Vector2(41,7)),Color("2c4056"))
-		for row in 6:
-			for j in range(-4,27):
-				_slab(Vector2(j*48+row%2*24,y-45+row*15),Vector2(47,14),rng)
-		_wash(c,Rect2(-100,y-45,1200,90),Color("12243d9a"),Color("8ac5df12"))
-		_wash(c,Rect2(-100,y+11,1200,34),Color("0d1b3200"),Color("0d1b3256"))
-		for j in 220:
-			var chip := Vector2(rng.randf_range(0,1000),y+rng.randf_range(-44,44))
-			c.draw_line(chip,chip+Vector2(rng.randf_range(1,6),-0.4),Color("c0d9cd31"),1,true)
-		for edge in [-1,1]:
-			c.draw_line(Vector2(-100,y+edge*41),Vector2(1100,y+edge*41),Color("92acb158"),1.3,true)
-			for j in 14:
-				_gem(c,Vector2(j*80,y+edge*41),4,Color("9ba491"))
-		c.draw_set_transform(Vector2.ZERO)
-		for j in 10:
-			_glow(c,_map(Vector2(115*j,y+114)),Vector2(392,95),Color("63afcd40"))
-			if j in [0,1,4,5,8,9]:
-				continue
-			var root := _map(Vector2(j*109,y+160))
-			_branch(root,Vector2(rng.randf_range(-20,20),-33),4,rng)
-	c.draw_set_transform_matrix(_projection)
-	for x in [40,920]:
-		c.draw_rect(Rect2(x-98,190,190,310),Color("18263c"))
-		for row in 17:
-			for j in 4:
-				_slab(Vector2(x-98+45*j+row%2*9,190+row*18),Vector2(44,17),rng)
-	_bridge(rng)
-	c.draw_set_transform(Vector2.ZERO)
-	_wash(c,Rect2(0,496,_width,91),Color("08122300"),Color("081223"))
-	c.draw_rect(Rect2(0,587,_width,133),Color("081223"))
-	for j in 2:
-		var y: float = C.LANE_Y[j]
-		_glow(c,_map(Vector2(166,y)),Vector2(414,189),Color("ff973138"))
-		_glow(c,_map(Vector2(804,y)),Vector2(380,166),Color("ff353a37"))
-		_glow(c,_map(Vector2(379,y)),Vector2(660,120),Color("a7edff21"))
-	for i in 60:
-		var base := Vector2(rng.randf()*_width,715)
-		_branch(base,Vector2(rng.randf_range(-30,30),-rng.randf_range(18,64)),3,rng)
-
-
-func _slab(p: Vector2, size: Vector2, rng: RandomNumberGenerator) -> void:
-	var color := Color("35475d").lerp(Color("516277"),rng.randf())
-	var chip := rng.randf_range(1,5)
-	var a := Vector2(chip,0)
-	var b := Vector2(size.x-2,0)
-	_ground.draw_colored_polygon([p+a,p+b,p+Vector2(size.x,2),p+size-Vector2(chip,0),
-		p+Vector2(1,size.y),p+Vector2(0,3)],color)
-	_ground.draw_line(p+a,p+b,color.lightened(0.18),1,true)
-	if rng.randf() < 0.36:
-		_ground.draw_polyline([p+a*3,p+a*4+Vector2(1,4),p+a*4+Vector2(-2,8)],Color("20344b99"),1,true)
-
-
-func _branch(p: Vector2, v: Vector2, depth: int, rng: RandomNumberGenerator) -> void:
-	if depth == 0:
-		return
-	var q := p+v
-	var side := v.orthogonal().normalized()*depth
-	_ground.draw_colored_polygon([p-side,p+side,q+side*0.58,q-side*0.58],Color("0c1a2b"))
-	_branch(q,v.rotated(rng.randf_range(-0.43,0.43))*0.79,depth-1,rng)
-	_branch(q,v.rotated(0.84 if depth%2 else -0.94)*0.69,depth-1,rng)
-
-
-func _bridge(rng: RandomNumberGenerator) -> void:
-	var c := _ground
-	c.draw_rect(Rect2(440,287,121,131),Color("102238"))
-	# Side elevation. The profile bulges out at both piers, narrowing at the crown.
-	for i in 24:
-		var angle := PI*i/24
-		var y := 350-52*cos(angle)
-		var next := 350-52*cos(angle+PI/24)
-		var x := 586-18*sin(angle)
-		c.draw_rect(Rect2(560,y,x-560,next-y),Color("0e1e31"))
-		c.draw_rect(Rect2(x-8,y,8,next-y-0.3),Color("34495f"))
-		c.draw_line(Vector2(x,y),Vector2(x,next),Color("617785"),1,true)
-	for j in 9:
-		for i in 3:
-			_slab(Vector2(449+34*i,287+j*14),Vector2(33,13),rng)
-	_wash(c,Rect2(449,287,102,61),Color("0c1b3382"),Color("9be3ff33"))
-	_wash(c,Rect2(449,348,102,65),Color("9be3ff33"),Color("0c1b3382"))
-	for x in [458,542]:
-		c.draw_line(Vector2(x,287),Vector2(x,413),Color("d1b986bd"),1.5,true)
-		for y in [323,350,377]:
-			_gem(c,Vector2(x,y),5,GOLD)
-	for x in [443,556]:
-		for j in 8:
-			var p := Vector2(x-6,285+16*j)
-			c.draw_rect(Rect2(p,Vector2(12,16)),Color("25374c"))
-			c.draw_rect(Rect2(p-Vector2(0,4),Vector2(12,14)),Color("637889"))
-			c.draw_line(p-Vector2(0,4),p+Vector2(12,-4),Color("adc5c4"),1.5,true)
-		for y in [293,404]:
-			c.draw_rect(Rect2(x-10,y-21,20,26),INK)
-			c.draw_rect(Rect2(x-8,y-18,16,16),Color("314962"))
-			c.draw_rect(Rect2(x-12,y-24,24,7),Color("7d928f"))
-			c.draw_rect(Rect2(x-10,y-27,20,4),GOLD)
-			_gem(c,Vector2(x,y-10),5,GOLD)
+	Landscape.new().paint(_ground,_projection,_width)
 
 
 func _paint() -> void:
 	var c := _field
 	var time := _fx.clock
 	for i in 7:
-		var mist := Vector2(_width*(i+0.5)/7+sin(time*0.27+i*6)*42,354+4*sin(time+i))
-		_glow(c,mist,Vector2(392,64),Color("76bfd333"))
+		var mist := Vector2(_width*(i+0.5)/7+sin(time*0.27+i*6)*42,309+6*sin(time+i))
+		_glow(c,mist,Vector2(392,69),Color("76bfd363"))
+	for j in 22:
+		var x := 122.0+fposmod(j*50.5+time*5,670)
+		if x > 425 and x < 575:
+			continue
+		var p := _map(Vector2(x,344+fmod(j*13.6,29)))
+		var flicker := 0.5+0.5*sin(time*1.7+j)
+		c.draw_line(p,p+Vector2(8+19*flicker,0),Color(0.69,1,0.99,0.43*flicker),1.5,true)
+		if j%3 == 0:
+			p.y -= 6+9*flicker
+			_glow(c,p,Vector2(32,41),Color(0.24,1,0.86,flicker*0.87))
+			c.draw_circle(p,1.3+flicker,Color("cbfff2"),true,-1,true)
 	for x in [443,556]:
 		for y in [293,404]:
-			_flame(_map(Vector2(x,y-26)),15)
+			_flame(_map(Vector2(x,y-26)),19)
 	for i in 54:
 		var p := Vector2(fposmod(i*317.4+time*5,_width),340+sin(i*8.3+time*0.5)*30)
 		c.draw_circle(p,1.2,Color(0.56,0.93,1,0.43+sin(i+time)*0.25),true,-1,true)
@@ -390,17 +277,19 @@ func _flame(p: Vector2, size: float) -> void:
 
 func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
 	var c := _field
-	var left := p-Vector2(width/2,4)
-	c.draw_rect(Rect2(left-Vector2(3,3),Vector2(width+6,14)),INK)
-	c.draw_rect(Rect2(left-Vector2.ONE,Vector2(width+2,10)),Color("596075"))
-	c.draw_rect(Rect2(left,Vector2(width,8)),Color("241b2c"))
-	c.draw_rect(Rect2(left,Vector2(width*progress,8)),tint.darkened(0.32))
-	c.draw_rect(Rect2(left,Vector2(width*progress,4)),tint)
+	var left := p-Vector2(width/2,0)
+	Actors.capsule(c,left,width,16,INK)
+	Actors.capsule(c,left,width,12,Color("776252"))
+	Actors.capsule(c,left,width,10,Color("281e34"))
+	if progress > 0:
+		Actors.capsule(c,left,width*progress,9,tint.darkened(0.26))
+		Actors.capsule(c,left-Vector2(0,1.7),width*progress,4,tint)
+		c.draw_line(left-Vector2(0,3),left+Vector2(width*progress,-3),tint.lightened(0.48),1,true)
 	for i in range(1,5):
 		var mark := left+Vector2(width*i/5,0)
-		c.draw_line(mark,mark+Vector2(0,8),Color("07152690"),1)
+		c.draw_line(mark-Vector2(0,4),mark+Vector2(0,4),Color("07152690"),1)
 	for side in [-1,1]:
-		_gem(c,p+Vector2(side*(width/2+4),0),8,GOLD)
+		_gem(c,p+Vector2(side*(width/2+5),0),8,GOLD)
 
 
 func _castle() -> void:
@@ -419,13 +308,14 @@ func _castle() -> void:
 		c.draw_rect(Rect2(-184+i*16,-147,10,12),Color("405572"))
 	c.draw_line(Vector2(-186,-134),Vector2(-57,-134),Color("b58458"),2,true)
 	c.draw_set_transform(Vector2.ZERO)
-	c.draw_texture_rect(CITY,Rect2(center-Vector2(125,92),Vector2(250,184)),false)
-	_flame(center-Vector2(0,24),49)
-	_glow(c,center+Vector2(0,51),Vector2(104,109),Color("ff82267a"))
+	c.draw_texture_rect(CITY,Rect2(center-Vector2(137,100),Vector2(274,202)),false)
+	_glow(c,center-Vector2(0,38),Vector2(252,206),Color("ff792177"))
+	_flame(center-Vector2(0,26),54)
+	_glow(c,center+Vector2(0,55),Vector2(130,128),Color("ff82268c"))
 	_sally_port(_map(Vector2(C.GATE_X,C.LANE_Y[0]))+_fx.shake("gate"))
 	_sally_port(_map(Vector2(C.GATE_X,C.LANE_Y[1]))+_fx.shake("gate")+Vector2(-7,17))
 	if _overlay.get("show_world_bars",true):
-		_meter(Vector2(p.x-59,139),142,float(_state.city.gate_hp)/C.GATE_HP,SEA)
+		_meter(Vector2(p.x-65,129),130,float(_state.city.gate_hp)/C.GATE_HP,SEA)
 	if _state.city.gate_hp > 0:
 		for i in 2:
 			var gate := _map(Vector2(C.GATE_X,C.LANE_Y[i]))
@@ -436,7 +326,7 @@ func _castle() -> void:
 
 func _sally_port(gate: Vector2) -> void:
 	var c := _field
-	c.draw_set_transform(gate-Vector2(60,0))
+	c.draw_set_transform(gate-Vector2(65,0),0,Vector2(1.12,1.09))
 	_poly(c,[-38,5,-29,-26,-29,-50,29,-50,29,-26,38,5],Color("11243a"))
 	_poly(c,[-31,1,-25,-25,-25,-48,25,-48,25,-25,31,1],Color("39506a"))
 	_poly(c,[-36,-43,-24,-51,0,-66,24,-51,36,-43,0,-39],Color("236373"))
@@ -461,7 +351,8 @@ func _sally_port(gate: Vector2) -> void:
 		c.draw_rect(Rect2(-19-i*3,2+3*i,38+i*6,3),Color("152437"))
 		c.draw_line(Vector2(-19-i*3,2+3*i),Vector2(19+i*3,2+3*i),GOLD,1,true)
 	c.draw_set_transform(Vector2.ZERO)
-	_glow(c,gate-Vector2(53,2),Vector2(96,39),Color("ff9a3977"))
+	_glow(c,gate-Vector2(56,5),Vector2(144,65),Color("ff9a39a1"))
+	_glow(c,gate+Vector2(4,3),Vector2(162,41),Color("ffd2726a"))
 
 
 func _spire(p: Vector2, scale: float, side: int) -> void:
@@ -483,22 +374,23 @@ func _spire(p: Vector2, scale: float, side: int) -> void:
 
 func _camp() -> void:
 	var c := _field
-	var p := _map(Vector2(C.CAMP_X,350))+_fx.shake("camp")+Vector2(16,68)
+	var p := _map(Vector2(C.CAMP_X,350))+_fx.shake("camp")+Vector2(16,83)
+	_glow(c,p,Vector2(330,93),Color("110e23"))
 	var broken: bool = _state.camp_hp <= 0
 	if _overlay.get("show_world_bars",true):
 		_meter(Vector2(p.x+3,121),142,float(_state.camp_hp)/C.CAMP_HP,RED)
 	if not broken:
 		_glow(c,p-Vector2(0,124),Vector2(344,332),Color("ff142c90"))
 		for side in [-1,1]:
-			_spire(p+Vector2(50*side,-27),1.12,side)
-		_spire(p,1.55,1)
+			_spire(p+Vector2(53*side,-27),1.24,side)
+		_spire(p,1.66,1)
 	for side in [-1,1]:
 		c.draw_set_transform(p,0,Vector2(side,1))
 		_poly(c,[0,11,99,0,89,-39,76,-25,67,-58,56,-28,27,-67,0,-47],Color("17152a"))
 		_poly(c,[0,5,91,-6,71,-14,53,-12,0,-28],Color("493049"))
 		c.draw_set_transform(Vector2.ZERO)
 		if not broken:
-			_spire(p+Vector2(79*side,-2),0.71,side)
+			_spire(p+Vector2(83*side,-2),0.83,side)
 	if broken:
 		return
 	c.draw_set_transform(p)
@@ -514,15 +406,40 @@ func _camp() -> void:
 			var y := -52+i*16
 			_poly(c,[26,y,47,y-14,54,y-10,36,y-4,23,y+15],Color("a35454"))
 	c.draw_set_transform(Vector2.ZERO)
-	var heart := p-Vector2(0,81+4*sin(_fx.clock*2))
+	_damage(p,float(_state.camp_hp)/C.CAMP_HP,1.0)
+	var heart := p-Vector2(0,84+4*sin(_fx.clock*2))
 	_glow(c,heart,Vector2(160,178),Color("ff282adb"))
-	_gem(c,heart,32,Color("ff2038"))
+	_gem(c,heart,38,Color("ff2038"))
 	_gem(c,heart,19,Color("ffad52"))
 	_gem(c,heart,11,Color("fff1ba"))
 	for i in 18:
 		var f := fposmod(i/18.0+_fx.clock*0.32,1)
 		var a := p+Vector2(sin(i*13.5+f*3)*59,-35-193*f)
 		c.draw_line(a,a+Vector2(2,-6),Color(RED,1-f),2,true)
+
+
+func _damage(p: Vector2, health: float, scale: float) -> void:
+	# Persistent scars are derived from health; embers and smoke use visual time.
+	for i in 3:
+		if health > 0.80-0.27*i:
+			continue
+		var side := 1 if i%2 else -1
+		var root := p+Vector2(side*(48-6*i),-79+14*i)*scale
+		var fissure := PackedVector2Array([root])
+		for offset: Vector2 in [Vector2(-6,12),Vector2(0,16),Vector2(-12,21),Vector2(-8,27),Vector2(-19,42)]:
+			fissure.append(root+offset*Vector2(side,1)*scale)
+		_field.draw_polyline(fissure,Color("190e25"),6*scale,true)
+		_field.draw_polyline(fissure,Color("ff8a48"),2.6*scale,true)
+		_field.draw_line(fissure[3],fissure[3]+Vector2(-14*side,2)*scale,GOLD,1.4*scale,true)
+		_glow(_field,root,Vector2.ONE*61*scale,Color("ff39089a"))
+		for j in 7:
+			var t := fposmod(_fx.clock*0.6+j/7.0+i*0.4,1)
+			var smoke := root+Vector2(10*sin(i+t*7)+side*t*43,-117*t)*scale
+			var size := (31+47*t)*scale
+			var tint := Color("532e3c").lerp(Color("9ba0bd"),t)
+			_glow(_field,smoke,Vector2.ONE*size,Color(tint,(1-t)*0.94))
+			_field.draw_circle(smoke,size*0.22,Color(tint,(1-t)*0.4),true,-1,true)
+			_field.draw_circle(smoke+Vector2(9,7),1.4,Color(GOLD,1-t))
 
 
 func _label(p: Vector2, text: String, color: Color, size := 18) -> void:
@@ -544,7 +461,7 @@ func _post(lane: int) -> void:
 		if batch.lane == lane and batch.actual_tick < 0 and not batch.cancelled:
 			due = batch.due_tick-_state.tick
 			break
-	_glow(c,p,Vector2(145,62),Color("0b0d28"))
+	_glow(c,p,Vector2(187,73),Color("0b0d28"))
 	for side in [-1,1]:
 		c.draw_set_transform(p,0,Vector2(side,1))
 		_poly(c,[0,9,54,3,41,-19,34,-12,23,-24,0,-15],Color("26152b"))
@@ -553,14 +470,15 @@ func _post(lane: int) -> void:
 	if line.post_hp <= 0:
 		return
 	for side in [-1,1]:
-		c.draw_texture_rect(TOWER,Rect2(p+Vector2(side*27-20,-65),Vector2(40,67)),false,Color(1.8,0.52,0.56))
-		c.draw_set_transform(p,0,Vector2(side,1))
+		c.draw_texture_rect(TOWER,Rect2(p+Vector2(side*34-23,-71),Vector2(46,75)),false,Color(1.8,0.52,0.56))
+		c.draw_set_transform(p,0,Vector2(side*1.12,1.05))
 		_poly(c,[0,-1,34,-3,25,-46,0,-68],Color("1d1428"))
 		_poly(c,[0,-13,25,-6,20,-37,0,-52],Color("833247"))
 		_poly(c,[0,-25,35,-43,50,-71,43,-38,0,-12],Color("e1a580"))
 		_poly(c,[0,-36,17,-50,5,-41,0,-58],Color("ff6045"))
 		c.draw_set_transform(Vector2.ZERO)
-	_gem(c,center,14,RED)
+	_gem(c,center,17,RED)
+	_damage(p,float(line.post_hp)/C.POST_HP,0.52)
 	_meter(p-Vector2(0,80),72,float(line.post_hp)/C.POST_HP,Color("ff9754"))
 	c.draw_texture_rect(SHIELD,Rect2(p-Vector2(55,92),Vector2(22,24)),false)
 	if due >= 0:
@@ -588,10 +506,10 @@ func _lane_marks(lane: int) -> void:
 	var selected: bool = _overlay.get("selected_lane",-1) == lane
 	if selected:
 		for edge in [-1,1]:
-			var a := _map(Vector2(C.DROP_MIN,y+edge*46))
-			var b := _map(Vector2(C.DROP_MAX,y+edge*46))
-			c.draw_line(a,b,Color(GOLD,0.8),1.8,true)
-			_gem(c,a,6,GOLD)
+			var rim := _rim(C.DROP_MIN,C.DROP_MAX,y,edge)
+			c.draw_polyline(rim,Color(GOLD,0.19),5,true)
+			c.draw_polyline(rim,Color(GOLD,0.74),1.4,true)
+			_gem(c,rim[0],6,GOLD)
 	if _overlay.get("summon_card_id","") != "":
 		var end: float = line.control_x
 		_zone(y,C.DROP_MIN,C.NEAR_END,Color("7de9b6"),0)
@@ -618,26 +536,61 @@ func _lane_marks(lane: int) -> void:
 				_arrow(b-Vector2(i*12,0),Vector2.RIGHT,Color(GOLD,0.85-i*0.2),7)
 
 
+func _rim(a: float, b: float, y: float, edge: int) -> PackedVector2Array:
+	var rim := PackedVector2Array()
+	var count := ceili((b-a)/10.0)
+	for i in count+1:
+		var x := lerpf(a,b,float(i)/count)
+		var h := 44+2.5*sin(x*0.033+y)+1.6*cos(x*0.086+edge)
+		rim.append(_map(Vector2(x,y+edge*h)))
+	return rim
+
+
 func _zone(y: float, a: float, b: float, color: Color, mode: int) -> void:
-	if b <= a:
+	if b-a < 0.01:
 		return
 	var c := _field
-	c.draw_set_transform_matrix(_projection)
-	c.draw_rect(Rect2(a,y-43,b-a,86),Color(color,0.34))
+	var span := _map(Vector2(b,y)).x-_map(Vector2(a,y)).x
+	var mid := _map(Vector2((a+b)*0.5,y))
+	_glow(c,mid,Vector2(span,121),Color(color,0.43))
+	for edge in [-1,1]:
+		var rim := _rim(a,b,y,edge)
+		var axis: Vector2 = _projection.y*edge
+		for i in range(1,rim.size()):
+			var left := rim[i-1]
+			var right := rim[i]
+			var l := _map(Vector2(lerpf(a,b,float(i-1)/(rim.size()-1)),y))
+			var r := _map(Vector2(lerpf(a,b,float(i)/(rim.size()-1)),y))
+			var top := Color(color,0.51)
+			var inner := Color(color,0.23)
+			c.draw_polygon([left,right,r,l],[top,top,inner,inner])
+			c.draw_polygon([left,right,right+axis*9,left+axis*9],
+				[top,top,Color(color,0),Color(color,0)])
+		c.draw_polyline(rim,Color(color,0.35),6,true)
+		c.draw_polyline(rim,color.lightened(0.28),1.8,true)
+		for i in range(2,rim.size()-1,5):
+			var p := rim[i]
+			_gem(c,p,4,color.lightened(0.62))
+			_glow(c,p,Vector2(21,21),color)
 	if mode >= 2:
-		var x := a-35
+		# Short tapered cuts, leaving the rim and the centre glyphs unobstructed.
+		var step := 15.0 if mode == 3 else 24.0
+		var x := a+step*0.5
 		while x < b:
-			var left := maxf(x,a)
-			var right := minf(x+35,b)
-			var p := Vector2(left,y+43-86*(left-x)/35)
-			var q := Vector2(right,y+43-86*(right-x)/35)
-			c.draw_line(p,q,Color(color,0.59),3,true)
-			x += 13 if mode == 3 else 21
-	c.draw_rect(Rect2(a,y-43,b-a,86),Color(color,0.94),false,1.7,true)
-	c.draw_set_transform(Vector2.ZERO)
+			var p := _map(Vector2(x,y))
+			var half := minf(15,minf(x-a,b-x))
+			var d := Vector2(half+4,-half*2.2)
+			c.draw_polygon([p-d,p+Vector2(2,0),p+d,p-Vector2(2,0)],
+				[Color(color,0.1),color,Color(color,0.1),color])
+			x += step
+	var marker := _map(Vector2(a,y))
+	_glow(c,marker,Vector2(25,133),Color(color,0.86))
+	c.draw_line(marker-Vector2(-7,42),marker+Vector2(-7,42),color.lightened(0.52),1.7,true)
+	for offset in [-31,0,31]:
+		_gem(c,marker+Vector2(-0.17,1)*offset,6,color.lightened(0.58))
 	if b-a >= 47:
 		var label: String = ["即时","2s","4s","×"][mode]
-		_label(_map(Vector2((a+b)*0.5,y+34)),label,color.lightened(0.48))
+		_label(_map(Vector2((a+b)*0.5,y+33)),label,color.lightened(0.48))
 
 
 func _flag(x: float, y: float, tint: Color) -> void:
@@ -689,7 +642,7 @@ func _transfer(lane: int, count: int, preview: bool) -> void:
 	var a := _map(Vector2(x,C.LANE_Y[1-lane]))
 	var b := _map(Vector2(x,C.LANE_Y[lane]))
 	_dashes(a,b,GOLD if preview else SEA)
-	var p := a.lerp(b,0.5)+Vector2(-78 if lane == 0 else 78,0)
+	var p := a.lerp(b,0.5)+Vector2(-93 if lane == 0 else 93,0)
 	_field.draw_circle(p,19,INK,true,-1,true)
 	_field.draw_circle(p,19,GOLD if preview else SEA,false,2,true)
 	_label(p,str(count),Color.WHITE)

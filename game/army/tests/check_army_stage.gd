@@ -189,9 +189,17 @@ func _recycle() -> void:
 	var b := Battle.new()
 	stage.bind(b)
 	stage.set_overlay({})
+	var saw_damage := false
 	for i in C.WINDOW:
 		stage.consume_events(b.step())
 		stage.tick_visual(C.STEP,false)
+		if not saw_damage and b.d.camp_hp > 0 and b.d.camp_hp < C.CAMP_HP*0.25:
+			saw_damage = true
+			var damage := await _frame()
+			_save("camp-damage",damage)
+			stage.tick_visual(1.5,true)
+			var paused := await _frame()
+			check(paused.get_data() == damage.get_data(),"damage smoke freezes")
 		if i == 242:
 			var live := await _frame()
 			_save("live-battle",live)
@@ -214,6 +222,7 @@ func _recycle() -> void:
 			check(live.get_data() == shown.get_data(),"bars shown by default")
 		if b.d.result != "":
 			break
+	check(saw_damage,"critical health before breach")
 	check(b.d.result == Battle.VICTORY_BREACH,"unmodified two-slot breach")
 	var active := stage._fx.pool.filter(func(f): return f.end > stage._fx.clock and f.type == "return")
 	check(active.size() > 0 and active.size() == b.battle_summary().recycle.eligible,"one light per eligible survivor")

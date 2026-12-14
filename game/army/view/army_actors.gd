@@ -14,6 +14,7 @@ const HALO := preload("res://art/halo.svg")
 const SHADOW := preload("res://art/shadow.svg")
 const ICE := Color("a7ecff")
 const INK := Color("101427")
+const BODY_SCALE := 1.17
 const HEIGHT := {"skeleton":56, "bone_thrall":36, "bone_guard":48, "wolf":35,
 	"archer":56, "armored":68, "spider":42}
 
@@ -29,20 +30,22 @@ func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int
 	var phase: float = time * (16 if u.kind == "wolf" else 11) + u.uid * 1.7
 	var walk := float(moving and u.root_until <= tick)
 	var step := sin(phase) * walk
-	var bob := -absf(step) * 2.5 + sin(time * 3.1 + u.uid) * 0.8
-	var height: int = HEIGHT[u.kind]
+	var bob := -absf(step) * 3.2 + sin(time * 3.1 + u.uid) * 1.1
+	var height: float = HEIGHT[u.kind]*BODY_SCALE
 	var aura := Color("ff3a48") if enemy else Color("25efc4")
 	if thrall or fused:
 		aura = ICE
-	c.draw_texture_rect(SHADOW, Rect2(feet - Vector2(32,10),Vector2(64,20)),false)
-	c.draw_texture_rect(HALO, Rect2(feet - Vector2(43,22),Vector2(86,37)),false,Color(aura,0.56))
+	var shadow := Vector2(36,12) if not thrall else Vector2(23,8)
+	c.draw_texture_rect(SHADOW, Rect2(feet-shadow,shadow*2),false)
+	c.draw_texture_rect(SHADOW, Rect2(feet-shadow*0.76,shadow*1.52),false)
+	c.draw_texture_rect(HALO, Rect2(feet - Vector2(48,25),Vector2(96,42)),false,Color(aura,0.57))
 	if enemy:
 		# Barb-shaped bases read as attackers even at zero saturation.
 		for i in 2:
 			var p := feet + Vector2(14*i-23,1)
 			c.draw_polyline([p+Vector2(9,-5),p,p+Vector2(9,5)],Color("ff705e"),2,true)
 	elif fused:
-		c.draw_set_transform(feet,0,Vector2(1,0.34))
+		c.draw_set_transform(feet,0,Vector2(1,0.34)*BODY_SCALE)
 		c.draw_arc(Vector2.ZERO,27,0,TAU,48,ICE,2.5,true)
 		for i in 14:
 			var v := Vector2.from_angle(i*TAU/14+time*0.55)
@@ -51,7 +54,11 @@ func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int
 		c.draw_set_transform(feet,0,Vector2(1,0.32))
 		c.draw_arc(Vector2.ZERO,18,0,TAU,40,aura,2,true)
 	var facing := -1.0 if enemy else 1.0
-	var origin := feet + Vector2((attack*5-hurt*3)*facing,bob)
+	# A quick contact beat followed by the smaller opposite recoil.
+	var reach := attack*(1.0+0.55*sin(attack*PI))
+	var recoil := hurt*sin((1-hurt)*TAU+0.7)
+	var origin := feet + Vector2((reach*7-recoil*7)*facing,bob-absf(recoil)*2)
+	var stretch := Vector2(1.0+reach*0.055-recoil*0.07,1.0-reach*0.045+recoil*0.045)
 	var tint := Color(1+hurt*1.6,1+hurt*1.4,1+hurt*1.3)
 	var scale := height / 95.0
 	if thrall:
@@ -59,20 +66,20 @@ func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int
 		c.draw_set_transform(Vector2.ZERO)
 		c.draw_texture_rect(HALO,Rect2(feet-Vector2(27,49),Vector2(54,60)),false,Color(ICE,0.65))
 	if u.kind == "spider":
-		c.draw_set_transform(origin,-attack*0.15,Vector2.ONE*0.53)
+		c.draw_set_transform(origin,-reach*0.15+recoil*0.12,stretch*0.53*BODY_SCALE)
 		_spider(step, fused, tint)
 	elif u.kind == "wolf":
-		c.draw_set_transform(origin,-attack*0.11,Vector2(-0.56,0.56))
+		c.draw_set_transform(origin,-reach*0.16+recoil*0.12,Vector2(-0.56,0.56)*stretch*BODY_SCALE)
 		for i in 4:
 			var x := (-28 if i < 2 else 19) + 9*(i%2)
 			c.draw_texture_rect(PAW,Rect2(x + step*(9 if i%2 else -9)-11,-37,22,39),false,tint)
 		c.draw_texture_rect(WOLF,Rect2(-72,-81,144,84),false,tint)
 	else:
-		c.draw_set_transform(origin,facing*(attack*0.13-hurt*0.07),Vector2(facing,1)*scale)
+		c.draw_set_transform(origin,facing*(reach*0.17-recoil*0.15),Vector2(facing,1)*scale*stretch)
 		_walker(u.kind,step,attack,fused,tint)
 	c.draw_set_transform(Vector2.ZERO)
 	if u.root_until > tick:
-		c.draw_texture_rect(WEB,Rect2(feet-Vector2(34,54),Vector2(68,63)),false)
+		c.draw_texture_rect(WEB,Rect2(feet-Vector2(38,62),Vector2(76,72)),false)
 	elif u.slow_until > tick:
 		c.draw_texture_rect(WEB,Rect2(feet-Vector2(26,13),Vector2(52,22)),false,Color(ICE,0.75))
 	if not enemy and u.stable_ticks_left <= 0 and u.decay_rate_per_sec > 0:
@@ -153,17 +160,26 @@ func _spider(step: float, fused: bool, tint: Color) -> void:
 
 
 func _bar(p: Vector2, u: Dictionary) -> void:
-	var width := 26.0 if u.is_summoned_minion else 38.0
+	var width := 28.0 if u.is_summoned_minion else 42.0
 	var x := roundf(p.x-width/2)
 	var y := roundf(p.y)
 	var cap: float = width*u.current_max_hp/u.initial_max_hp
 	var hp: float = width*u.hp/u.initial_max_hp
-	c.draw_rect(Rect2(x-1,y-1,width+2,7),Color("091525"))
-	c.draw_rect(Rect2(x,y,cap,5),Color("552739") if u.enemy else Color("12504e"))
-	c.draw_rect(Rect2(x,y,hp,5),Color("ff7060") if u.enemy else Color("57f5c6"))
+	var start := Vector2(x,y+2.5)
+	var tint := Color("ff705c") if u.enemy else Color("49f2be")
+	capsule(c,start,width,8,Color("091525"))
+	capsule(c,start,width,5,Color("552739") if u.enemy else Color("12504e"))
+	capsule(c,start,hp,5,tint)
+	c.draw_line(start+Vector2(0,-1),start+Vector2(hp,-1),tint.lightened(0.43),1,true)
 	if cap < width:
-		c.draw_rect(Rect2(x+cap,y,width-cap,5),Color("543967"))
+		capsule(c,start+Vector2(cap,0),width-cap,5,Color("59376e"))
 		var edge := cap
 		while edge < width:
 			c.draw_line(Vector2(x+edge,y+5),Vector2(x+minf(edge+3,width),y),Color("b088cc"),1.2,true)
-			edge += 4
+			edge += 5
+
+
+static func capsule(cvs: Node2D, p: Vector2, width: float, h: float, color: Color) -> void:
+	cvs.draw_line(p,p+Vector2(width,0),color,h,true)
+	cvs.draw_circle(p,h/2,color,true,-1,true)
+	cvs.draw_circle(p+Vector2(width,0),h/2,color,true,-1,true)

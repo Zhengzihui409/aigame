@@ -1,0 +1,297 @@
+extends RefCounted
+## All scenery is painted once per resize on a retained canvas. The seed is local
+## to the artwork so decorations neither drift on pause nor affect battle rolls.
+const SKY := preload("res://art/valley.svg")
+const GLOW := preload("res://art/halo.svg")
+const C = preload("res://army/data/config.gd")
+var c: Node2D
+var rng := RandomNumberGenerator.new()
+
+
+func paint(canvas: Node2D, projection: Transform2D, width: float) -> void:
+	c = canvas
+	rng.seed = 4761
+	var sky_width := maxf(width,1920)
+	c.draw_texture_rect(SKY,Rect2((width-sky_width)/2,-51,sky_width,756),false)
+	_light(Vector2(width*0.43,164),Vector2(1050,255),Color("85bbc765"))
+	# Lower silhouettes are drawn over the stream and behind the near bank.
+	c.draw_set_transform_matrix(projection)
+	_horizon()
+	_stream()
+	_track(C.LANE_Y[0])
+	_track(C.LANE_Y[1])
+	_bridge()
+	for y in C.LANE_Y:
+		_light(Vector2(124,y),Vector2(447,190),Color("ff9e3e7b"))
+		_light(Vector2(835,y),Vector2(350,182),Color("e627484d"))
+		_light(Vector2(375,y),Vector2(516,126),Color("b2edff2b"))
+	_foreground()
+	c.draw_set_transform(Vector2.ZERO)
+
+
+func _light(p: Vector2, size: Vector2, color: Color) -> void:
+	c.draw_texture_rect(GLOW,Rect2(p-size/2,size),false,color)
+
+
+func _band(a: Vector2, b: Vector2, height: float, top: Color, bottom: Color) -> void:
+	var d := Vector2(0,height)
+	c.draw_polygon([a,b,b+d,a+d],[top,top,bottom,bottom])
+
+
+func _pine(base: Vector2, height: float, color: Color) -> void:
+	var lean := rng.randf_range(-0.14,0.14)
+	var tip := base+Vector2(lean,-1)*height
+	c.draw_line(base,tip.lerp(base,0.42),color,height*0.049,true)
+	for j in 4:
+		var crown := tip.lerp(base,0.14*j)
+		var foot := crown+Vector2(-lean*0.27,1)*height*0.35
+		var w := height*(0.087+j*0.027)
+		var profile := PackedVector2Array([crown,foot+Vector2(w*0.48,-w*0.84),
+			foot+Vector2(w*0.77,-w*0.44),foot+Vector2(w*0.6,-w*0.46),
+			foot+Vector2(w,0),foot+Vector2(w*0.45,-w*0.15),foot+Vector2(0,w*0.11),
+			foot+Vector2(-w*0.4,-w*0.25),foot+Vector2(-w,w*0.04),
+			foot+Vector2(-w*0.43,-w*0.74)])
+		c.draw_colored_polygon(profile,color)
+		if height > 75:
+			c.draw_polyline([profile[-2],profile[-1],profile[0]],color.lightened(0.09),1.15,true)
+
+
+func _horizon() -> void:
+	for layer in 3:
+		var color: Color = [Color("49658a"),Color("264460"),Color("102b42")][layer]
+		var prev := Vector2(-150,185)
+		for i in range(-6,48):
+			var x := i*25.0
+			var y := 166+layer*10+sin(x*0.013+layer*2)*11+sin(x*0.037)*5
+			var point := Vector2(x,y)
+			if point.x > prev.x:
+				_band(prev,point,80,color,Color("112938"))
+			prev = point
+			var height := rng.randf_range(11,54)*(1.0+0.6*cos(x*0.018))
+			if absf(x-226) > 64:
+				_pine(point+Vector2(0,9),height,color)
+		if layer != 2:
+			_light(Vector2(480,181),Vector2(1440,125),Color("92e6ea5e"))
+	# Dark pine boughs frame the moonlit clearing.
+	for x in [-35,12,60,866,931,995,1060]:
+		_pine(Vector2(x,212),rng.randf_range(108,202),Color("0c2136"))
+	for i in 13:
+		var x := rng.randf_range(100,900)
+		_light(Vector2(x,184),Vector2(175,45),Color("79ecc338"))
+	# Backlit canopy at the two ends of the valley.
+	for side in [-1,1]:
+		for j in 10:
+			var p := Vector2(500+side*(565-j*16),72-j*6)
+			for i in 5:
+				var leaf := p+Vector2.from_angle(i*1.75)*rng.randf_range(13,32)
+				c.draw_circle(leaf,24-j*1.0,Color("0c2436"),true,-1,true)
+				c.draw_circle(leaf-Vector2(0,10),23-j*1.0,Color("091b2e"),true,-1,true)
+			if j%3 == 1:
+				_vine(p+Vector2(2,32))
+
+
+func _stream() -> void:
+	_band(Vector2(-130,298),Vector2(1150,298),107,Color("0d2039"),Color("477a92"))
+	for i in 80:
+		var x := rng.randf_range(45,950)
+		var y := 333+8*cos(x*0.042)
+		_pine(Vector2(x,y),rng.randf_range(18,48),Color("183448"))
+	for j in 6:
+		_light(Vector2(j*167+78,334),Vector2(380,80),Color("7acbdd87"))
+	_band(Vector2(-130,340),Vector2(1150,340),76,Color("367186"),Color("10334c"))
+	for j in 110:
+		var p := Vector2(rng.randf_range(70,923),rng.randf_range(342,392))
+		c.draw_line(p,p+Vector2(rng.randf_range(5,45),-1),Color("95ebdf52"),rng.randf_range(0.6,2),true)
+	for x in [145,372,645,841]:
+		var p := Vector2(x,382)
+		for j in 6:
+			_rock(p+Vector2(rng.randf_range(-47,47),rng.randf_range(-7,6)),
+				rng.randf_range(12,31),Color("193b4d"))
+		# Broken, ivy-covered stone markers.
+		var top := p-Vector2(0,rng.randf_range(36,57))
+		c.draw_colored_polygon([p-Vector2(13,0),top-Vector2(7,0),top+Vector2(8,5),
+			p+Vector2(9,0)],Color("10293a"))
+		c.draw_line(top-Vector2(7,0),top+Vector2(8,5),Color("64939a"),2,true)
+		c.draw_line(top+Vector2(1,11),top+Vector2(0,24),Color("55abaa"),2,true)
+		_tuft(p,22,Color("21594e"))
+	for x in [107,305,414,611,767,902]:
+		_pine(Vector2(x,402),rng.randf_range(45,81),Color("0b2536"))
+		_pine(Vector2(x+18,399),rng.randf_range(36,58),Color("113649"))
+	for i in 28:
+		var p := Vector2(rng.randf_range(35,965),rng.randf_range(387,395))
+		for j in 3:
+			var d := Vector2(rng.randf_range(-8,8),rng.randf_range(-26,-13))
+			c.draw_line(p,p+d,Color("183a3f"),1.5,true)
+			c.draw_line(p+d*0.84,p+d*1.13,Color("854c41"),3.5,true)
+			c.draw_circle(p+d*1.14,1.2,Color("f1c581"))
+
+
+func _edge(x: float, y: float, side: int) -> float:
+	return y+side*(49+3.7*sin(x*0.033+y)+2.1*cos(x*0.086+side)+1.2*sin(x*0.19))
+
+
+func _track(y: float) -> void:
+	# The worn path has a smooth crown, a softly bevelled edge and alternating
+	# cool slate and warm soil. No grid or repeated paving pattern.
+	_band(Vector2(-140,y-42),Vector2(1140,y-42),41,Color("655960"),Color("a28370"))
+	_band(Vector2(-140,y-1),Vector2(1140,y-1),43,Color("a28370"),Color("745f60"))
+	for i in range(-12,95):
+		var x := i*12.0
+		for side in [-1,1]:
+			var a := Vector2(x,_edge(x,y,side))
+			var b := Vector2(x+12,_edge(x+12,y,side))
+			var d := Vector2(0,side)
+			if side > 0:
+				_band(a,b,22,Color("1b2f32"),Color("0a2132"))
+				_band(a+d*21,b+d*21,15,Color("0a2132"),Color("0a213200"))
+			_band(a-d*11,b-d*11,side*13,Color("705d61"),Color("444348"))
+			_band(a-d*11,b-d*11,-side*13,Color("705d61"),Color("705d6100"))
+			_band(a-d*2,b-d*2,side*12,Color("4e8259"),Color("15504b"))
+			if rng.randf() < 0.54:
+				_rock(a+d*5,rng.randf_range(5,15),Color("345358"))
+			_tuft(a+d*6,rng.randf_range(5,14),Color("408456").lerp(Color("176254"),rng.randf()))
+			if rng.randf() < 0.14:
+				_sprig(a+d*4,side)
+			if side > 0 and rng.randf() < 0.18:
+				_vine(a+d*6)
+	for i in 33:
+		var p := Vector2(rng.randf_range(-50,1050),y+rng.randf_range(-21,21))
+		_light(p,Vector2(rng.randf_range(91,280),rng.randf_range(23,82)),
+			Color("3654866b") if i%3 else Color("ffb67845"))
+	for i in 76:
+		var p := Vector2(rng.randf_range(-45,1050),y+rng.randf_range(-36,36))
+		var tone := Color("6a636a").lerp(Color("ae9279"),rng.randf())
+		_rock(p,rng.randf_range(4,16),tone,0.42)
+	for i in 135:
+		var a := Vector2(rng.randf_range(-30,1030),y+rng.randf_range(-36,36))
+		c.draw_line(a,a+Vector2(rng.randf_range(1,9),-0.75),
+			Color("ffd68e68") if i%2 else Color("352b414a"),1.35,true)
+	for x in [168,273,397,593,719,888]:
+		var side := -1 if (x+int(y))%3 else 1
+		var point := Vector2(x,_edge(x,y,side))
+		_mushroom(point,9.5)
+		_mushroom(point+Vector2(9,3),6)
+
+
+func _mushroom(p: Vector2, size: float) -> void:
+	var cap := p-Vector2(0,size*0.65)
+	c.draw_line(p,cap,Color("ffdda2"),size*0.32,true)
+	c.draw_arc(cap,size*0.4,PI,TAU,12,Color("cc5637"),size*0.69,true)
+	c.draw_arc(cap,size*0.68,PI,PI*1.82,12,Color("ffa452"),size*0.12,true)
+	c.draw_circle(cap-Vector2(0.15,0.41)*size,size*0.12,Color("fff1a1"),true,-1,true)
+
+
+func _rock(base: Vector2, size: float, color: Color, flat := 1.0) -> void:
+	var pts := PackedVector2Array()
+	for i in 8:
+		var v := Vector2.from_angle(i*PI/4+0.14)
+		v.y = (v.y-0.67)*0.51*flat
+		pts.append(base+v*size*rng.randf_range(0.82,1.12))
+	c.draw_colored_polygon(pts,color.darkened(0.37))
+	var face := PackedVector2Array([pts[0],pts[1]-Vector2(0,size*flat*0.17),pts[3]-Vector2(0,size*flat*0.17),
+		pts[4],pts[5],pts[6],pts[7]])
+	c.draw_colored_polygon(face,color)
+	c.draw_polyline([pts[4],pts[5],pts[6],pts[7]],color.lightened(0.25),1.2,true)
+
+
+func _tuft(p: Vector2, scale: float, color: Color) -> void:
+	var blades := PackedVector2Array([p+Vector2(-scale*0.78,0)])
+	for j in 5:
+		var dir := Vector2.from_angle(-2.56+j*0.49)*scale*rng.randf_range(0.65,1.23)
+		blades.append(p+dir)
+		if j < 4:
+			blades.append(p+Vector2.from_angle(-2.315+j*0.49)*scale*0.34)
+	blades.append(p+Vector2(scale*0.78,0))
+	c.draw_colored_polygon(blades,color)
+	c.draw_line(blades[3],p,color.lightened(0.21),1.3,true)
+
+
+func _vine(p: Vector2) -> void:
+	for i in rng.randi_range(3,7):
+		var q := p+Vector2(sin(i*1.4)*2,4)
+		c.draw_line(p,q,Color("143d38"),1.5,true)
+		var end := q+Vector2(5 if i%2 else -5,3)
+		c.draw_line(q,end,Color("2e7557"),3,true)
+		p = q
+
+
+func _sprig(p: Vector2, side: int) -> void:
+	var warm := rng.randf() < 0.47
+	var tint := Color("ffd583") if warm else Color("69ffe1")
+	_light(p,Vector2(34,28),Color(tint,0.44))
+	for j in 3:
+		var tip := p+Vector2((j-1)*5,rng.randf_range(-12,-4)+side)
+		c.draw_line(p,tip,Color("23493e"),1.6,true)
+		c.draw_circle(tip,1.85,tint,true,-1,true)
+		c.draw_circle(tip-Vector2(0.4,0.4),0.9,Color("ffffcf"),true,-1,true)
+
+
+func _bridge() -> void:
+	# Mortared piers support a bowed timber deck. Approach torches use the
+	# same world anchors as the stage's animated flame layer.
+	for side in [-1,1]:
+		var stone := Vector2(500+side*60,349)
+		for i in 18:
+			var a := PI*i/18
+			var b := PI*(i+1)/18
+			var u := Vector2(side*(20-16*sin(a)),-62*cos(a))
+			var v := Vector2(side*(20-16*sin(b)),-62*cos(b))
+			var inset := Vector2(side*21,0)
+			c.draw_colored_polygon([stone+u,stone+v,stone+v-inset,stone+u-inset],Color("334552"))
+			c.draw_line(stone+u,stone+u-inset,Color("182438"),2,true)
+			c.draw_line(stone+u,stone+v,Color("84918a"),1.2,true)
+	c.draw_rect(Rect2(445,284,110,136),Color("312435"))
+	for j in 11:
+		var p := Vector2(449+rng.randf_range(-3,2),284+j*12)
+		var wood := Color("875543").lerp(Color("bb8753"),rng.randf())
+		_band(p,p+Vector2(102,0),10.5,wood,wood.darkened(0.29))
+		c.draw_line(p,p+Vector2(102,0),Color("f1c084"),1.3,true)
+		for k in 3:
+			var a := p+Vector2(rng.randf_range(4,71),rng.randf_range(3,9))
+			c.draw_line(a,a+Vector2(rng.randf_range(6,29),-0.8),Color("4c302993"),1,true)
+		for side in [5,96]:
+			c.draw_circle(p+Vector2(side,5),1.6,Color("402a30"))
+	for x in [443,556]:
+		for j in 3:
+			var a := Vector2(x,278+37*j)
+			var b := a+Vector2(0,37)
+			var mid := a.lerp(b,0.5)+Vector2(-5,2)
+			c.draw_polyline([a,mid,b],Color("302533"),7,true)
+			c.draw_polyline([a,mid,b],Color("d59d61"),3,true)
+			c.draw_rect(Rect2(a-Vector2(4,4),Vector2(8,22)),Color("593932"))
+			c.draw_circle(a,5,Color("d5aa71"))
+		for y in [293,404]:
+			var p := Vector2(x,y)
+			for i in 3:
+				var d := Vector2(10+i%2,3)
+				var q := p-Vector2(0,i*8)
+				_band(q-d,q+Vector2(d.x,-3),7,Color("708383"),Color("374458"))
+			c.draw_rect(Rect2(p-Vector2(12,24),Vector2(24,6)),Color("30283b"))
+			c.draw_rect(Rect2(p-Vector2(10,27),Vector2(20,4)),Color("ffc070"))
+			_light(p,Vector2(103,83),Color("ff933482"))
+	_light(Vector2(500,341),Vector2(158,105),Color("ffe4af48"))
+
+
+func _foreground() -> void:
+	_band(Vector2(-150,512),Vector2(1160,512),126,Color("122a38"),Color("061423"))
+	c.draw_rect(Rect2(-150,637,1320,180),Color("061423"))
+	for row in 3:
+		for i in range(-5,63):
+			var x := i*18.0
+			var y := 563.0+row*46+13*sin(x*0.022+row)+7*cos(x*0.051)
+			var p := Vector2(x,y)
+			var tone: Color = [Color("164347"),Color("0e2e35"),Color("091e2c")][row]
+			c.draw_circle(p,rng.randf_range(18,33),tone.darkened(0.18),true,-1,true)
+			for k in 4:
+				var leaf := Vector2.from_angle(-2.6+0.65*k)*rng.randf_range(22,44)
+				var left := leaf.orthogonal()*0.23
+				var mid := p+leaf*0.56
+				c.draw_colored_polygon([p,mid-left,p+leaf,mid+left],
+					tone.lightened(rng.randf_range(0,0.055)))
+				c.draw_line(p,mid+leaf*0.26,tone.darkened(0.17),1.4,true)
+			if rng.randf() < 0.32:
+				_rock(p+Vector2(7,5),rng.randf_range(9,31),tone)
+			if i%12 == 0 and row == 0:
+				_sprig(p-Vector2(5,17),1)
+	_band(Vector2(-150,514),Vector2(1160,514),167,Color("06102200"),Color("061022"))
+	c.draw_rect(Rect2(-150,681,1320,170),Color("061022"))
