@@ -38,6 +38,10 @@ func run() -> void:
 	for width in [1280,1600]:
 		night.hud.configure(width, night.sim)
 		night._action("start")
+		var before_guide := night.sim.snapshot()
+		tap("tab:book")
+		check(night.hud.camp.tab=="book" and night.sim.snapshot()==before_guide,"read guide without using cards")
+		tap("tab:forge")
 		tap("confirm")
 		tap("begin")
 		var sim := night.sim
@@ -50,6 +54,13 @@ func run() -> void:
 		tap("east_raid")
 		tap("begin")
 		check(sim.arrivals.size()==44 and sim.offer_side==1,"44 enemies, east")
+		tap("pause")
+		var frozen := sim.snapshot()
+		tap("book")
+		check(night.hud.show_book and sim.paused, "guide stays paused")
+		tap("close_book")
+		check(not night.hud.show_book and sim.snapshot()==frozen, "guide doesn't advance battle")
+		tap("resume")
 		for order in ORDERS:
 			advance(order[0])
 			night._drop(order[1],order[2],order[3])

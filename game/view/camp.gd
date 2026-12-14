@@ -86,12 +86,13 @@ func _bar() -> void:
 	_ui._secondary("home","保存返回")
 	for i in PAGES.size():
 		var name: String = "tab:"+str(PAGES[i])
+		var label: String = Chronicle.TRIAL_TITLE if PAGES[i]=="book" and not _s.is_campaign else PAGE_NAMES[i]
 		if PAGES[i] == tab:
 			var r: Rect2 = _ui.boxes[name]
 			_ui._plate(r,Color("#17393e"),SEA)
-			_ui._words(PAGE_NAMES[i],r.get_center().x,52,23,SEA,_ui.FACE)
+			_ui._words(label,r.get_center().x,52,23,SEA,_ui.FACE)
 		else:
-			_ui._secondary(name,PAGE_NAMES[i],22,PAGES[i]!="forge" or _s.can_fuse())
+			_ui._secondary(name,label,22,PAGES[i]!="forge" or _s.can_fuse())
 	_ui._words("金币 %d"%_s.gold,279,51,21,GOLD)
 	_ui._primary("begin","开始守夜" if tab=="scout" else "前往侦察",25)
 

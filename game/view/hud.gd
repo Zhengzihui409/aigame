@@ -515,7 +515,7 @@ func _pause_panel() -> void:
 	_words("确认重开" if confirm_restart else "重开全局",-131,322,26,RED if confirm_restart else BONE,FACE)
 	_primary("resume","继续",27)
 	_secondary("home","保存并返回")
-	_secondary("book","查看遗物")
+	_secondary("book","查看遗物" if model.is_campaign else camp.book.TRIAL_TITLE)
 
 func _finish() -> void:
 	var won := model.phase == Watch.Phase.WON

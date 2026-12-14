@@ -17,6 +17,13 @@ const RUNE := {
 	"bounty":preload("res://art/relics/bounty.svg"), "hourglass":preload("res://art/relics/hourglass.svg")
 }
 const NIGHTS := ["初火","织魂","请君入城","异变","无冕之夜"]
+const TRIAL_TITLE := "试炼指南"
+const TRIAL_STEPS := [
+	[Cards.TOWER,Cards.SPIDER,"蛛网箭塔 · 命中减速","把蜘蛛拖到箭塔上，确认合成"],
+	[Cards.SPIDER,Cards.TOWER,"移动蜘蛛 · 边走边射","把箭塔拖到蜘蛛上，确认合成"],
+	[Cards.SPIDER,"","首夜邀敌 · 提取能力","邀请织蛛群，守住后选「提取能力」得蛛囊"],
+	[Cards.GUARD,Cards.SPIDER,"次夜整备 · 改造驻军","选驻城的普通守卫作主体，蛛囊作副材"]
+]
 const TIPS := [
 	"守住三波，取得完整蜘蛛，下一夜可合成",
 	"用箭塔和蜘蛛试配。交换主次会改变结果",
@@ -27,22 +34,28 @@ const TIPS := [
 
 func draw(ui, s: Watch, compact: bool) -> void:
 	var top := 43 if compact else 129
-	var title := s.lord_name() if s.is_campaign else "双夜试炼"
+	var title := s.lord_name() if s.is_campaign else TRIAL_TITLE
 	ui._words(title,-441,top,30,GOLD,ui.FACE)
 	ui._words("种子 %d"%s.run_seed,434,top,22,SOFT)
 	ui._words("第 %d / %d 夜    ·    %s"%[s.night,s.night_limit(),NIGHTS[s.night-1] if s.is_campaign else "雾谷"],0,top,24,TEXT,ui.FACE)
 	ui._rule(top+36,345)
-	var gift := "每夜首次击退重甲时，回复 2 点灵力" if s.is_campaign else "自由合成、指定城门邀敌，体验一次战后改造"
+	var gift := "每夜首次击退重甲时，回复 2 点灵力" if s.is_campaign else "战前进入缝魂工坊，先选主体，再选副材"
 	ui._words(gift,0,top+74,23,ICE)
 	var acquired := PackedStringArray()
 	for kind in s.acquired_cards():
 		acquired.append(Cards.NAMES[kind])
 	var deck_line := "尚未选取战后卡牌" if acquired.is_empty() else "战后获得    "+"   ·   ".join(acquired)
-	ui._fit(deck_line if s.is_campaign else "试炼不提供远征遗物",0,top+114,21,1030,SOFT)
+	ui._fit(deck_line if s.is_campaign else "点「交换」比较两种结果，确认后才消耗卡牌",0,top+114,21,1030,SOFT)
 	for i in 4:
 		var c := Vector2(-283 if i%2==0 else 283,top+212+135*(i/2))
 		var r := Rect2(c-Vector2(270,60),Vector2(540,120))
-		if i<s.relics.size():
+		if not s.is_campaign:
+			var step: Array = TRIAL_STEPS[i]
+			ui._plate(r,PANEL,GREY)
+			Mark.portrait(ui,step[0],step[1],c+Vector2(-206,0),79)
+			ui._words(step[2],c.x+43,c.y-24,23,GOLD,ui.FACE)
+			ui._fit(step[3],c.x+43,c.y+19,20,407,TEXT)
+		elif i<s.relics.size():
 			var key := s.relics[i]
 			var row := s.relic_info(key)
 			ui._plate(r,PANEL,GREY)
@@ -56,8 +69,10 @@ func draw(ui, s: Watch, compact: bool) -> void:
 			ui._fit(row.effect,c.x+43,c.y+19,20,407,TEXT)
 		else:
 			ui._plate(r,Color("#091423d3"),Color("#324660"))
-			ui._words("第 %d 夜后取得遗物"%(i+1) if s.is_campaign else "试炼无遗物",c.x,c.y,20,SOFT)
-	var help: String = TIPS[s.night-1] if s.is_campaign else "驻城单位保留至次夜，建筑受损后到修复调防处理"
+			ui._words("第 %d 夜后取得遗物"%(i+1),c.x,c.y,20,SOFT)
+	var help: String = TIPS[s.night-1] if s.is_campaign else "合成与邀敌要在开战前完成，成品不能再次合成"
+	if compact and not s.is_campaign:
+		help = "战斗中可以暂停出牌，返回战场后仍保持暂停"
 	ui._fit(help,0,top+457,22,1090,TEXT)
 
 func guidance(ui, s: Watch) -> void:
