@@ -6,6 +6,7 @@ with the simulation and check the outcome. Never select a connected phone.
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 import re
 import struct
@@ -38,7 +39,10 @@ class Device:
             raise RuntimeError("Install the expected version first")
         self.width = width
         self.version = version
-        self.out = BASE / "build" / ("avd-v" + version[:-2]) / label
+        series = os.environ.get("AIGAME_QA_SERIES", "v" + version[:-2])
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+", series):
+            raise ValueError("Invalid QA series name")
+        self.out = BASE / "build" / ("avd-" + series) / label
         self.out.mkdir(parents=True, exist_ok=True)
         self.pid = ""
         self.attempt = 0

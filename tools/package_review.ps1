@@ -1,7 +1,8 @@
 # Create a self-contained Windows preview from a committed revision.
 # The game checkout is left untouched. Run separately from ADB tests.
 param(
-    [string]$Revision = 'HEAD'
+    [string]$Revision = 'HEAD',
+    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$Suffix = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +22,9 @@ Expand-Archive -LiteralPath "$stage\source.zip" -DestinationPath $stage
 $project = Join-Path $stage 'game'
 $version = [regex]::Match([IO.File]::ReadAllText("$project\project.godot"),'(?m)^config/version="([0-9.]+)"').Groups[1].Value
 if ($version -notmatch '^\d+\.\d+\.\d+$') {throw 'Version missing'}
-$file = Join-Path $out "Nightwatch-$version.exe"
+$name = "Nightwatch-$version"
+if ($Suffix) { $name += "-$Suffix" }
+$file = Join-Path $out "$name.exe"
 $preset = @'
 
 [preset.1]
