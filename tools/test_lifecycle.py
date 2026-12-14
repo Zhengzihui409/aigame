@@ -7,16 +7,13 @@ from avd_watch import Device, PACKAGE, adb
 
 def run():
     d = Device("0.5.0", "lifecycle")
-    if d.start():
-        d.tap(-170, 610)
-    d.click("input=seed ", 395, 608)
     fresh = r"prep seed=1785 cards=12 hand=\[0, 1, 2, 3, 4\] night=1 campaign=true"
-    d.click(fresh, 0, 610)
+    d.depart(fresh, d.start(), 1785)
     # On this Android runtime a single key can produce two back notifications.
     # Returning from camp must save and show the title, not also exit the app.
     d.match("title continue=true", lambda: adb("shell", "input", "keyevent", "BACK"))
     d.shot("camp-back")
-    d.click("restored phase=4 tick=0 ", 158, 610)
+    d.click("restored phase=4 tick=0 ", -d.width * .265, 299)
     start = r"forecast night=1 raid=-1 side=0 count=27\b"
     d.click(start, 480, 50)
     time.sleep(1.2)
@@ -46,10 +43,12 @@ def run():
 
     # Saving, opening the new-game picker and backing out preserves the run.
     d.click("title continue=true", -130, 442)
-    d.click("input=start ", -170, 610)
+    d.click("input=prepare ", -d.width * .265, 393)
+    d.click("input=journey ", 240, 630)
     d.shot("overwrite-confirm")
-    d.click("input=load ", 0, 515)
-    d.click(rf"restored phase=1 tick={now} fire=100 mana={mana} hand=\[0, 1, 2, 3, 4\]", 158, 610)
+    d.click("input=cancel_new ", -137, 417)
+    d.click("input=return ", -480, 65)
+    d.click(rf"restored phase=1 tick={now} fire=100 mana={mana} hand=\[0, 1, 2, 3, 4\]", -d.width * .265, 299)
     d.shot("restored")
     d.click(rf"input=restart tick={now} fire=100 paused=true", -130, 322)
     d.click(fresh, -130, 322)

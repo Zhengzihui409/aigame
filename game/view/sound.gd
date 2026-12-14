@@ -10,6 +10,8 @@ const HIT_PITCHES := [1.0, 0.94, 1.06, 0.98, 1.03]
 var _bank: Dictionary[String, AudioStreamWAV] = {}
 var _voices: Array[AudioStreamPlayer] = []
 var _last_ms: Dictionary = {}
+var _music := AudioStreamPlayer.new()
+var _music_level := 0.0
 var _muted := false
 var _paused := false
 var _hit_index := 0
@@ -17,6 +19,7 @@ var _hit_index := 0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_music)
 	for i in VOICES:
 		var player := AudioStreamPlayer.new()
 		add_child(player)
@@ -25,14 +28,44 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_music.stop()
+	_music.stream = null
 	for player in _voices:
 		player.stream_paused = false
 		player.stop()
 		player.stream = null
 
 
+func start_music() -> void:
+	# A quiet eight-bar loop of low fifths and distant chimes.
+	var layers := []
+	var notes := [220.0,329.63,440.0,392.0,293.66,246.94,329.63,220.0]
+	for i in notes.size():
+		var at := i*3.0
+		var root: float = notes[i]/2
+		layers.append([at,3.0,root,root,.044])
+		layers.append([at,3.0,root*1.5,root*1.5,.025])
+		layers.append([at+.75,2.25,root*4,root*4,.034])
+		if i%2 == 0:
+			layers.append([at+1.5,1.5,root*6,root*6,.018])
+	var track := _render(layers)
+	track.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	track.loop_end = track.data.size()/2
+	_music.stream = track
+	_music.volume_linear = 0
+	_music.play()
+
+
+func set_levels(music: int, effects: int) -> void:
+	_music_level = music/100.0
+	_music.volume_linear = 0.0 if _muted else _music_level
+	for voice in _voices:
+		voice.volume_linear = effects/100.0
+
+
 func set_muted(value: bool) -> void:
 	_muted = value
+	_music.volume_linear = 0.0 if value else _music_level
 	if value:
 		for player in _voices:
 			player.stop()

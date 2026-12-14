@@ -75,6 +75,8 @@ func _run() -> void:
 	for width in [1280,1600]:
 		hud.configure(width,s)
 		if s.phase == Watch.Phase.READY:
+			_tap(hud.boxes.prepare.get_center())
+			_tap(hud.boxes.trial.get_center())
 			_tap(hud.boxes.start.get_center())
 		else:
 			night._action("restart")

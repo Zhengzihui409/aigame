@@ -178,6 +178,7 @@ func _run() -> void:
 		DirAccess.make_dir_recursive_absolute(shot_dir)
 		await process_frame
 		await _shot("landing")
+	button("prepare")
 	button("journey")
 	for row in planner.telemetry:
 		if failures>0:
@@ -207,6 +208,7 @@ func _run() -> void:
 		await _shot("ending")
 		button("advance")
 		check(night.sim.phase==Watch.Phase.READY,"final return")
+		button("prepare")
 		button("journey")
 		check(night.sim.night==1 and night.sim.gold==0 and night.sim.relics.is_empty(),"campaign restarts clean")
 	night.queue_free()

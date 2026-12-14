@@ -30,8 +30,10 @@ var last_breach := -100
 var view_size := Vector2.ZERO
 var reach_scale := 1.0
 var _last_probe := 0
-var _next_seed := 1214
-var _seed_index := 0
+const Settings = preload("res://data/settings.gd")
+var settings := Settings.new("")
+var _exit_until := 0
+var _rest_position := Vector2.ZERO
 var _last_alert := -100
 var store: RunStore
 var saved: Dictionary = {}
@@ -114,6 +116,9 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_layout)
 	# Test instances created by an external SceneTree do not touch the user's slot.
 	if get_tree().current_scene == self:
+		settings = Settings.new()
+		sound.start_music()
+		_apply_settings(false)
 		store = RunStore.new()
 		_read_continue()
 	_show_intro()
@@ -129,8 +134,8 @@ func _read_continue() -> void:
 		hud.note("存档不可用，原件已保留")
 	hud.resume_label = ""
 	if not saved.is_empty():
-		var step := "战前整备" if saved.phase == Watch.Phase.PREP else "守夜中  ·  %d 秒  ·  城火 %d" % [int(saved.tick)/Watch.HZ,saved.fire]
-		hud.resume_label = ("五夜远征" if saved.journey.enabled else "双夜试炼") + "  ·  第 %d 夜  ·  "%saved.night + ("战后结算" if saved.phase==Watch.Phase.WON else step)
+		var who := sim.lord_name() if saved.journey.enabled else "双夜试炼"
+		hud.resume_label = "第 %d / %d 夜  ·  %s  ·  城火 %d" % [saved.night,5 if saved.journey.enabled else 2,who,saved.fire]
 	hud.refresh(sim,speed,mute)
 	print("NIGHTWATCH title continue=",not saved.is_empty()," recovered=",store.recovered)
 
@@ -152,7 +157,8 @@ func _reset_display() -> void:
 	actors.clear()
 	sparks.clear()
 	bank = 0.0
-	speed = 1
+	speed = settings.values.speed if settings.values.remember_speed else 1
+	_shake(Vector2.ZERO)
 	arrows.clear()
 	last_pulse.fill(-100)
 	_skip_delta = true
@@ -175,9 +181,9 @@ func _enter_camp(suggest: bool) -> void:
 
 func _new_run(campaign: bool=false) -> void:
 	if campaign:
-		sim.campaign(_next_seed)
+		sim.campaign(hud.expedition.selected_seed)
 	else:
-		sim.prepare()
+		sim.prepare(hud.expedition.selected_seed)
 	_enter_camp(true)
 	_save()
 
@@ -194,8 +200,8 @@ func _load() -> void:
 		hud.refresh(sim,speed,mute)
 	print("NIGHTWATCH restored phase=",sim.phase," tick=",sim.tick," fire=",sim.fire," mana=",sim.mana," hand=",sim.hand)
 
-func _go_home() -> void:
-	if not _save():
+func _go_home(save_progress := true) -> void:
+	if save_progress and not _save():
 		return
 	_reset_display()
 	sim = Watch.new()
@@ -208,17 +214,20 @@ func _complete() -> void:
 	if store and not store.finish():
 		hud.note("未能保存结算")
 		return
-	_reset_display()
-	sim = Watch.new()
-	_go_home()
+	if sim.is_campaign:
+		hud.expedition.next_seed(sim.run_seed)
+	_go_home(false)
 
-func _cycle_seed() -> void:
-	_seed_index = (_seed_index + 1) % 4
-	if _seed_index < 3:
-		_next_seed = [1214,1785,6402][_seed_index]
-	else:
-		_next_seed = randi_range(10000,99999)
-	hud.next_seed = _next_seed
+func _apply_settings(persist := true) -> void:
+	mute = settings.values.muted
+	sound.set_muted(mute)
+	sound.set_levels(settings.values.music,settings.values.effects)
+	if persist and not settings.save():
+		hud.note("设置未能保存")
+
+func _shake(offset: Vector2) -> void:
+	position = _rest_position + offset * scale
+	hud.position = -offset
 
 func _fuse(base: int, material: int) -> void:
 	var result := sim.fuse(base,material)
@@ -237,8 +246,9 @@ func _layout() -> void:
 		return
 	var zoom := minf(bounds.y / 720.0, bounds.x / 1280.0)
 	view_size = bounds / zoom
-	position = bounds * .5 - Vector2(0,360) * zoom
+	_rest_position = bounds * .5 - Vector2(0,360) * zoom
 	scale = Vector2.ONE * zoom
+	_shake(Vector2.ZERO)
 	var span := minf(view_size.x,1920.0)
 	var old_scale := reach_scale
 	reach_scale = (span * .5 - 44.0) / Watch.REACH
@@ -286,6 +296,7 @@ func _notification(what: int) -> void:
 func _system_back(kind: String, now_ms: int) -> bool:
 	match kind:
 		"up","focus_out":
+			if kind=="focus_out": _exit_until = 0
 			if _back_held or kind=="up":
 				_back_block_until = now_ms + BACK_MERGE_MS
 			_back_held = false
@@ -302,16 +313,22 @@ func _system_back(kind: String, now_ms: int) -> bool:
 		_:
 			return false
 	_back_block_until = now_ms + BACK_MERGE_MS
-	if hud.show_book:
+	if hud.settings_panel.opened or hud.expedition.preparing:
+		_action("back")
+	elif hud.show_book:
 		_action("close_book")
-	elif sim.holding:
+	elif hud.held >= 0:
 		hud.cancel_pointer()
 	elif sim.phase == Watch.Phase.PLAY:
 		_pause(not sim.paused)
 	elif sim.phase != Watch.Phase.READY:
 		_go_home()
-	else:
+	elif now_ms < _exit_until:
 		get_tree().quit()
+	else:
+		_exit_until = now_ms+2000
+		hud.note("再按一次退出孤城")
+		hud.flash_time = 2.0
 	return true
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -321,6 +338,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if hud.settings_panel.opened or hud.expedition.preparing:
+			if event.keycode == KEY_ESCAPE:
+				_action("back")
+			elif event.keycode == KEY_SPACE and not hud.settings_panel.opened and not hud.expedition.confirming:
+				_action("journey" if hud.expedition.campaign else "start")
+			return
 		match event.keycode:
 			KEY_SPACE:
 				if hud.show_book:
@@ -336,7 +359,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				elif sim.phase == Watch.Phase.READY and not saved.is_empty():
 					_action("load")
 				elif sim.phase == Watch.Phase.READY:
-					_action("journey")
+					_action("prepare")
 				elif sim.phase == Watch.Phase.LOST:
 					_action("restart")
 				else:
@@ -356,10 +379,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_M: _action("sound")
 
 func _select(id: int) -> void:
-	sim.holding = id >= 0
+	sim.holding = id >= 0 and settings.values.auto_pause
 	if id >= 0:
 		hud.confirm_restart = false
-	_skip_delta = true
+	if settings.values.auto_pause:
+		_skip_delta = true
 	sound.set_paused(sim.paused or sim.holding)
 	hud.refresh(sim,speed,mute)
 	print("NIGHTWATCH select=",id," tick=",sim.tick," mana=",sim.mana," hand=",sim.hand.size()," paused=",sim.paused)
@@ -390,22 +414,31 @@ func _pause(value: bool) -> void:
 	print("NIGHTWATCH pause=",value," tick=",sim.tick," state=",hash(sim.snapshot()))
 
 func _action(id: String) -> void:
-	if id == "sound":
-		mute = not mute
-		sound.set_muted(mute)
+	if _exit_until or (sim.phase==Watch.Phase.READY and id=="prepare"):
+		hud.flash_time = 0
+	_exit_until = 0
+	if id=="back":
+		hud.cancel_pointer()
+		hud.flash_time = 0
+		if hud.settings_panel.opened:
+			hud.settings_panel.back()
+		else:
+			hud.expedition.back()
+	elif id=="settings" or hud.settings_panel.opened:
+		hud.settings_panel.action(id,self)
+	elif id=="quit":
+		get_tree().quit()
+	elif id == "sound":
+		settings.values.muted = not mute
+		_apply_settings()
 		sound.play_cue("tap")
 	elif id == "home":
 		_go_home()
-	elif id == "seed":
-		_cycle_seed()
 	elif id in ["book","close_book"]:
 		hud.show_book = id=="book"
 		hud.confirm_restart = false
 	elif id == "load":
-		if hud.confirm_new:
-			hud.confirm_new = false
-		else:
-			_load()
+		_load()
 	elif id.begins_with("offer:") or id in ["west_raid","east_raid","skip_raid"]:
 		_choose_raid(id)
 	elif id.begins_with("claim:"):
@@ -445,25 +478,27 @@ func _action(id: String) -> void:
 			_save()
 			print("NIGHTWATCH advanced night=",sim.night," gold=",sim.gold," materials=",sim.materials," stationed=",sim.stationed)
 		elif sim.phase==Watch.Phase.WON and sim.is_final():
-			if sim.is_campaign:
-				_cycle_seed()
 			_complete()
 	elif id == "restart":
 		if sim.is_campaign and sim.phase==Watch.Phase.PLAY and not hud.confirm_restart:
-			if sim.holding: hud.cancel_pointer()
+			if hud.held >= 0: hud.cancel_pointer()
 			_pause(true)
 			hud.confirm_restart = true
 			hud.note("从第一夜重新开始？再点一次确认")
 		else:
-			if sim.is_campaign:
-				_next_seed = sim.run_seed
-				hud.next_seed = _next_seed
+			hud.expedition.selected_seed = sim.run_seed
 			_new_run(sim.is_campaign)
-	elif id in ["start","journey"]:
-		if sim.phase == Watch.Phase.READY and not saved.is_empty() and not hud.confirm_new:
-			hud.confirm_new = true
+	elif id in ["start","journey","replace"]:
+		if id=="replace" and not hud.expedition.confirming:
+			return
+		if id!="replace" and sim.phase == Watch.Phase.READY and not saved.is_empty():
+			hud.expedition.preparing = true
+			hud.expedition.campaign = id=="journey"
+			hud.expedition.confirming = true
 		else:
-			_new_run(id=="journey")
+			_new_run(hud.expedition.campaign if id=="replace" else id=="journey")
+	elif sim.phase == Watch.Phase.READY:
+		hud.expedition.action(id,hud)
 	elif id == "begin" and sim.begin_night():
 		_reset_display()
 		_sync_actors()
@@ -474,14 +509,20 @@ func _action(id: String) -> void:
 	elif sim.phase == Watch.Phase.PLAY:
 		match id:
 			"pause":
-				if sim.holding:
+				if hud.held >= 0:
 					hud.cancel_pointer()
 					return
 				sound.play_cue("tap")
 				_pause(not sim.paused)
 			"speed":
 				speed = 3 - speed
+				if settings.values.remember_speed:
+					settings.values.speed = speed
+					_apply_settings()
 				sound.play_cue("tap")
+	if sim.phase == Watch.Phase.READY or id in ["settings","back","close_settings"] or hud.settings_panel.opened:
+		hud._layout()
+		hud.queue_redraw()
 	hud.refresh(sim, speed, mute)
 	print("NIGHTWATCH input=",id," tick=",sim.tick," fire=",sim.fire," paused=",sim.paused," speed=",speed,
 		" mana=",sim.mana," hand=",sim.hand)
@@ -584,6 +625,7 @@ func _process(delta: float) -> void:
 			if sim.tick - _last_write >= 5*Watch.HZ:
 				_save()
 			if sim.phase != Watch.Phase.PLAY:
+				hud.cancel_pointer()
 				if sim.phase == Watch.Phase.WON:
 					hud.flash_time = 0
 					hud.camp.open(hud)
@@ -597,6 +639,11 @@ func _process(delta: float) -> void:
 				break
 		_sync_actors()
 		hud.refresh(sim, speed, mute)
+	var age := sim.tick-last_breach
+	if settings.values.shake and sim.phase==Watch.Phase.PLAY and not sim.paused and not sim.holding and age>=0 and age<6:
+		_shake(Vector2(4 if age%2 else -4,2)*(1.0-age/6.0))
+	elif hud.position != Vector2.ZERO:
+		_shake(Vector2.ZERO)
 	queue_redraw()
 
 func _sync_actors() -> void:

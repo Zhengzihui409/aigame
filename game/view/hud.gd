@@ -9,8 +9,8 @@ const Camp = preload("res://view/camp.gd")
 var forge := Workshop.new()
 var camp := Camp.new()
 var resume_label := ""
-var confirm_new := false
-var next_seed := Watch.DEFAULT_SEED
+var expedition := preload("res://view/expedition.gd").new()
+var settings_panel := preload("res://view/settings_panel.gd").new()
 var confirm_restart := false
 var show_book := false
 const Cards = preload("res://data/cards.gd")
@@ -71,7 +71,7 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	model = state
 	rate = speed
 	muted = silent
-	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,confirm_new,next_seed,
+	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,
 		model.tick / Watch.HZ, model.hand.duplicate(),model.mana,model.deck.size(),model.discard.size(),
 		model.damaged.size(),model.stationed.size(),model.cursor,model.units.size(),
 		mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0,show_book,confirm_restart,model.gold]
@@ -85,22 +85,18 @@ func _layout() -> void:
 	boxes.clear()
 	hand_boxes.clear()
 	targets.clear()
+	if settings_panel.opened:
+		settings_panel.layout(self)
+		return
 	var right := width * .5 - 50
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.layout()
 		return
-	boxes.sound = Rect2(right - 68,20,68,68)
 	if model.phase == Watch.Phase.READY:
-		if resume_label.is_empty() or confirm_new:
-			boxes.start = Rect2(-520,570,250,75)
-			boxes.journey = Rect2(-193,562,386,89)
-			boxes.seed = Rect2(270,570,250,75)
-			if confirm_new:
-				boxes.load = Rect2(-101,491,202,55)
-		else:
-			boxes.start = Rect2(-306,568,275,82)
-			boxes.load = Rect2(8,568,300,82)
-	elif model.phase == Watch.Phase.PLAY:
+		expedition.layout(self)
+		return
+	boxes.sound = Rect2(right - 68,20,68,68)
+	if model.phase == Watch.Phase.PLAY:
 		if show_book:
 			boxes.close_book = Rect2(-131,608,262,72)
 			return
@@ -118,8 +114,9 @@ func _layout() -> void:
 		elif model.paused:
 			boxes.restart = Rect2(-245,287,228,70)
 			boxes.resume = Rect2(17,287,228,70)
-			boxes.home = Rect2(-244,407,227,61)
-			boxes.book = Rect2(17,407,227,61)
+			boxes.home = Rect2(-295,407,201,61)
+			boxes.settings = Rect2(-80,407,160,61)
+			boxes.book = Rect2(94,407,201,61)
 	else:
 		boxes.restart = Rect2(-154,436,308,78)
 		boxes.home = Rect2(-107,545,214,63)
@@ -128,7 +125,8 @@ func reset_feedback() -> void:
 	flash_time = 0
 	vitals.clear()
 	loss_tick = -100
-	confirm_new = false
+	expedition.preparing = false
+	expedition.confirming = false
 	confirm_restart = false
 	show_book = false
 	cancel_pointer()
@@ -315,27 +313,6 @@ func _sound_button() -> void:
 				draw_line(Vector2.from_angle(start)*r,Vector2.from_angle(start+.215)*r,c,2.6,true)
 	draw_set_transform(Vector2.ZERO)
 
-func _intro() -> void:
-	_words("雾 谷    ·    无 冕 之 夜",0,39,21,GOLD,FACE)
-	var name_text := "长 夜 孤 城"
-	var size := 76
-	_words(name_text,1,107,size,Color("#0a1123"),FACE)
-	_words(name_text,0,103,size,BONE,FACE)
-	_rule(167,145)
-	if resume_label.is_empty() or confirm_new:
-		_secondary("start","双夜试炼",27)
-		_primary("journey","五夜远征",34)
-		_secondary("seed","换种子  ·  %d"%next_seed,23)
-		if confirm_new:
-			_secondary("load","保留旧进度",20)
-			_words("选择任一模式将替换已保存的进度",0,685,22,RED)
-		else:
-			_words("远征逐夜解锁合成与邀敌，试炼可直接体验两者",0,688,22,Color("#cee1e4"))
-	else:
-		_secondary("start","另开新局",27)
-		_primary("load","继续守夜",28)
-		_words(resume_label,0,688,22,MINT)
-
 func _top() -> void:
 	var x := -width * .5 + 50
 	_plate(Rect2(x,20,298,68),Color("#0a1729ec"), Color("#746551"))
@@ -398,7 +375,7 @@ func _commands() -> void:
 func _aim() -> void:
 	var kind: String = model.kind(held)
 	_plate(Rect2(-183,103,366,74),Color("#0a192ef4"),Color("#927550"))
-	_fit("%s   ·   %s" % [model.card_name(held),"战术暂停" if model.paused else "持牌暂停"],0,123,23,340,GOLD,FACE)
+	_fit("%s   ·   %s" % [model.card_name(held),"战术暂停" if model.paused else "持牌暂停" if model.holding else "实时选牌"],0,123,23,340,GOLD,FACE)
 	_words("选择一侧目标，空白处取消",0,155,19,BONE)
 	var hover := _hit(targets, _cursor) if _pointer != NO_POINTER else -1
 	for i in targets.size():
@@ -453,6 +430,7 @@ func _pause_panel() -> void:
 	_words("确认重开" if confirm_restart else "重开全局",-131,322,26,RED if confirm_restart else BONE,FACE)
 	_primary("resume","继续",27)
 	_secondary("home","保存并返回")
+	_secondary("settings","设置")
 	_secondary("book","查看遗物" if model.is_campaign else camp.book.TRIAL_TITLE)
 
 func _finish() -> void:
@@ -471,6 +449,18 @@ func _finish() -> void:
 func _draw() -> void:
 	if not model:
 		return
+	if settings_panel.opened or model.phase == Watch.Phase.READY:
+		if settings_panel.opened:
+			settings_panel.draw(self)
+		else:
+			expedition.draw(self)
+			if boxes.has("sound"):
+				_sound_button()
+		if flash_time > 0:
+			var x := 0.0 if settings_panel.opened or expedition.preparing else 100.0
+			_plate(Rect2(x-225,650,450,48),DARK,GOLD)
+			_fit(flash,x,674,21,425,GOLD)
+		return
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.draw()
 		if flash_time > 0:
@@ -487,11 +477,6 @@ func _draw() -> void:
 		draw_rect(Rect2(p-Vector2(24,4),Vector2(48,8)),DARK)
 		draw_rect(Rect2(p-Vector2(22,2),Vector2(44*float(data[1]),4)),MINT if data[2] else RED)
 	match model.phase:
-		Watch.Phase.READY:
-			_intro()
-			if flash_time > 0:
-				_plate(Rect2(-225,501,450,48),DARK,GOLD)
-				_fit(flash,0,525,21,425,GOLD)
 		Watch.Phase.PLAY:
 			if show_book:
 				_pause_panel()
