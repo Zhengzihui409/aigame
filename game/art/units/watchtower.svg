@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 176" width="208" height="352">
+<defs>
+ <linearGradient id="slate" x2="1" y2=".15"><stop stop-color="#7898ac"/><stop offset=".17" stop-color="#35536d"/><stop offset=".52" stop-color="#273f58"/><stop offset=".54" stop-color="#192941"/><stop offset="1" stop-color="#0e1c33"/></linearGradient>
+ <linearGradient id="gold" x2=".1" y2="1"><stop stop-color="#fff1a9"/><stop offset=".68" stop-color="#e1a860"/><stop offset="1" stop-color="#94512e"/></linearGradient>
+ <linearGradient id="tile" x2=".8" y2=".4"><stop stop-color="#66d8cb"/><stop offset=".54" stop-color="#277b82"/><stop offset=".55" stop-color="#124457"/><stop offset="1" stop-color="#132038"/></linearGradient>
+ <radialGradient id="light"><stop stop-color="#ffb545" stop-opacity=".7"/><stop offset="1" stop-color="#fb8c39" stop-opacity="0"/></radialGradient>
+</defs>
+<path fill="url(#slate)" stroke="#091a2f" stroke-width="3" d="M28 87h48v48l9 35-33 4-34-4 10-35Z"/>
+<path fill="#0d1e33" d="M15 161l37 3 37-3v10l-37 4-37-4zM27 101l25 4 25-4v8l-25 4-25-4z"/>
+<path fill="none" stroke="#86a5ad" stroke-opacity=".48" stroke-width="1.6" d="M28 119l23 3m9 1 15-2m-48 12 14 2m21 2 13-2M22 149l23 3m-9-31v11m29-9v7M32 152v8"/>
+<path fill="url(#gold)" d="M15 159l37 3 37-3v4l-37 3-37-3zM26 103l26 4 26-4v4l-26 4-26-4z"/>
+<path fill="url(#tile)" stroke="#deb660" stroke-width="2" d="M40 109l12 2 11-2v30l-11 14-12-14z"/>
+<path fill="#ffe6a1" d="M52 115l8 13-6-3-2 16-2-16-6 3z"/>
+<path fill="#0a1528" d="M17 51h70v41l-35 10-35-10z"/>
+<path fill="url(#gold)" d="M21 55h5v30h-5zM78 55h5v30h-5zM37 55h4v30h-4zM63 55h4v30h-4z"/>
+<circle cx="52" cy="73" r="31" fill="url(#light)"/>
+<path fill="#ffefad" d="M49 83V69l3-6 3 6v14zM29 81V69l3-5 3 5v12zm40 0V69l3-5 3 5v12z"/>
+<path fill="url(#slate)" stroke="#101c2a" stroke-width="2" d="M11 79h12v6h11v-6h11v6h14v-6h11v6h11v-6h12l-5 16-36 8-36-8Z"/>
+<path fill="url(#gold)" d="M15 91l37 7 37-7v4l-37 8-37-8zM50 3h3v29h-3z"/>
+<path fill="#ffd47f" d="M52 0l3 5-3 5-3-5z"/>
+<path fill="url(#tile)" d="M51 9C37 4 33 18 5 12l14 8-15 6c24 6 31-11 47-4z"/>
+<path fill="url(#tile)" stroke="#0e1c33" stroke-width="2" d="M52 19Q37 45 5 59l47-5 47 5Q67 45 52 19Z"/>
+<path fill="#64c4b4" d="M52 21l-8 27-20 5z"/>
+<path fill="none" stroke="url(#gold)" stroke-width="3" d="M7 58l45-5 45 5M35 40l17-3 17 3"/>
+<path fill="#fff1ae" d="M52 45l5 8-5 9-5-9z"/>
+</svg>

@@ -1,5 +1,6 @@
 extends Node2D
 
+const TOWER := preload("res://art/units/watchtower.svg")
 const Watch = preload("res://sim/watch.gd")
 const Actor = preload("res://view/unit_sprite.gd")
 const SHADOW = preload("res://art/shadow.svg")
@@ -19,7 +20,9 @@ var bank := 0.0
 var speed := 1
 var intro_time := 0.0
 var mute := false
-var last_pulse := -100
+var last_pulse := [-100, -100]
+var arrows: Array[Dictionary] = []
+var _skip_delta := false
 var last_breach := -100
 var view_size := Vector2.ZERO
 var reach_scale := 1.0
@@ -45,10 +48,12 @@ func _ready() -> void:
 	add_child(hud)
 	hud.z_index = 10
 	hud.command.connect(_action)
+	hud.selected.connect(_select)
+	hud.dropped.connect(_drop)
 	_layout()
 	get_viewport().size_changed.connect(_layout)
 	_show_intro()
-	print("NIGHTWATCH ready version=0.1.0 platform=", OS.get_name(), " viewport=",view_size)
+	print("NIGHTWATCH ready version=0.2.0 platform=", OS.get_name(), " viewport=",view_size)
 
 func _layout() -> void:
 	var bounds := get_viewport_rect().size
@@ -69,6 +74,7 @@ func _layout() -> void:
 		data[0].x *= ratio
 	for fx in sparks:
 		fx.p.x *= ratio
+	hud.cancel_pointer()
 	hud.configure(span,sim)
 
 func _show_intro() -> void:
@@ -87,10 +93,14 @@ func _show_intro() -> void:
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
-		if is_node_ready() and sim.phase == Watch.Phase.PLAY and not sim.paused:
-			_pause(true)
+		if is_node_ready():
+			if sim.phase == Watch.Phase.PLAY and not sim.paused:
+				_pause(true)
+			hud.cancel_pointer()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
-		if sim.phase == Watch.Phase.PLAY:
+		if sim.holding:
+			hud.cancel_pointer()
+		elif sim.phase == Watch.Phase.PLAY:
 			_pause(not sim.paused)
 		else:
 			get_tree().quit()
@@ -100,14 +110,33 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_SPACE:
 				_action("pause" if sim.phase == Watch.Phase.PLAY else "start")
-			KEY_A, KEY_LEFT: _action("west")
-			KEY_D, KEY_RIGHT: _action("east")
-			KEY_S: _action("burst")
+			KEY_ESCAPE: hud.cancel_pointer()
 			KEY_R: _action("restart")
 			KEY_F: _action("speed")
 			KEY_M: _action("sound")
 
+func _select(id: int) -> void:
+	sim.holding = id >= 0
+	_skip_delta = true
+	sound.set_paused(sim.paused or sim.holding)
+	hud.refresh(sim,speed,mute)
+	print("NIGHTWATCH select=",id," tick=",sim.tick," mana=",sim.mana," hand=",sim.hand.size()," paused=",sim.paused)
+
+func _drop(id: int, side: int, deploy: bool) -> void:
+	var issue := sim.issue(id,side,deploy)
+	if sim.play(id,side,deploy):
+		sound.play_cue("tap")
+		if sim.paused:
+			hud.note("已下令，继续后生效")
+	else:
+		hud.note(issue)
+	_select(-1)
+	print("NIGHTWATCH play=",id," side=",side," deploy=",deploy," ok=",issue.is_empty(),
+		" tick=",sim.tick," mana=",sim.mana," hand=",sim.hand.size()," deck=",sim.deck.size(),
+		" discard=",sim.discard.size()," stationed=",sim.stationed.size()," paused=",sim.paused)
+
 func _pause(value: bool) -> void:
+	_skip_delta = true
 	sim.set_paused(value)
 	sound.set_paused(value)
 	hud.refresh(sim, speed, mute)
@@ -125,7 +154,9 @@ func _action(id: String) -> void:
 		sparks.clear()
 		bank = 0.0
 		speed = 1
-		last_pulse = -100
+		arrows.clear()
+		last_pulse.fill(-100)
+		_skip_delta = false
 		last_breach = -100
 		sim.start()
 		hud.reset_feedback()
@@ -135,26 +166,17 @@ func _action(id: String) -> void:
 	elif sim.phase == Watch.Phase.PLAY:
 		match id:
 			"pause":
+				if sim.holding:
+					hud.cancel_pointer()
+					return
 				sound.play_cue("tap")
 				_pause(not sim.paused)
 			"speed":
 				speed = 3 - speed
 				sound.play_cue("tap")
-			"west","east":
-				var side := 0 if id == "west" else 1
-				if sim.call_guard(side):
-					sound.play_cue("tap")
-					if sim.paused:
-						hud.note("已下令，继续后出阵")
-				else:
-					hud.note("此处已满员" if sim.guard_count(side) >= Watch.GUARD_LIMIT else "守卫集结中")
-			"burst":
-				if not sim.burst():
-					hud.note("城火蓄力中" if sim.burst_left > 0 else "敌军尚未到达")
-				elif sim.paused:
-					hud.note("已下令，继续后震退敌军")
 	hud.refresh(sim, speed, mute)
-	print("NIGHTWATCH input=",id," tick=",sim.tick," west=",sim.guard_count(0)," east=",sim.guard_count(1)," fire=",sim.fire," paused=",sim.paused," speed=",speed)
+	print("NIGHTWATCH input=",id," tick=",sim.tick," fire=",sim.fire," paused=",sim.paused," speed=",speed,
+		" mana=",sim.mana," hand=",sim.hand)
 
 func _point(u: Watch.Unit, distance: float) -> Vector2:
 	var lane_x := (-1 if u.lane == 0 else 1) * reach_scale * distance
@@ -166,13 +188,22 @@ func _consume_events() -> void:
 		var u: Watch.Unit = e.get("unit")
 		match typ:
 			"burst":
-				last_pulse = sim.tick
+				last_pulse[e.side] = sim.tick
+			"volley":
+				hud.note(("西门" if e.side == 0 else "东门") + " · 齐射")
+				sound.play_cue("burst")
+			"arrow":
+				arrows.append({"at":sim.tick, "tower":e.tower, "unit":u, "dist":u.dist})
+			"build":
+				sound.play_cue("summon")
+			"ruin":
+				hud.note(("西门" if e.tower.lane == 0 else "东门") + "箭塔损坏")
 			"breach":
 				last_breach = sim.tick
 				hud.lost_fire(sim.tick, e.loss)
 			"wave":
 				hud.note("第 %d 波来袭" % sim.wave)
-			"hit","kill","summon":
+			"hit","kill","summon","depart":
 				var col := Color("65ffde") if u.kind == "guard" else Color("ff8f63")
 				sparks.append({"at":sim.tick,"p":_point(u,u.dist)-Vector2(0,36),"c":col,"big":typ!="hit"})
 		if typ != "spawn" and typ != "wave":
@@ -188,7 +219,10 @@ func _process(delta: float) -> void:
 		for key in actors:
 			var actor: Node2D = actors[key]
 			actor.pose(actor.get_meta("role"), intro_time+key*.7, false, 0.0, 0.0)
-	elif sim.phase == Watch.Phase.PLAY and not sim.paused:
+	elif sim.phase == Watch.Phase.PLAY and not sim.paused and not sim.holding:
+		if _skip_delta:
+			_skip_delta = false
+			return
 		bank += minf(delta,.25) * speed
 		while bank + 0.000001 >= Watch.STEP:
 			bank -= Watch.STEP
@@ -225,12 +259,38 @@ func _sync_actors() -> void:
 			actors.erase(key)
 	while not sparks.is_empty() and sim.tick - int(sparks[0].at) > 10:
 		sparks.pop_front()
+	while not arrows.is_empty() and sim.tick - int(arrows[0].at) >= 8:
+		arrows.pop_front()
 	hud.vitals.clear()
 	for u in sim.units:
 		if u.hp < u.max_hp:
 			var pos: Vector2 = actors[u.id].position
 			pos.y -= 113.0 if u.heavy or u.kind == "guard" else 92.0
 			hud.vitals.append([pos,float(u.hp)/u.max_hp,u.kind == "guard"])
+
+func _tower_x(tower: Watch.Tower) -> float:
+	return (-1 if tower.lane == 0 else 1) * (144 + 98*tower.slot) * reach_scale
+
+func _defences() -> void:
+	for tower in sim.towers:
+		var x := _tower_x(tower)
+		draw_texture_rect(TOWER,Rect2(x-54,284,108,185),false)
+		for i in Watch.Cards.TOWER_HP:
+			draw_rect(Rect2(x-22+15*i,278,13,5),Color("#ffdc93") if i<tower.hp else Color("#533544"))
+	for arrow in arrows:
+		var t := (sim.tick - int(arrow.at) + bank / Watch.STEP) / 8.0
+		var tip := _point(arrow.unit,arrow.dist) - Vector2(0,36)
+		var source := Vector2(tip.x-76,175)
+		var volley: bool = arrow.tower == null
+		if not volley:
+			source = Vector2(_tower_x(arrow.tower),359)
+		for index in (3 if volley else 1):
+			var offset := Vector2((index-1)*25, (index%2)*15) if volley else Vector2.ZERO
+			var head := source.lerp(tip,minf(1,t*1.9)) + offset
+			var tail := source.lerp(tip,maxf(0,t*1.4-.4)) + offset
+			var tint := Color(1,.77,.33,1-t) if volley else Color(.45,1,.92,1-t)
+			draw_line(tail,head,tint,4,true)
+			draw_circle(head,4,Color(1,1,.84,1-t),true,-1,true)
 
 func _draw() -> void:
 	var clock := intro_time if sim.phase == Watch.Phase.READY else sim.tick*Watch.STEP + bank
@@ -244,6 +304,7 @@ func _draw() -> void:
 			var k := fposmod(i*.376+clock*(.38+i*.008),1.0)
 			var p := Vector2(sin(i*13.7 + 3*k)*(25+k*32),274-119*k)
 			draw_line(p,p+Vector2(1,3),Color(1,.79,.34,1.0-k),2.4,true)
+	_defences()
 	for value in actors.values():
 		var pos: Vector2 = value.position
 		draw_texture_rect(SHADOW,Rect2(pos-Vector2(38,7),Vector2(76,14)),false)
@@ -255,9 +316,10 @@ func _draw() -> void:
 			var vec := Vector2.from_angle(j*2.4)
 			var p: Vector2 = fx.p + vec*(10+(j%5+2)*14*t)+Vector2(0,32*t*t)
 			draw_line(p,p+vec*7,c,3.0,true)
-	var pulse := (sim.tick-last_pulse)/14.0
-	if pulse < 1.0:
-		for side in [-1,1]:
+	for i in 2:
+		var side := -1 if i == 0 else 1
+		var pulse := (sim.tick-int(last_pulse[i]))/14.0
+		if pulse < 1.0:
 			var p := Vector2(side * (80 + pulse*Watch.REACH*reach_scale),441)
 			draw_texture_rect(HALO,Rect2(p-Vector2(144,144),Vector2(288,288)),false,Color(1,.65,.19,1-pulse))
 			draw_arc(p,66,(-.45 if side==1 else .55)*PI,(.45 if side==1 else 1.45)*PI,28,Color(1,.86,.38,1-pulse),5,true)

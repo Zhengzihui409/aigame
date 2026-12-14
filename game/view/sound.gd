@@ -24,6 +24,13 @@ func _ready() -> void:
 	_build_bank()
 
 
+func _exit_tree() -> void:
+	for player in _voices:
+		player.stream_paused = false
+		player.stop()
+		player.stream = null
+
+
 func set_muted(value: bool) -> void:
 	_muted = value
 	if value:

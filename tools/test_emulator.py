@@ -1,9 +1,10 @@
-"""Touch regression for an already installed V0.1 debug APK on the project AVD.
+"""Touch regression for an already installed V0.2 debug APK on the project AVD.
 
 Run with python tools/test_emulator.py from the repository root. This starts the
 installed app in a fresh process. No APK is installed, no app data is cleared.
 """
 from pathlib import Path
+import ast
 import re
 import struct
 import subprocess
@@ -11,7 +12,7 @@ import time
 
 TARGET = "emulator-5580"
 PACKAGE = "org.aigame.nightwatch"
-OUT = Path("build/avd")
+OUT = Path("build/avd-v0.2")
 ROOT = Path(next(line.split("=", 1)[1] for line in Path(".env.local").read_text().splitlines()
                  if line.startswith("AIGAME_TOOLS_ROOT=")))
 ADB = ROOT / "android-sdk" / "platform-tools" / "adb.exe"
@@ -60,64 +61,120 @@ def launch():
         raise RuntimeError("Wrong emulator")
     OUT.mkdir(parents=True, exist_ok=True)
     adb("shell", "am", "start", "-S", "-W", "-n", PACKAGE + "/com.godot.game.GodotAppLauncher")
-    until("NIGHTWATCH ready")
+    until("NIGHTWATCH ready version=0.2.0")
     time.sleep(4)
     shot("menu")
 
 
+def swipe(x, y, end_x, end_y):
+    adb("shell", "input", "swipe", x, y, end_x, end_y, 360)
+
+
+def action(pattern, callback):
+    """Wait for a new message only, even on subsequent pause/restart cycles."""
+    regex = re.compile("NIGHTWATCH " + pattern)
+    count = len(list(regex.finditer(logs())))
+    callback()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        text = logs()
+        matches = list(regex.finditer(text))
+        if len(matches) > count:
+            return matches[-1]
+        time.sleep(.15)
+    raise TimeoutError(f"{pattern} missing\n{text[-900:]}")
+
+
+def pause():
+    state = action(r"input=pause tick=(\d+) .*?paused=true .*?mana=(\d+) hand=(\[.*?\])",
+                   lambda: tap(1436, 54))
+    return int(state[1]), int(state[2]), ast.literal_eval(state[3])
+
+
+def resume(tick):
+    action(rf"input=pause tick={tick} .*?paused=false", lambda: tap(931, 322))
+
+
+def card_x(hand, card):
+    return 800 + 140 * hand.index(card) - 70 * (len(hand) - 1)
+
+
+def play(hand, card, lane, deploy, tick, drag=True):
+    x = card_x(hand, card)
+    tx, ty = (430 if lane == 0 else 1170), (190 if deploy else 290)
+    if not drag:
+        action(rf"select={card} tick={tick} ", lambda: tap(x, 638))
+    event = action(rf"play={card} side={lane} deploy={str(deploy).lower()} ok=(true|false) "
+                   rf"tick={tick} mana=(\d+) hand=(\d+) .*?paused=true",
+                   (lambda: swipe(x, 638, tx, ty)) if drag else (lambda: tap(tx, ty)))
+    assert int(event[3]) == len(hand) - (event[1] == "true"), event[0]
+    print(event[0], flush=True)
+    return event[1] == "true", int(event[2])
+
+
+def win():
+    # Pause before targeting each card. Re-read IDs after every draw and shuffle.
+    tick, mana, hand = pause()
+    for target_tick, card, lane, deploy in [
+        (0, 0, 0, True), (70, 1, 1, True), (186, 5, 0, True), (306, 7, 1, True),
+        (435, 2, 0, True), (555, 4, 1, True), (655, 3, 1, False), (715, 6, 0, False),
+        (905, 9, 1, False), (955, 11, 0, False), (1020, 8, 0, False), (1070, 10, 1, False),
+    ]:
+        while tick < target_tick:
+            resume(tick)
+            time.sleep(max(0, (target_tick - tick) / 20 - .22))
+            tick, mana, hand = pause()
+        ok, left = play(hand, card, lane, deploy, tick, drag=card % 2 == 0)
+        if deploy:
+            assert ok, f"Could not deploy {card} at tick {tick}"
+        assert left == mana - ((2 if deploy else 1) if ok else 0), "Wrong mana"
+        if card in (7, 4, 11):
+            resume(tick)
+            time.sleep(.8)
+            shot(f"attack_{card}")
+            tick, mana, hand = pause()
+    resume(tick)
+    tap(1348, 54)
+    until("result=WON", 45)
+    time.sleep(.5)
+    shot("victory")
+
+
 def run():
     launch()
-    tap(800, 612)
-    until("input=start")
-    tap(361, 612)
-    tap(1239, 612)
-    time.sleep(2)
-    tap(1436, 54)
-    until("input=pause")
-    time.sleep(1)
+    action("input=start ", lambda: tap(800, 612))
+    opened = action(r"select=0 tick=(\d+) mana=3 hand=5 paused=false", lambda: tap(520, 638))
+    time.sleep(.5)
+    frozen = shot("held")
+    time.sleep(1.5)
+    assert frozen == shot("held_later"), "Held screen changed"
+    action(rf"select=-1 tick={opened[1]} mana=3 hand=5 paused=false", lambda: tap(800, 400))
+
+    tick, mana, hand = pause()
+    assert hand[:5] == [0, 1, 2, 3, 4]
+    action(rf"select=-1 tick={tick} mana={mana} hand={len(hand)} paused=true",
+           lambda: swipe(card_x(hand, 0), 638, 800, 400))
+    assert play(hand, 0, 0, True, tick) == (True, mana - 2)
+    hand.remove(0)
+    assert play(hand, 1, 0, False, tick, drag=False) == (True, mana - 3)
+    time.sleep(1.7)
     frozen = shot("pause")
     time.sleep(1.5)
     assert frozen == shot("pause_later"), "Paused screen changed"
-    tap(931, 322)
+    resume(tick)
     time.sleep(2)
     shot("combat")
-    tap(1436, 54)
-    time.sleep(1)
-    tap(670, 321)
-    until("input=restart")
-    tap(1348, 54)
+    pause()
+    action("input=restart ", lambda: tap(670, 321))
+    action("input=speed .*?speed=2", lambda: tap(1348, 54))
     until("result=LOST", 90)
-    time.sleep(1)
+    time.sleep(.5)
     shot("defeat")
-    tap(800, 476)
-    time.sleep(.8)
-    tap(361, 612)
-    tap(1239, 612)
-    time.sleep(2.5)
-    tap(1348, 54)
-    start = time.monotonic()
-    cycle = 0
-    while time.monotonic() - start < 210:
-        text = logs()
-        if "result=WON" in text:
-            break
-        if text.count("result=LOST") > 1:
-            raise RuntimeError("Defence failed")
-        if cycle % 2 == 0:
-            tap(800, 612)
-        for x in ([361, 1239] if cycle % 2 else [1239, 361]):
-            tap(x, 612)
-        if cycle in (1, 4, 8, 13):
-            shot(f"attack_{cycle}")
-        time.sleep(1.2)
-        cycle += 1
-    text = until("result=WON")
-    time.sleep(1)
-    shot("victory")
-    tap(800, 476)
-    time.sleep(1.2)
-    tap(1436, 54)
-    time.sleep(1)
+    action("input=restart ", lambda: tap(800, 476))
+    win()
+    action("input=restart ", lambda: tap(800, 476))
+    pause()
+    time.sleep(.6)
     text = logs()
     initial = re.findall(r"start seed=1214 initial=(\d+)", text)
     assert len(initial) == 4 and len(set(initial)) == 1, initial

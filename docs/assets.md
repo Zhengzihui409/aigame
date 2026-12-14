@@ -6,8 +6,9 @@
 | --- | --- | --- | --- | --- |
 | `game/art/valley.svg`、`citadel.svg`、`beacon.svg`、`halo.svg`、`ember.svg`、`shadow.svg` | 2026-12-14 本项目 AI 编程协作，原创 SVG 路径、渐变和程序化布景 | 项目自制 | 无外部底图或图像模型输入 | V0.1 原型 |
 | `game/art/units/` | 本项目原创 SVG 分件、程序化骨兵与蜘蛛步态，Godot 4.8 烘焙动作图集 | 项目自制 | 见下方重建方式 | V0.1 原型 |
+| `game/art/units/watchtower.svg`、`game/view/hud.gd` | 2026-12-14 本项目 AI 编程协作，矢量箭塔、卡面和目标框复用现有原创图案 | 项目自制 | 无外部底图 | V0.2 原型 |
 | `game/view/sound.gd` | 本项目原创运行时合成音效，正弦波与固定种子噪声 | 项目自制 | 无采样音频 | V0.1 原型 |
-| `game/art/type/` | Adobe，Noto CJK 简体中文 Serif Bold 与 Sans Medium，按游戏文本裁剪并重命名 | [SIL OFL 1.1](../game/art/type/OFL.txt) | 随 APK 保留两份版权声明与完整 OFL | V0.1 中文排版 |
+| `game/art/type/` | Adobe，Noto CJK 简体中文 Serif Bold 与 Sans Medium，按游戏文本裁剪并重命名 | [SIL OFL 1.1](../game/art/type/OFL.txt) | 随 APK 保留两份版权声明与完整 OFL | V0.2 中文排版 |
 
 ## 重建资源
 

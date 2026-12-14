@@ -1,6 +1,22 @@
 extends Node2D
 ## Canvas space is centred on x=0. The same bounds are used for painting and hit-testing.
 signal command(id: String)
+signal selected(id: int)
+signal dropped(id: int, lane: int, deploy: bool)
+const Cards = preload("res://data/cards.gd")
+const TOWER := preload("res://art/units/watchtower.svg")
+const HALO := preload("res://art/halo.svg")
+const NO_POINTER := -2
+const MOUSE := -1
+const DRAG_DISTANCE := 16.0
+var held := -1
+var _pointer := NO_POINTER
+var _origin := Vector2.ZERO
+var _cursor := Vector2.ZERO
+var _dragging := false
+var _retap := false
+var hand_boxes: Array[Rect2] = []
+var targets: Array[Rect2] = []
 const Watch = preload("res://sim/watch.gd")
 const FACE := preload("res://art/type/watch-serif.otf")
 const LABEL := preload("res://art/type/watch-sans.otf")
@@ -37,9 +53,10 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	model = state
 	rate = speed
 	muted = silent
-	var next := [model.phase,model.paused,rate,muted,model.fire,model.wave,model.kills,model.tick / 20,
-		model.guard_count(0),model.guard_count(1),model.stock,model.charging/20,model.burst_left/5,
-		model.cursor,model.units.size(),mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0]
+	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,
+		model.tick / Watch.HZ, model.hand.duplicate(),model.mana,model.deck.size(),model.discard.size(),
+		model.damaged.size(),model.stationed.size(),model.cursor,model.units.size(),
+		mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0]
 	if next == _shown:
 		return
 	_shown = next
@@ -48,6 +65,8 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 
 func _layout() -> void:
 	boxes.clear()
+	hand_boxes.clear()
+	targets.clear()
 	var right := width * .5 - 50
 	boxes.sound = Rect2(right - 68,20,68,68)
 	if model.phase == Watch.Phase.READY:
@@ -55,11 +74,14 @@ func _layout() -> void:
 	elif model.phase == Watch.Phase.PLAY:
 		boxes.pause = Rect2(right - 148,20,68,68)
 		boxes.speed = Rect2(right - 240,20,78,68)
-		var spread := minf(439, width*.29)
-		boxes.west = Rect2(-spread-145,568,290,96)
-		boxes.east = Rect2(spread-145,568,290,96)
-		boxes.burst = Rect2(-139,568,278,96)
-		if model.paused:
+		for i in model.hand.size():
+			var x := (i - (model.hand.size() - 1) * .5) * 140
+			hand_boxes.append(Rect2(x-63,571,126,134))
+		if held >= 0:
+			for side in 2:
+				for row in 2:
+					targets.append(Rect2((-370 if side == 0 else 370)-153,147 + 100*row,306,86))
+		elif model.paused:
 			boxes.restart = Rect2(-245,287,228,70)
 			boxes.resume = Rect2(17,287,228,70)
 	else:
@@ -69,7 +91,7 @@ func reset_feedback() -> void:
 	flash_time = 0
 	vitals.clear()
 	loss_tick = -100
-	pressed = ""
+	cancel_pointer()
 
 func lost_fire(at: int, amount: int) -> void:
 	loss = amount
@@ -86,24 +108,94 @@ func _process(delta: float) -> void:
 		if flash_time == 0.0:
 			queue_redraw()
 
-func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		var p := to_local(event.position)
-		var hit := ""
-		for id in boxes:
-			if boxes[id].has_point(p):
-				hit = id
-				break
-		if event.pressed:
-			pressed = hit
-		else:
-			var action := pressed
-			pressed = ""
-			if action == hit and hit != "" and not event.canceled:
-				command.emit("pause" if hit == "resume" else hit)
+func cancel_pointer() -> void:
+	_pointer = NO_POINTER
+	pressed = ""
+	_dragging = false
+	if held >= 0:
+		held = -1
+		selected.emit(-1)
+	queue_redraw()
+
+func _button(p: Vector2) -> String:
+	for id in boxes:
+		if boxes[id].has_point(p):
+			return id
+	return ""
+
+func _hit(items: Array[Rect2], p: Vector2) -> int:
+	for i in items.size():
+		if items[i].has_point(p):
+			return i
+	return -1
+
+func _down(pointer: int, p: Vector2) -> void:
+	if _pointer != NO_POINTER:
+		return
+	_pointer = pointer
+	_cursor = p
+	_origin = p
+	_dragging = false
+	_retap = false
+	var slot := _hit(hand_boxes, p)
+	if slot >= 0:
+		_retap = held == model.hand[slot]
+		held = model.hand[slot]
+		flash_time = 0
+		selected.emit(held)
+	elif held < 0:
+		pressed = _button(p)
+	queue_redraw()
+
+func _move(pointer: int, p: Vector2) -> void:
+	if _pointer == pointer and held >= 0:
+		_cursor = p
+		_dragging = _dragging or _origin.distance_to(p) >= DRAG_DISTANCE
 		queue_redraw()
-		if hit != "":
-			get_viewport().set_input_as_handled()
+
+func _up(pointer: int, p: Vector2, canceled: bool) -> void:
+	if pointer != _pointer:
+		return
+	if canceled:
+		cancel_pointer()
+		return
+	_move(pointer, p)
+	_pointer = NO_POINTER
+	if held >= 0:
+		var target := _hit(targets, p)
+		var from_hand := _hit(hand_boxes, _origin) >= 0
+		if target >= 0 and (from_hand or _hit(targets, _origin) == target):
+			var card := held
+			held = -1
+			dropped.emit(card, target / 2, target % 2 == 0)
+		elif not from_hand or _dragging or _retap or _hit(hand_boxes, p) < 0:
+			cancel_pointer()
+	elif pressed != "" and pressed == _button(p):
+		command.emit("pause" if pressed == "resume" else pressed)
+	pressed = ""
+	_dragging = false
+	queue_redraw()
+
+func _input(event: InputEvent) -> void:
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed and not event.canceled:
+			_down(event.index, to_local(event.position))
+		else:
+			_up(event.index, to_local(event.position), event.canceled)
+	elif event is InputEventScreenDrag:
+		_move(event.index, to_local(event.position))
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_down(MOUSE, to_local(event.position))
+		else:
+			_up(MOUSE, to_local(event.position), event.canceled)
+	elif event is InputEventMouseMotion:
+		_move(MOUSE, to_local(event.position))
+	else:
+		return
+	get_viewport().set_input_as_handled()
 
 func _words(content: String, x: float, y: float, size: int, col: Color=BONE, face: Font=LABEL) -> void:
 	var extent := face.get_string_size(content,HORIZONTAL_ALIGNMENT_LEFT,-1,size)
@@ -177,7 +269,7 @@ func _intro() -> void:
 	_words(name_text,0,103,size,BONE,FACE)
 	_rule(167,145)
 	_primary("start","开始守夜",33)
-	_words("召唤守卫抵挡两侧敌军，守住城火三波即胜",0,688,22,Color("#cee1e4"))
+	_words("点选或拖动手牌，驻城或施放战术，守住三波敌军",0,688,22,Color("#cee1e4"))
 
 func _top() -> void:
 	var x := -width * .5 + 50
@@ -188,7 +280,7 @@ func _top() -> void:
 	draw_rect(Rect2(x+65,65,209,8),Color("#413341"))
 	draw_rect(Rect2(x+65,65,209*model.fire/100.0,8),Color("#f89c54") if model.fire>35 else RED)
 	if model.tick-loss_tick < 18:
-		_words("-%d"%loss,x+141,118-(model.tick-loss_tick),25,RED)
+		_words("-%d"%loss,x+338,61-(model.tick-loss_tick),25,RED)
 	_words("第%s波  ·  共三波"%WAVE_NAMES[model.wave-1],0,37,28,GOLD,FACE)
 	var sec := model.tick / Watch.HZ
 	_words("%02d:%02d    ·    击退 %d"%( [sec/60,sec%60,model.kills] ),0,77,21,BONE)
@@ -204,49 +296,106 @@ func _top() -> void:
 		else:
 			draw_colored_polygon(PackedVector2Array([p+Vector2(-9,-13),p+Vector2(-9,13),p+Vector2(12,0)]),GOLD)
 
+func _card(id: int, rect: Rect2) -> void:
+	var kind: String = Cards.PACK[id]
+	var cx := rect.get_center().x
+	var y := rect.position.y
+	var active := held == id
+	var accent := GOLD if kind == Cards.TOWER else MINT if kind == Cards.GUARD else Color("#ff9c73")
+	var fill := Color("#272335") if kind == Cards.TOWER else Color("#10343f") if kind == Cards.GUARD else Color("#402431")
+	if active:
+		_plate(rect.grow(4),accent,BONE)
+	_plate(rect,fill,accent if active else accent.darkened(.25))
+	_plate(rect.grow(-5),fill,accent.darkened(.58),8)
+	draw_texture_rect(HALO, Rect2(cx-48,y+16,96,86),false,Color(accent,.6))
+	for dir in [-1,1]:
+		_gem(cx+dir*45,y+62,3,accent)
+		draw_line(Vector2(cx+dir*45,y+40),Vector2(cx+dir*45,y+53),accent.darkened(.4),1.5)
+		draw_line(Vector2(cx+dir*45,y+71),Vector2(cx+dir*45,y+84),accent.darkened(.4),1.5)
+	match kind:
+		Cards.TOWER:
+			draw_texture_rect(TOWER,Rect2(cx-23,y+27,46,73),false)
+		Cards.GUARD:
+			draw_texture_rect(SHIELD,Rect2(cx-28,y+31,56,67),false)
+		Cards.PULSE:
+			draw_texture_rect(FLAME,Rect2(cx-26,y+29,52,62),false)
+			draw_arc(Vector2(cx,y+67),32,.21,PI-.21,24,accent,2,true)
+			draw_arc(Vector2(cx,y+67),25,.21,PI-.21,24,GOLD,2,true)
+	var tactic_color := MINT if model.mana >= Cards.TACTIC_COST else RED
+	if kind == Cards.PULSE:
+		_words("战术 %d" % Cards.TACTIC_COST,cx,y+18,18,tactic_color)
+	else:
+		_words("驻%d" % Cards.DEPLOY_COST,cx-25,y+18,18,MINT if model.mana >= Cards.DEPLOY_COST else RED)
+		_words("/",cx,y+18,17,STONE)
+		_words("术%d" % Cards.TACTIC_COST,cx+25,y+18,18,tactic_color)
+	_words(Cards.NAMES[kind],cx,y+112,23,accent,FACE)
+
 func _commands() -> void:
-	for lane in 2:
-		var id := "west" if lane == 0 else "east"
-		var rect: Rect2 = boxes[id]
-		var center := rect.get_center()
-		var n := model.guard_count(lane)
-		var can := n < Watch.GUARD_LIMIT and model.stock>0
-		var col := MINT if can else STONE
-		_plate(rect,Color("#24535b") if pressed==id else Color("#102e3c") if can else Color("#111e31"),col if can else Color("#465569"))
-		draw_texture_rect(SHIELD, Rect2(rect.position + Vector2(21,15), Vector2(57,67)),false,Color.WHITE if can else STONE)
-		_words(("西门" if lane==0 else "东门")+"增援",center.x+29,597,28,col,FACE)
-		_words("驻守 %d / 2"%n,center.x+29,637,20,BONE)
-	var burst: Rect2 = boxes.burst
-	var ready := model.burst_left == 0
-	_plate(burst,Color("#754632") if pressed=="burst" else Color("#3a2927") if ready else Color("#171e2e"),GOLD if ready else STONE)
-	draw_texture_rect(FLAME,Rect2(-123,582,59,69),false,Color.WHITE if ready else Color("#787884"))
-	_words("城火震荡",27,597,28,GOLD if ready else STONE,FACE)
-	var cd := ceili(model.burst_left * Watch.STEP)
-	_words("击退两侧敌人" if ready else "冷却 %d 秒"%cd,27,637,20,BONE)
-	if not ready:
-		draw_rect(Rect2(-121,655,242*(1.0-float(model.burst_left)/Watch.BURST_TICKS),3),GOLD)
-	var stock_text := "待命守卫   %d / %d"%[model.stock,Watch.MAX_STOCK]
-	if model.stock < Watch.MAX_STOCK:
-		stock_text += "    ·    %d 秒后补充"%ceili((Watch.CHARGE_TICKS-model.charging)*Watch.STEP)
-	_words(stock_text,0,696,21,Color("#c4e2df"))
+	draw_rect(Rect2(-960,516,1920,204),Color("#071424ca"))
+	_words("灵力 %d / %d" % [model.mana, Cards.MANA_MAX],-508,541,21,MINT)
+	for i in Cards.MANA_MAX:
+		_gem(-429+i*18,541,7,MINT if i < model.mana else Color("#33445c"))
+	var regen := Cards.MANA_SECONDS - (model.tick / Watch.HZ) % Cards.MANA_SECONDS
+	var draw := Cards.DRAW_SECONDS - (model.tick / Watch.HZ) % Cards.DRAW_SECONDS
+	_words("已满" if model.mana == Cards.MANA_MAX else "%d 秒回灵"%regen,-220,541,19,MINT)
+	_words("满手" if model.hand.size()==Cards.HAND_MAX else "%d 秒抽牌"%draw,-77,541,19,GOLD)
+	_words("手 %d/%d    抽 %d    弃 %d    驻 %d    损坏 %d" % [
+		model.hand.size(),Cards.HAND_MAX,model.deck.size(),model.discard.size()-model.damaged.size(),
+		model.stationed.size(),model.damaged.size()],265,541,20,BONE)
+	for i in hand_boxes.size():
+		_card(model.hand[i],hand_boxes[i])
+	if model.hand.is_empty():
+		_words("等待抽牌",0,632,26,STONE,FACE)
 	for side in 2:
-		var count := 0
-		for u in model.units:
-			if u.kind != "guard" and u.lane == side:
-				count+=1
-		var x: float = boxes["west" if side == 0 else "east"].get_center().x
-		if count>0:
-			var urgent := model.guard_count(side) == 0
-			_words("敌军 %d   ·   无人驻守"%count if urgent else "敌军 %d"%count,x,540,20,RED if urgent else BONE)
+		var x := -370 if side == 0 else 370
+		var foes := model.enemy_count(side)
+		var towers := model.count_at(side, Cards.TOWER)
+		var guards := model.count_at(side, Cards.GUARD)
+		_plate(Rect2(x-153,98,306,40),Color("#081628dd"),Color("#43576c"),9)
+		_words("西门" if side==0 else "东门",x-112,117,21,GOLD,FACE)
+		_words("塔 %d/2   卫 %d/1"%[towers,guards],x-6,117,19,MINT)
+		_words("敌 %d"%foes,x+109,117,20,RED if foes else STONE)
+
+func _aim() -> void:
+	var kind: String = Cards.PACK[held]
+	_plate(Rect2(-183,103,366,74),Color("#0a192ef4"),Color("#927550"))
+	_words("%s   ·   %s" % [Cards.NAMES[kind],"战术暂停" if model.paused else "持牌暂停"],0,123,23,GOLD,FACE)
+	_words("选择一侧目标，空白处取消",0,155,19,BONE)
+	var hover := _hit(targets, _cursor) if _pointer != NO_POINTER else -1
+	for i in targets.size():
+		var rect := targets[i]
+		var p := rect.get_center()
+		var deploy := i % 2 == 0
+		var issue := model.issue(held,i/2,deploy)
+		var ok := issue.is_empty()
+		var color := (MINT if deploy else GOLD) if ok else STONE
+		var fill := Color("#10323c") if deploy else Color("#392427")
+		if not ok:
+			fill = Color("#101b2def")
+		elif hover == i:
+			fill = fill.lightened(.05)
+			_plate(rect.grow(4),color,BONE)
+		_plate(rect,fill,color)
+		var action := "驻城" if deploy else "战术"
+		if kind == Cards.PULSE and deploy:
+			action = "仅限战术"
 		else:
-			_words("暂时安全",x,540,19,STONE)
+			action += "   ·   %d 灵" % Cards.cost(deploy)
+		_words(action,p.x,p.y-17,23,color,FACE)
+		_words(Cards.description(kind,deploy) if ok else issue,p.x,p.y+17,20,BONE if ok else RED)
+	if _dragging and hover < 0:
+		draw_arc(_cursor,26,0,TAU,32,GOLD,3,true)
+		_gem(_cursor.x, _cursor.y,6,BONE)
 
 func _pause_panel() -> void:
 	draw_rect(Rect2(-960,0,1920,720),Color(0,.03,.08,.24))
-	_plate(Rect2(-297,112,594,278),Color("#0a1629f8"),Color("#b39266"),21)
-	_words("战术暂停",0,166,41,GOLD,FACE)
-	_rule(210,127)
-	_words("可以继续下令，恢复时间后生效",0,248,22,BONE)
+	_plate(Rect2(-297,150,594,232),Color("#0a1629f8"),Color("#b39266"),21)
+	_words("战术暂停",0,188,38,GOLD,FACE)
+	_rule(224,127)
+	if flash_time > 0:
+		_words(flash,0,254,22,GOLD)
+	else:
+		_words("可以继续下令，恢复时间后生效",0,254,22,BONE)
 	_plate(boxes.restart,Color("#27384c"),Color("#88a7b2"))
 	_words("重新守夜",-131,322,26,BONE,FACE)
 	_primary("resume","继续",27)
@@ -259,7 +408,7 @@ func _finish() -> void:
 	_words("第 一 夜    ·    雾 谷",0,164,21,accent,FACE)
 	_words("长夜已尽" if won else "城火熄灭",0,226,57,accent,FACE)
 	_rule(283,175)
-	_words("三波敌军已退，孤城迎来了黎明" if won else "及时增援空缺的城门，敌人聚集时释放震荡",0,326,23,BONE)
+	_words("三波敌军已退，孤城迎来了黎明" if won else "两门都要建塔，敌军聚集时用齐射或震荡",0,326,23,BONE)
 	_words("守住 %d 秒     击退 %d     城火 %d / 100"%[model.tick / Watch.HZ,model.kills,model.fire],0,386,22,MINT)
 	_primary("restart","再守一夜" if won else "重新挑战")
 
@@ -276,12 +425,13 @@ func _draw() -> void:
 		Watch.Phase.PLAY:
 			_top()
 			_commands()
-			if model.paused:
+			if held >= 0:
+				_aim()
+			elif model.paused:
 				_pause_panel()
-			if flash_time>0:
-				var y := 536.0 if model.paused else 132.0
-				_plate(Rect2(-152,y-24,304,48),Color("#0d1b2ef2"),Color("#907954"))
-				_words(flash,0,y,22,GOLD)
+			elif flash_time > 0:
+				_plate(Rect2(-152,108,304,48),Color("#0d1b2ef2"),Color("#907954"))
+				_words(flash,0,132,22,GOLD)
 		_:
 			_finish()
 	_sound_button()
