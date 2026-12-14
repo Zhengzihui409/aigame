@@ -1,0 +1,579 @@
+extends RefCounted
+## 外部在步边界下令，step() 恰推进一拍。d 为内部可存档数据，表现层只读 ui_state()。
+const C = preload("res://army/data/config.gd")
+const U = preload("res://army/data/units.gd")
+const O = preload("res://army/data/organs.gd")
+const Waves = preload("res://army/data/waves.gd")
+const Forge = preload("res://army/sim/army_forge.gd")
+const ATTACK := "ATTACK"
+const HOLD := "HOLD"
+const RETREAT := "RETREAT"
+const DEFEAT := "DEFEAT"
+const VICTORY_BREACH := "VICTORY_BREACH"
+const VICTORY_DEFEND := "VICTORY_DEFEND"
+const COMBAT_DEATH := "COMBAT_DEATH"
+const DESPAWN := "DESPAWN"
+const WAVE_RECYCLE := "WAVE_RECYCLE"
+const RATIOS := {"third": 3, "half": 2, "all": 1}
+const VERSION := 1
+
+var d: Dictionary
+var paused := false
+var events: Array = []
+
+
+func _init(prep: Dictionary = Forge.initial_state()) -> void:
+	start(prep)
+
+
+func start(prep: Dictionary = Forge.initial_state()) -> void:
+	var city := prep.duplicate(true)
+	city.phase = "battle"
+	for b in city.barracks:
+		b.next_tick = 0
+	d = {"version": VERSION, "tick": 0, "city": city, "reserved": 0, "camp_hp": C.CAMP_HP,
+		"wave": Waves.fog(), "lanes": [], "units": [], "batches": [], "orders": [],
+		"files": [0, 0, 0, 0], "uid": 0, "sequence": 0, "inputs": [], "pending_events": [],
+		"result": "", "report": {"kills": 0, "kill_mana": 0, "mana_spent": 0,
+			"auto_batches": 0, "cancelled_enemies": 0, "withdrawn": 0, "recycle": {}}}
+	for lane in 2:
+		d.lanes.append({"command": ATTACK, "hold_x": C.NEAR_END, "front_x": C.GATE_X,
+			"control_x": C.NEAR_END, "post_hp": C.POST_HP, "delay_ticks": 0, "count": 0})
+	paused = false
+	events = []
+
+
+func snapshot() -> Dictionary:
+	return {"battle": d.duplicate(true), "events": events.duplicate(true), "paused": paused}
+
+
+func restore(data: Dictionary) -> bool:
+	var state = data.get("battle")
+	if not state is Dictionary or state.get("version") != VERSION or not state.has_all(d.keys()):
+		return false
+	if not data.get("events") is Array or not data.get("paused") is bool:
+		return false
+	d = state.duplicate(true)
+	events = data.events.duplicate(true)
+	paused = true
+	return true
+
+
+func state_hash() -> String:
+	# 暂停是外部播放状态，读档强制暂停不改变战局哈希。
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(var_to_bytes([d, events]))
+	return ctx.finish().hex_encode()
+
+
+func battle_summary() -> Dictionary:
+	var r: Dictionary = d.report.duplicate(true)
+	r.merge({"tick": d.tick, "result": d.result, "gate_hp": d.city.gate_hp,
+		"camp_hp": d.camp_hp, "mana": d.city.mana, "reserved": d.reserved,
+		"pending": pending_count(), "plan_total": d.wave.enemy_count})
+	return r
+
+
+func ui_state() -> Dictionary:
+	var view := snapshot().battle as Dictionary
+	view.erase("pending_events")
+	view.erase("inputs")
+	view.paused = paused
+	view.available_mana = d.city.mana - d.reserved
+	view.window_open = _open()
+	view.summary = battle_summary()
+	for b in view.city.barracks:
+		b.card = {} if b.card_id == "" else U.resolve_card(view.city.cards[b.card_id], view.city.mana_cap)
+	return view
+
+
+func _emit(type: String, info: Dictionary) -> void:
+	info.type = type
+	info.tick = d.tick
+	events.append(info)
+
+
+func _record(type: String, info: Dictionary) -> int:
+	d.sequence += 1
+	info.seq = d.sequence
+	info.tick = d.tick
+	info.type = type
+	d.inputs.append(info)
+	if type in ["transfer_start", "summon_start"]:
+		d.pending_events.append(info.duplicate(true))
+	return d.sequence
+
+
+func _open() -> bool:
+	return d.result == "" and d.tick < d.wave.time_limit
+
+
+func _controlled(lane: int, x: float) -> bool:
+	return lane in [0, 1] and x >= C.DROP_MIN and x <= d.lanes[lane].control_x
+
+
+func set_lane_command(lane: int, command: String) -> bool:
+	if d.result != "" or lane not in [0, 1] or command not in [ATTACK, HOLD, RETREAT]:
+		return false
+	d.lanes[lane].command = command
+	_record("command", {"lane": lane, "command": command})
+	return true
+
+
+func set_lane_hold_x(lane: int, x: float) -> bool:
+	if d.result != "" or not _controlled(lane, x):
+		return false
+	d.lanes[lane].hold_x = x
+	_record("flag", {"lane": lane, "x": x})
+	return true
+
+
+func _reject(reason: String) -> Dictionary:
+	return {"ok": false, "reason": reason}
+
+
+func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
+	if not _open():
+		return _reject("生产窗已关闭")
+	if Forge.slot_of(d.city, card_id) < 0:
+		return _reject("需要在营兵种")
+	if not _controlled(lane, x):
+		return _reject("落点不在本路控制区")
+	var card := U.resolve_card(d.city.cards[card_id], d.city.mana_cap)
+	if card.over_mana_cap:
+		return _reject("超过灵力上限")
+	if card.cost > d.city.mana - d.reserved:
+		return _reject("可用灵力不足")
+	var channel := 0 if x <= C.NEAR_END else (C.MID_CHANNEL if x <= C.MID_END else C.FAR_CHANNEL)
+	var walk: float = maxf(0.0, d.lanes[lane].front_x - x) / card.speed
+	return {"ok": true, "reason": "", "lane": lane, "x": x, "card_id": card_id,
+		"cost": card.cost, "channel_ticks": channel, "due_tick": d.tick + channel,
+		"eta_sec": channel * C.STEP + walk}
+
+
+func issue_summon(card_id: String, lane: int, x: float) -> Dictionary:
+	var p := preview_summon(card_id, lane, x)
+	if p.ok:
+		p.seq = _record("summon_start", p.duplicate())
+		p.status = "pending"
+		d.reserved += p.cost
+		d.orders.append(p.duplicate())
+	return p
+
+
+func _orders(closing := false) -> void:
+	for order in d.orders:
+		if order.status != "pending":
+			continue
+		var reason := ""
+		if closing or not _open():
+			reason = "波次结束" if closing else "生产窗关闭"
+		elif not _controlled(order.lane, order.x):
+			reason = "失去控制"
+		elif d.tick < order.due_tick:
+			continue
+		d.reserved -= order.cost
+		if reason != "":
+			order.status = "cancelled"
+			order.reason = reason
+			_emit("summon_cancel", order.duplicate())
+		else:
+			order.status = "landed"
+			d.city.mana -= order.cost
+			d.report.mana_spent += order.cost
+			_emit("summon_land", order.duplicate())
+			_produce(order.card_id, order.lane, order.x, "active")
+
+
+func _bridge_x(u: Dictionary) -> float:
+	return clampf(u.x, C.BRIDGE_LEFT, C.BRIDGE_RIGHT)
+
+
+func preview_transfer(from_lane: int, ratio_key: String) -> Dictionary:
+	if d.result != "" or from_lane not in [0, 1] or not RATIOS.has(ratio_key):
+		return _reject("调兵指令无效")
+	var candidates := []
+	var total := 0
+	for u in d.units:
+		if u.enemy or u.lane != from_lane or u.to_lane >= 0:
+			continue
+		total += 1
+		if u.root_until > d.tick or u.speed <= 0 or u.engaged:
+			continue
+		var distance := absf(u.x - _bridge_x(u))
+		var vertical := absf(u.y - C.LANE_Y[1 - from_lane])
+		candidates.append({"uid": u.uid, "distance": distance,
+			"eta": (ceili(distance * C.TICK_HZ / u.speed) + ceili(vertical * C.TICK_HZ / u.speed)) * C.STEP})
+	if candidates.is_empty():
+		return _reject("暂无可调部队")
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.uid < b.uid if a.distance == b.distance else a.distance < b.distance)
+	var count := maxi(1, floori(float(candidates.size()) / RATIOS[ratio_key]))
+	var ids := []
+	var eta := 0.0
+	for i in count:
+		ids.append(candidates[i].uid)
+		eta = maxf(eta, candidates[i].eta)
+	return {"ok": true, "reason": "", "from_lane": from_lane, "to_lane": 1 - from_lane,
+		"ratio_key": ratio_key, "uids": ids, "count": count, "left": total - count, "eta_sec": eta}
+
+
+func issue_transfer(from_lane: int, ratio_key: String) -> Dictionary:
+	var p := preview_transfer(from_lane, ratio_key)
+	if p.ok:
+		p.seq = _record("transfer_start", p.duplicate(true))
+		for u in d.units:
+			if u.uid in p.uids:
+				u.to_lane = p.to_lane
+				u.bridge_x = _bridge_x(u)
+				u.transfer_seq = p.seq
+		_update_lines()
+	return p
+
+
+func pending_count() -> int:
+	var n := 0
+	for row in d.wave.plan:
+		if row.actual_tick < 0 and not row.cancelled:
+			n += 1
+	return n
+
+
+func _produce(id: String, lane: int, x: float, source: String) -> int:
+	var card := U.resolve_card(d.city.cards[id], d.city.mana_cap)
+	_batch(card, lane, x, source, card.batch)
+	return card.interval_ticks
+
+
+func _batch(card: Dictionary, lane: int, x: float, source: String, count: int, plan_id := -1) -> void:
+	var id: int = d.batches.size()
+	d.batches.append({"id": id, "card_id": card.id, "kind": card.kind, "lane": lane, "x": x,
+		"source": source, "tick": d.tick, "count": count, "cost": card.cost, "plan_id": plan_id})
+	if source == "auto":
+		d.report.auto_batches += 1
+	for i in count:
+		_spawn(card, lane, x, source == "enemy", id)
+
+
+func _spawn(card: Dictionary, lane: int, x: float, enemy: bool, batch_id: int, parent := -1) -> Dictionary:
+	d.uid += 1
+	var u := card.duplicate(true)
+	var index := lane * 2 + int(enemy)
+	var file: int = d.files[index] % C.FRONT_WIDTH
+	d.files[index] += 1
+	u.merge({"uid": d.uid, "enemy": enemy, "batch_id": batch_id, "parent_uid": parent,
+		"lane": lane, "x": x, "y": C.LANE_Y[lane] + (file - (C.FRONT_WIDTH - 1) * 0.5) * C.FILE_GAP,
+		"to_lane": -1, "bridge_x": 0.0, "transfer_seq": -1, "target": -1,
+		"initial_max_hp": u.hp, "current_max_hp": u.hp, "stable_ticks_left": u.stable_ticks,
+		"age": 0, "ready_tick": d.tick, "root_until": 0, "slow_until": 0, "web_used": false,
+		"engaged": false, "queue": 0})
+	d.units.append(u)
+	_emit("spawn", {"uid": u.uid, "lane": lane, "x": x, "y": u.y, "kind": u.kind,
+		"enemy": enemy, "batch_id": batch_id, "parent_uid": parent})
+	return u
+
+
+func _dispatch() -> void:
+	if _open():
+		for b in d.city.barracks:
+			if b.card_id != "" and b.next_tick <= d.tick:
+				b.next_tick = d.tick + _produce(b.card_id, b.lane, C.GATE_X, "auto")
+	for row in d.wave.plan:
+		if row.actual_tick < 0 and not row.cancelled and row.due_tick <= d.tick:
+			row.actual_tick = d.tick
+			_batch(U.stats(row.kind), row.lane, C.BARRACKS_X, "enemy", row.count, row.id)
+
+
+func _suppress(lane: int) -> void:
+	var line: Dictionary = d.lanes[lane]
+	if line.delay_ticks >= C.SUPPRESS_LIMIT:
+		return
+	var delayed := false
+	for row in d.wave.plan:
+		if row.lane == lane and row.actual_tick < 0 and not row.cancelled:
+			row.due_tick += 1
+			delayed = true
+	if delayed:
+		line.delay_ticks += 1
+		_emit("suppress", {"lane": lane, "delay_ticks": line.delay_ticks})
+
+
+func _update_lines() -> void:
+	for lane in 2:
+		var line: Dictionary = d.lanes[lane]
+		line.front_x = C.GATE_X
+		line.count = 0
+		var enemy_x := C.BARRACKS_X
+		for u in d.units:
+			if u.lane != lane or u.to_lane >= 0:
+				continue
+			if u.enemy:
+				enemy_x = minf(enemy_x, u.x)
+			else:
+				line.count += 1
+				line.front_x = maxf(line.front_x, u.x)
+		# 本波只有沿路步行的地面兵。敌方最靠左的单位切断其后整段土地。
+		line.control_x = clampf(minf(line.front_x, enemy_x - C.MELEE), C.NEAR_END, C.DROP_MAX)
+
+func _nearest(u: Dictionary, opponents: Array) -> Dictionary:
+	var best := {}
+	var dist := INF
+	for v in opponents:
+		if u.to_lane < 0 and v.to_lane < 0 and v.lane != u.lane:
+			continue
+		var dx: float = v.x - u.x
+		var dy: float = v.y - u.y
+		var r2 := dx * dx + dy * dy
+		if (v.to_lane >= 0 or u.to_lane >= 0) and r2 > u.reach * u.reach:
+			continue
+		if r2 < dist:
+			dist = r2
+			best = v
+	return best
+
+
+func _travel(u: Dictionary, stride: float) -> void:
+	if u.x != u.bridge_x:
+		u.x = move_toward(u.x, u.bridge_x, stride)
+		return
+	var y: float = C.LANE_Y[u.to_lane]
+	u.y = move_toward(u.y, y, stride)
+	if u.y == y:
+		u.lane = u.to_lane
+		u.to_lane = -1
+		if u.transfer_seq > 0:
+			_emit("transfer_arrive", {"uid": u.uid, "lane": u.lane, "seq": u.transfer_seq,
+				"command": d.lanes[u.lane].command})
+
+
+func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
+	u.ready_tick = d.tick + u.cooldown
+	var amount: int = u.damage
+	var fang: Dictionary = O.DEFS.wolf_fang
+	if "wolf_fang" in u.organs and target.hp <= target.initial_max_hp * fang.threshold:
+		amount = ceili(amount * fang.damage)
+	if "web_silk" in u.organs and not u.web_used:
+		var web: Dictionary = O.DEFS.web_silk
+		u.web_used = true
+		target.root_until = maxi(target.root_until, d.tick + web.root)
+		target.slow_until = target.root_until + web.slow
+		_emit("web_root", {"uid": u.uid, "target": target.uid, "until": target.root_until})
+	damage[target.uid] = damage.get(target.uid, 0) + amount
+	_emit("hit", {"uid": u.uid, "target": target.uid, "amount": amount})
+
+
+func _building_hit(u: Dictionary, building: String) -> void:
+	u.ready_tick = d.tick + u.cooldown
+	match building:
+		"gate":
+			d.city.gate_hp = maxi(0, d.city.gate_hp - u.damage)
+		"post":
+			var line: Dictionary = d.lanes[u.lane]
+			line.post_hp = maxi(0, line.post_hp - u.damage)
+		"camp":
+			d.camp_hp = maxi(0, d.camp_hp - u.damage)
+	_emit(building + "_hit", {"uid": u.uid, "kind": u.kind, "amount": u.damage, "lane": u.lane})
+
+
+func _combat() -> Dictionary:
+	# 同一拍先索敌和分配前排，再执行行军/攻击。伤害统一入账，互杀与遍历顺序无关。
+	var teams := [[], []]
+	for u in d.units:
+		teams[int(u.enemy)].append(u)
+	var places := [0, 0, 0, 0]
+	var presses := [false, false]
+	var actions := []
+	for u in d.units:
+		var line: Dictionary = d.lanes[u.lane]
+		var target := _nearest(u, teams[int(not u.enemy)])
+		u.target = target.get("uid", -1)
+		var in_range := false
+		if not target.is_empty():
+			in_range = Vector2(u.x, u.y).distance_squared_to(Vector2(target.x, target.y)) <= u.reach * u.reach
+		var building := "gate" if u.enemy else ("post" if line.post_hp > 0 else "camp")
+		var goal := C.GATE_X if u.enemy else (C.BARRACKS_X if building == "post" else C.CAMP_X)
+		var attack: bool = u.enemy or line.command == ATTACK
+		var on_building: bool = attack and not in_range and absf(goal - u.x) <= u.reach and u.to_lane < 0
+		if not attack:
+			goal = line.hold_x if line.command == HOLD else C.GATE_X
+			if line.command == HOLD and not target.is_empty() and target.x <= goal + C.GUARD_RADIUS:
+				goal = u.x if in_range else target.x
+		elif not target.is_empty() and not on_building:
+			if u.enemy:
+				goal = maxf(goal, target.x)
+			else:
+				goal = minf(goal, target.x)
+		u.engaged = false
+		var index: int = u.lane * 2 + int(u.enemy)
+		var waiting: bool = u.queue > 0 and places[index] >= C.FRONT_WIDTH
+		u.queue = 0
+		if (in_range or on_building or waiting) and u.reach <= C.MELEE:
+			places[index] += 1
+			u.queue = maxi(0, places[index] - C.FRONT_WIDTH)
+			if u.queue > 0:
+				if attack or line.command == HOLD:
+					var row := ceili(float(u.queue) / C.FRONT_WIDTH)
+					var anchor: float = target.x if not target.is_empty() and not on_building else goal
+					goal = anchor + (1 if u.enemy else -1) * (C.MELEE + C.ROW_GAP * row)
+					if not attack:
+						goal = minf(goal, line.hold_x + C.GUARD_RADIUS)
+				in_range = false
+				on_building = false
+			else:
+				u.engaged = in_range and u.to_lane < 0
+		actions.append([u, target, in_range, on_building, building, goal])
+	var damage := {}
+	for action in actions:
+		var u: Dictionary = action[0]
+		var stride: float = u.speed * C.STEP
+		if d.tick < u.root_until:
+			stride = 0
+		elif d.tick < u.slow_until:
+			stride *= O.DEFS.web_silk.speed
+		if action[2] and d.tick >= u.ready_tick:
+			_strike(u, action[1], damage)
+		if u.to_lane >= 0:
+			_travel(u, stride)
+		elif action[3]:
+			if action[4] == "post":
+				presses[u.lane] = true
+			if d.tick >= u.ready_tick:
+				_building_hit(u, action[4])
+		elif not action[2] or (not u.enemy and d.lanes[u.lane].command != ATTACK):
+			u.x = move_toward(u.x, clampf(action[5], C.GATE_X, C.CAMP_X), stride)
+	for lane in 2:
+		if presses[lane]:
+			_suppress(lane)
+	return damage
+
+
+func heal(uid: int, amount: int) -> int:
+	for u in d.units:
+		if u.uid == uid and amount > 0:
+			var gain := mini(amount, u.current_max_hp - u.hp)
+			u.hp += gain
+			return gain
+	return 0
+
+
+func _decay(u: Dictionary) -> void:
+	u.age += 1
+	if u.stable_ticks_left > 0:
+		u.stable_ticks_left -= 1
+	elif u.decay_rate_per_sec > 0:
+		var elapsed: int = u.age - u.stable_ticks
+		if elapsed % C.TICK_HZ == 0:
+			var seconds := elapsed * C.STEP
+			u.current_max_hp = maxi(0, ceili(u.initial_max_hp * (1.0 - seconds * u.decay_rate_per_sec)))
+			u.hp = mini(u.hp, u.current_max_hp)
+
+
+func _credit_kill() -> void:
+	d.report.kills += 1
+	if d.report.kill_mana < C.KILL_BUDGET and d.city.mana < d.city.mana_cap:
+		d.city.mana += 1
+		d.report.kill_mana += 1
+
+
+func _casualties(damage: Dictionary) -> void:
+	var alive := []
+	var split := []
+	for u in d.units:
+		u.hp -= damage.get(u.uid, 0)
+		if u.hp <= 0:
+			_emit("kill", {"uid": u.uid, "kind": u.kind, "enemy": u.enemy, "lane": u.lane,
+				"reason": COMBAT_DEATH, "x": u.x, "y": u.y})
+			if u.enemy and not u.is_summoned_minion:
+				_credit_kill()
+			elif not u.enemy and "bone_marrow" in u.organs and not u.is_summoned_minion:
+				split.append(u)
+			continue
+		_decay(u)
+		if u.current_max_hp <= 0:
+			_emit("despawn", {"uid": u.uid, "reason": DESPAWN, "lane": u.lane, "kind": u.kind})
+		else:
+			alive.append(u)
+	d.units = alive
+	var marrow: Dictionary = O.DEFS.bone_marrow
+	for parent in split:
+		for i in marrow.count:
+			var child := _spawn(U.stats(marrow.child), parent.lane, parent.x, false, parent.batch_id, parent.uid)
+			if parent.to_lane >= 0:
+				child.y = parent.y
+				# 在桥上裂生的骨卒脱离派遣，就近返回主路。
+				child.to_lane = 0 if child.y < (C.LANE_Y[0] + C.LANE_Y[1]) * 0.5 else 1
+				child.bridge_x = child.x
+				events.back().y = child.y
+			_emit("split_spawn", {"uid": child.uid, "parent_uid": parent.uid})
+
+
+func _recycle() -> void:
+	var theoretical := 0.0
+	var eligible := 0
+	for u in d.units:
+		if u.enemy or u.is_summoned_minion:
+			continue
+		var batch: Dictionary = d.batches[u.batch_id]
+		theoretical += float(batch.cost) / batch.count * u.hp / u.initial_max_hp * C.RECYCLE_RATE
+		eligible += 1
+	var cap: float = d.city.mana_cap * C.RECYCLE_CAP
+	var capped := minf(theoretical, cap)
+	var space: int = d.city.mana_cap - d.city.mana
+	var amount := floori(minf(capped, space))
+	d.report.recycle = {"eligible": eligible, "theoretical": theoretical, "cap": cap,
+		"cap_loss": theoretical - capped, "space": space, "received": amount,
+		"overflow": maxf(0.0, capped - space), "rounding": minf(capped, space) - amount}
+	d.city.mana += amount
+
+
+func _finish(result: String) -> void:
+	d.result = result
+	d.city.phase = "end"
+	_orders(true)
+	for row in d.wave.plan:
+		if row.actual_tick < 0:
+			row.cancelled = true
+			d.report.cancelled_enemies += row.count
+	if result != DEFEAT:
+		_recycle()
+	for u in d.units:
+		if u.enemy:
+			d.report.withdrawn += 1
+		elif result != DEFEAT:
+			_emit("recycle", {"uid": u.uid, "reason": WAVE_RECYCLE, "eligible": not u.is_summoned_minion})
+	d.units.clear()
+	_update_lines()
+	_emit("wave_end", {"result": result, "report": d.report.duplicate(true)})
+
+
+func _judge() -> void:
+	if d.city.gate_hp <= 0:
+		_finish(DEFEAT)
+	elif d.wave.wave_type == "normal":
+		if pending_count() > 0:
+			if d.camp_hp <= 0:
+				_finish(VICTORY_BREACH)
+		else:
+			for u in d.units:
+				if u.enemy:
+					return
+			_finish(VICTORY_DEFEND)
+
+
+func step() -> Array:
+	if paused or d.result != "":
+		return []
+	events = d.pending_events
+	d.pending_events = []
+	if _open() and d.tick > 0 and d.tick % C.MANA_PERIOD == 0:
+		d.city.mana = mini(d.city.mana_cap, d.city.mana + 1)
+	_orders()
+	_dispatch()
+	_casualties(_combat())
+	_update_lines()
+	# 失控当拍即取消，防止两次边界之间重新夺回后误落地。
+	_orders()
+	_judge()
+	d.tick += 1
+	return events.duplicate(true)
