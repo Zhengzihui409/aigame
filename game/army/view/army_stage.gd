@@ -1,4 +1,5 @@
 extends Node2D
+const Ink = preload("res://army/view/army_ink.gd")
 ## Mount at the viewport origin, underneath the HUD. No independent process or input loop.
 const C = preload("res://army/data/config.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
@@ -193,9 +194,9 @@ func _poly(canvas: Node2D, coords: Array, tint: Color) -> void:
 	var points := PackedVector2Array()
 	for i in range(0,coords.size(),2):
 		points.append(Vector2(coords[i],coords[i+1]))
-	canvas.draw_colored_polygon(points,tint)
+	Ink.fill(canvas, points,tint)
 	points.append(points[0])
-	canvas.draw_polyline(points,tint,0.8,true)
+	Ink.polyline(canvas, points,tint,0.8,true)
 
 
 func _wash(c: Node2D, rect: Rect2, top: Color, bottom: Color) -> void:
@@ -204,9 +205,9 @@ func _wash(c: Node2D, rect: Rect2, top: Color, bottom: Color) -> void:
 
 
 func _gem(canvas: Node2D, p: Vector2, r: float, color: Color) -> void:
-	canvas.draw_colored_polygon([p+Vector2.UP*r,p+Vector2.RIGHT*r*0.68,p+Vector2.DOWN*r,p+Vector2.LEFT*r*0.68],color)
-	canvas.draw_colored_polygon([p+Vector2.UP*r,p,p+Vector2.LEFT*r*0.68],color.lightened(0.64))
-	canvas.draw_colored_polygon([p+Vector2.DOWN*r,p,p+Vector2.RIGHT*r*0.68],color.darkened(0.43))
+	Ink.fill(canvas, [p+Vector2.UP*r,p+Vector2.RIGHT*r*0.68,p+Vector2.DOWN*r,p+Vector2.LEFT*r*0.68],color)
+	Ink.fill(canvas, [p+Vector2.UP*r,p,p+Vector2.LEFT*r*0.68],color.lightened(0.64))
+	Ink.fill(canvas, [p+Vector2.DOWN*r,p,p+Vector2.RIGHT*r*0.68],color.darkened(0.43))
 
 
 func _terrain() -> void:
@@ -229,17 +230,17 @@ func _paint() -> void:
 			continue
 		var p := _map(Vector2(x,344+fmod(j*13.6,29)))
 		var flicker := 0.5+0.5*sin(time*1.7+j)
-		c.draw_line(p,p+Vector2(8+19*flicker,0),Color(0.69,1,0.99,0.43*flicker),1.5,true)
+		Ink.line(c, p,p+Vector2(8+19*flicker,0),Color(0.69,1,0.99,0.43*flicker),1.5,true)
 		if j%3 == 0:
 			p.y -= 6+9*flicker
 			_glow(c,p,Vector2(32,41),Color(0.24,1,0.86,flicker*0.87))
-			c.draw_circle(p,1.3+flicker,Color("cbfff2"),true,-1,true)
+			Ink.circle(c, p,1.3+flicker,Color("cbfff2"),true,-1,true)
 	for x in [443,556]:
 		for y in [293,404]:
 			_flame(_map(Vector2(x,y-26)),19)
 	for i in 54:
 		var p := Vector2(fposmod(i*317.4+time*5,_width),340+sin(i*8.3+time*0.5)*30)
-		c.draw_circle(p,1.2,Color(0.56,0.93,1,0.43+sin(i+time)*0.25),true,-1,true)
+		Ink.circle(c, p,1.2,Color(0.56,0.93,1,0.43+sin(i+time)*0.25),true,-1,true)
 	if _state.is_empty():
 		return
 	_castle()
@@ -282,7 +283,7 @@ func _flame(p: Vector2, size: float) -> void:
 	for j in 6:
 		var t := fposmod(_fx.clock*0.65+j/6.0,1)
 		var a := p+Vector2(sin(j*9+t*6)*size*0.36,-size*(0.7+t*1.7))
-		_field.draw_circle(a,1.8*(1-t),Color(GOLD,1-t),true,-1,true)
+		Ink.circle(_field, a,1.8*(1-t),Color(GOLD,1-t),true,-1,true)
 
 
 func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
@@ -294,10 +295,10 @@ func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
 	if progress > 0:
 		Actors.capsule(c,left,width*progress,9,tint.darkened(0.26))
 		Actors.capsule(c,left-Vector2(0,1.7),width*progress,4,tint)
-		c.draw_line(left-Vector2(0,3),left+Vector2(width*progress,-3),tint.lightened(0.48),1,true)
+		Ink.line(c, left-Vector2(0,3),left+Vector2(width*progress,-3),tint.lightened(0.48),1,true)
 	for i in range(1,5):
 		var mark := left+Vector2(width*i/5,0)
-		c.draw_line(mark-Vector2(0,4),mark+Vector2(0,4),Color("07152690"),1)
+		Ink.line(c, mark-Vector2(0,4),mark+Vector2(0,4),Color("07152690"),1)
 	for side in [-1,1]:
 		_gem(c,p+Vector2(side*(width/2+5),0),8,GOLD)
 
@@ -316,7 +317,7 @@ func _castle() -> void:
 			c.draw_rect(Rect2(brick,Vector2(29,11)),Color("2a3c56"))
 	for i in 8:
 		c.draw_rect(Rect2(-184+i*16,-147,10,12),Color("405572"))
-	c.draw_line(Vector2(-186,-134),Vector2(-57,-134),Color("b58458"),2,true)
+	Ink.line(c, Vector2(-186,-134),Vector2(-57,-134),Color("b58458"),2,true)
 	c.draw_set_transform(Vector2.ZERO)
 	c.draw_texture_rect(CITY,Rect2(center-Vector2(137,100),Vector2(274,202)),false)
 	_glow(c,center-Vector2(0,38),Vector2(252,206),Color("ff792177"))
@@ -329,8 +330,8 @@ func _castle() -> void:
 	if _state.city.gate_hp > 0:
 		for i in 2:
 			var gate := _map(Vector2(C.GATE_X,C.LANE_Y[i]))
-			c.draw_arc(gate-Vector2(47,0),66,-0.83,0.83,32,Color("59fff032"),8,true)
-			c.draw_arc(gate-Vector2(47,0),66,-0.83,0.83,32,Color("85f5e7bc"),2,true)
+			Ink.arc(c, gate-Vector2(47,0),66,-0.83,0.83,32,Color("59fff032"),8,true)
+			Ink.arc(c, gate-Vector2(47,0),66,-0.83,0.83,32,Color("85f5e7bc"),2,true)
 			_gem(c,gate+Vector2(19,0),7,SEA)
 
 
@@ -341,25 +342,25 @@ func _sally_port(gate: Vector2) -> void:
 	_poly(c,[-31,1,-25,-25,-25,-48,25,-48,25,-25,31,1],Color("39506a"))
 	_poly(c,[-36,-43,-24,-51,0,-66,24,-51,36,-43,0,-39],Color("236373"))
 	_poly(c,[0,-66,24,-51,36,-43,0,-39],Color("174456"))
-	c.draw_polyline([Vector2(-30,-45),Vector2(0,-65),Vector2(30,-45)],Color("6dafb8"),1.5,true)
-	c.draw_polyline([Vector2(-29,-48),Vector2(0,-44),Vector2(29,-48)],Color("122f43"),2,true)
-	c.draw_polyline([Vector2(-36,-43),Vector2(0,-39),Vector2(36,-43)],GOLD,2,true)
+	Ink.polyline(c, [Vector2(-30,-45),Vector2(0,-65),Vector2(30,-45)],Color("6dafb8"),1.5,true)
+	Ink.polyline(c, [Vector2(-29,-48),Vector2(0,-44),Vector2(29,-48)],Color("122f43"),2,true)
+	Ink.polyline(c, [Vector2(-36,-43),Vector2(0,-39),Vector2(36,-43)],GOLD,2,true)
 	_gem(c,Vector2(0,-51),8,GOLD)
 	c.draw_rect(Rect2(-17,-24,34,27),INK)
-	c.draw_circle(Vector2(0,-24),17,INK,true,-1,true)
-	c.draw_arc(Vector2(0,-24),17,PI,TAU,24,GOLD,2,true)
+	Ink.circle(c, Vector2(0,-24),17,INK,true,-1,true)
+	Ink.arc(c, Vector2(0,-24),17,PI,TAU,24,GOLD,2,true)
 	for side in [-1,1]:
-		c.draw_line(Vector2(side*17,-24),Vector2(side*17,3),GOLD,2,true)
+		Ink.line(c, Vector2(side*17,-24),Vector2(side*17,3),GOLD,2,true)
 		for i in 3:
-			c.draw_line(Vector2(side*25,-27+i*9),Vector2(side*20,-27+i*9),Color("788a93"),2,true)
+			Ink.line(c, Vector2(side*25,-27+i*9),Vector2(side*20,-27+i*9),Color("788a93"),2,true)
 	_wash(c,Rect2(-15,-24,30,26),Color("e2703000"),Color("ffb947d0"))
 	for x in range(-12,13,6):
-		c.draw_line(Vector2(x,-33),Vector2(x,-25+absf(x)*0.23),Color("91684a"),2,true)
+		Ink.line(c, Vector2(x,-33),Vector2(x,-25+absf(x)*0.23),Color("91684a"),2,true)
 	for side in [-1,1]:
 		_gem(c,Vector2(side*22,-33),4,GOLD)
 	for i in 3:
 		c.draw_rect(Rect2(-19-i*3,2+3*i,38+i*6,3),Color("152437"))
-		c.draw_line(Vector2(-19-i*3,2+3*i),Vector2(19+i*3,2+3*i),GOLD,1,true)
+		Ink.line(c, Vector2(-19-i*3,2+3*i),Vector2(19+i*3,2+3*i),GOLD,1,true)
 	c.draw_set_transform(Vector2.ZERO)
 	_glow(c,gate-Vector2(56,5),Vector2(144,65),Color("ff9a39a1"))
 	_glow(c,gate+Vector2(4,3),Vector2(162,41),Color("ffd2726a"))
@@ -375,7 +376,7 @@ func _spire(p: Vector2, scale: float, side: int) -> void:
 	_poly(c,[4,-154,21,-92,0,-83,9,-104],Color("50192f"))
 	_poly(c,[-22,-96,4,-154,-10,-100,0,-83],Color("f05a58"))
 	_poly(c,[-24,-101,1,-87,32,-107,21,-82,1,-74,-17,-83],Color("843546"))
-	c.draw_polyline([Vector2(-24,-101),Vector2(1,-87),Vector2(32,-107)],Color("ff8164"),2,true)
+	Ink.polyline(c, [Vector2(-24,-101),Vector2(1,-87),Vector2(32,-107)],Color("ff8164"),2,true)
 	for i in 2:
 		_poly(c,[-10+i*14,-42,-10+i*14,-65,-7+i*14,-71,-4+i*14,-65,-5+i*14,-44],Color("ff543c"))
 	_gem(c,Vector2(2,-82),6,GOLD)
@@ -425,7 +426,7 @@ func _camp() -> void:
 	for i in 18:
 		var f := fposmod(i/18.0+_fx.clock*0.32,1)
 		var a := p+Vector2(sin(i*13.5+f*3)*59,-35-193*f)
-		c.draw_line(a,a+Vector2(2,-6),Color(RED,1-f),2,true)
+		Ink.line(c, a,a+Vector2(2,-6),Color(RED,1-f),2,true)
 
 
 func _damage(p: Vector2, health: float, scale: float) -> void:
@@ -438,9 +439,9 @@ func _damage(p: Vector2, health: float, scale: float) -> void:
 		var fissure := PackedVector2Array([root])
 		for offset: Vector2 in [Vector2(-6,12),Vector2(0,16),Vector2(-12,21),Vector2(-8,27),Vector2(-19,42)]:
 			fissure.append(root+offset*Vector2(side,1)*scale)
-		_field.draw_polyline(fissure,Color("190e25"),6*scale,true)
-		_field.draw_polyline(fissure,Color("ff8a48"),2.6*scale,true)
-		_field.draw_line(fissure[3],fissure[3]+Vector2(-14*side,2)*scale,GOLD,1.4*scale,true)
+		Ink.polyline(_field, fissure,Color("190e25"),6*scale,true)
+		Ink.polyline(_field, fissure,Color("ff8a48"),2.6*scale,true)
+		Ink.line(_field, fissure[3],fissure[3]+Vector2(-14*side,2)*scale,GOLD,1.4*scale,true)
 		_glow(_field,root,Vector2.ONE*61*scale,Color("ff39089a"))
 		for j in 7:
 			var t := fposmod(_fx.clock*0.6+j/7.0+i*0.4,1)
@@ -448,8 +449,8 @@ func _damage(p: Vector2, health: float, scale: float) -> void:
 			var size := (31+47*t)*scale
 			var tint := Color("532e3c").lerp(Color("9ba0bd"),t)
 			_glow(_field,smoke,Vector2.ONE*size,Color(tint,(1-t)*0.94))
-			_field.draw_circle(smoke,size*0.22,Color(tint,(1-t)*0.4),true,-1,true)
-			_field.draw_circle(smoke+Vector2(9,7),1.4,Color(GOLD,1-t))
+			Ink.circle(_field, smoke,size*0.22,Color(tint,(1-t)*0.4),true,-1,true)
+			Ink.circle(_field, smoke+Vector2(9,7),1.4,Color(GOLD,1-t))
 
 
 func _label(p: Vector2, text: String, color: Color, size := 18) -> void:
@@ -493,17 +494,17 @@ func _post(lane: int) -> void:
 	c.draw_texture_rect(SHIELD,Rect2(p-Vector2(55,92),Vector2(22,24)),false)
 	if due >= 0:
 		var dial := p+Vector2(48,-80)
-		c.draw_circle(dial,15,INK,true,-1,true)
-		c.draw_arc(dial,13,0,TAU,32,Color("634453"),2,true)
-		c.draw_arc(dial,13,-PI/2,TAU*clampf(due*C.STEP/12.0,0.01,1)-PI/2,36,GOLD,2.5,true)
+		Ink.circle(c, dial,15,INK,true,-1,true)
+		Ink.arc(c, dial,13,0,TAU,32,Color("634453"),2,true)
+		Ink.arc(c, dial,13,-PI/2,TAU*clampf(due*C.STEP/12.0,0.01,1)-PI/2,36,GOLD,2.5,true)
 		_label(dial,str(ceili(due*C.STEP)),GOLD,15)
 	if locked and due >= 0:
 		for side in [-1,1]:
 			for j in range(-4,5):
 				var a := center+Vector2(j*11,side*j*6-9)
 				c.draw_set_transform(a,side*0.5,Vector2(1,0.55 if j%2 else 0.85))
-				c.draw_arc(Vector2.ZERO,8,0,TAU,20,INK,6,true)
-				c.draw_arc(Vector2.ZERO,8,0,TAU,20,ICE if side > 0 else GOLD,2.6,true)
+				Ink.arc(c, Vector2.ZERO,8,0,TAU,20,INK,6,true)
+				Ink.arc(c, Vector2.ZERO,8,0,TAU,20,ICE if side > 0 else GOLD,2.6,true)
 		c.draw_set_transform(Vector2.ZERO)
 		_gem(c,center-Vector2(0,9),16,ICE)
 		_label(p-Vector2(0,106),"封锁中 +%.1fs" % (line.delay_ticks*C.STEP),ICE)
@@ -517,8 +518,8 @@ func _lane_marks(lane: int) -> void:
 	if selected:
 		for edge in [-1,1]:
 			var rim := _rim(C.DROP_MIN,C.DROP_MAX,y,edge)
-			c.draw_polyline(rim,Color(GOLD,0.19),5,true)
-			c.draw_polyline(rim,Color(GOLD,0.74),1.4,true)
+			Ink.polyline(c, rim,Color(GOLD,0.19),5,true)
+			Ink.polyline(c, rim,Color(GOLD,0.74),1.4,true)
 			_gem(c,rim[0],6,GOLD)
 	if _overlay.get("summon_card_id","") != "":
 		var end: float = line.control_x
@@ -541,7 +542,7 @@ func _lane_marks(lane: int) -> void:
 		else:
 			var a := _map(start)
 			var b := _map(finish)
-			c.draw_line(a,b,Color(GOLD,0.4),1.7,true)
+			Ink.line(c, a,b,Color(GOLD,0.4),1.7,true)
 			for i in 3:
 				_arrow(b-Vector2(i*12,0),Vector2.RIGHT,Color(GOLD,0.85-i*0.2),7)
 
@@ -576,8 +577,8 @@ func _zone(y: float, a: float, b: float, color: Color, mode: int) -> void:
 			c.draw_primitive([left,right,r,l],[top,top,inner,inner],[])
 			c.draw_primitive([left,right,right+axis*9,left+axis*9],
 				[top,top,Color(color,0),Color(color,0)],[])
-		c.draw_polyline(rim,Color(color,0.35),6,true)
-		c.draw_polyline(rim,color.lightened(0.28),1.8,true)
+		Ink.polyline(c, rim,Color(color,0.35),6,true)
+		Ink.polyline(c, rim,color.lightened(0.28),1.8,true)
 		for i in range(2,rim.size()-1,5):
 			var p := rim[i]
 			_gem(c,p,4,color.lightened(0.62))
@@ -595,7 +596,7 @@ func _zone(y: float, a: float, b: float, color: Color, mode: int) -> void:
 			x += step
 	var marker := _map(Vector2(a,y))
 	_glow(c,marker,Vector2(25,133),Color(color,0.86))
-	c.draw_line(marker-Vector2(-7,42),marker+Vector2(-7,42),color.lightened(0.52),1.7,true)
+	Ink.line(c, marker-Vector2(-7,42),marker+Vector2(-7,42),color.lightened(0.52),1.7,true)
 	for offset in [-31,0,31]:
 		_gem(c,marker+Vector2(-0.17,1)*offset,6,color.lightened(0.58))
 	if b-a >= 47:
@@ -610,18 +611,18 @@ func _flag(x: float, y: float, tint: Color) -> void:
 	var arc := PackedVector2Array([Vector2.ZERO])
 	for i in 33:
 		arc.append(Vector2.from_angle(-PI/2+i*PI/32)*C.GUARD_RADIUS)
-	c.draw_colored_polygon(arc,Color(tint,0.15))
-	c.draw_arc(Vector2.ZERO,C.GUARD_RADIUS,-PI/2,PI/2,48,Color(tint,0.72),3,true)
+	Ink.fill(c, arc,Color(tint,0.15))
+	Ink.arc(c, Vector2.ZERO,C.GUARD_RADIUS,-PI/2,PI/2,48,Color(tint,0.72),3,true)
 	c.draw_set_transform(p)
-	c.draw_line(Vector2.ZERO,Vector2.UP*91,INK,6,true)
-	c.draw_line(Vector2.ZERO,Vector2.UP*91,GOLD,2.5,true)
+	Ink.line(c, Vector2.ZERO,Vector2.UP*91,INK,6,true)
+	Ink.line(c, Vector2.ZERO,Vector2.UP*91,GOLD,2.5,true)
 	c.draw_set_transform(Vector2.ZERO)
 
 
 func _flag_top(p: Vector2, tint: Color) -> void:
 	var c := _field
 	c.draw_set_transform(p-Vector2(0,22))
-	c.draw_line(Vector2.UP*64,Vector2.UP*95,GOLD,2.5,true)
+	Ink.line(c, Vector2.UP*64,Vector2.UP*95,GOLD,2.5,true)
 	_gem(c,Vector2(0,-95),8,GOLD)
 	var edge := 45+sin(_fx.clock*4)*4
 	_poly(c,[0,-85,18,-88,edge,-80,35,-66,edge,-53,21,-59,0,-54],GOLD)
@@ -633,7 +634,7 @@ func _flag_top(p: Vector2, tint: Color) -> void:
 func _arrow(tip: Vector2, dir: Vector2, tint: Color, r: float) -> void:
 	var base := tip-dir*r
 	var wing := dir.orthogonal()*r*0.74
-	_field.draw_polyline([base-wing,tip,base+wing],tint,3,true)
+	Ink.polyline(_field, [base-wing,tip,base+wing],tint,3,true)
 
 
 func _dashes(a: Vector2, b: Vector2, tint: Color) -> void:
@@ -641,8 +642,8 @@ func _dashes(a: Vector2, b: Vector2, tint: Color) -> void:
 	var length := a.distance_to(b)
 	var s := fposmod(_fx.clock*37,17)
 	while s < length:
-		_field.draw_line(a+dir*s,a+dir*minf(s+10,length),INK,5,true)
-		_field.draw_line(a+dir*s,a+dir*minf(s+10,length),tint,3,true)
+		Ink.line(_field, a+dir*s,a+dir*minf(s+10,length),INK,5,true)
+		Ink.line(_field, a+dir*s,a+dir*minf(s+10,length),tint,3,true)
 		s += 17
 	_arrow(b,dir,tint,12)
 
@@ -653,8 +654,8 @@ func _transfer(lane: int, count: int, preview: bool) -> void:
 	var b := _map(Vector2(x,C.LANE_Y[lane]))
 	_dashes(a,b,GOLD if preview else SEA)
 	var p := a.lerp(b,0.5)+Vector2(-93 if lane == 0 else 93,0)
-	_field.draw_circle(p,19,INK,true,-1,true)
-	_field.draw_circle(p,19,GOLD if preview else SEA,false,2,true)
+	Ink.circle(_field, p,19,INK,true,-1,true)
+	Ink.circle(_field, p,19,GOLD if preview else SEA,false,2,true)
 	_label(p,str(count),Color.WHITE)
 
 
@@ -671,21 +672,21 @@ func _seal(p: Vector2, tint: Color, progress: float) -> void:
 	var c := _field
 	_glow(c,p,Vector2(123,77),Color(tint,0.67))
 	c.draw_set_transform(p,0,Vector2(1,0.60))
-	c.draw_arc(Vector2.ZERO,44,0,TAU,64,tint,2,true)
-	c.draw_arc(Vector2.ZERO,31,0,TAU,64,tint,1.3,true)
+	Ink.arc(c, Vector2.ZERO,44,0,TAU,64,tint,2,true)
+	Ink.arc(c, Vector2.ZERO,31,0,TAU,64,tint,1.3,true)
 	for i in 12:
 		var angle := i*TAU/12+_fx.clock
 		var dir := Vector2.from_angle(angle)
-		c.draw_line(dir*37,dir.rotated(0.45)*37,tint,2,true)
-		c.draw_line(dir*31,dir.rotated(PI/3)*31,tint,1,true)
+		Ink.line(c, dir*37,dir.rotated(0.45)*37,tint,2,true)
+		Ink.line(c, dir*31,dir.rotated(PI/3)*31,tint,1,true)
 		_gem(c,dir*45,5,tint)
 	if progress >= 0.999:
-		c.draw_circle(Vector2.ZERO,23,Color(tint,0.63),true,-1,true)
+		Ink.circle(c, Vector2.ZERO,23,Color(tint,0.63),true,-1,true)
 	elif progress > 0:
 		var points := PackedVector2Array([Vector2.ZERO])
 		for i in 49:
 			points.append(Vector2.from_angle(-PI/2+i*TAU*progress/48)*23)
-		c.draw_colored_polygon(points,Color(tint,0.63))
+		Ink.fill(c, points,Color(tint,0.63))
 	c.draw_set_transform(Vector2.ZERO)
 
 

@@ -1,4 +1,5 @@
 extends RefCounted
+const Ink = preload("res://army/view/army_ink.gd")
 ## Visual time only. A fixed ring bounds bursts and lets simultaneous hits share a frame.
 const C = preload("res://army/data/config.gd")
 const GLOW := preload("res://art/halo.svg")
@@ -136,18 +137,18 @@ func draw(c: Node2D, project: Callable) -> void:
 					var a := maxf(0,t-trail*i/18)
 					var b := maxf(0,t-trail*(i+1)/18)
 					var k := 1-i/18.0
-					c.draw_line(_curve(p,target,a,lift),_curve(p,target,b,lift),
+					Ink.line(c, _curve(p,target,a,lift),_curve(p,target,b,lift),
 						Color(f.tint,k*0.84),k*(4 if home else 2),true)
 				var head := _curve(p,target,t,lift)
 				var size := 38.0 if home else 14.0
 				c.draw_texture_rect(GLOW,Rect2(head-Vector2.ONE*size,Vector2.ONE*size*2),false,f.tint)
-				c.draw_circle(head,4.5 if home else 2.5,Color.WHITE,true,-1,true)
+				Ink.circle(c, head,4.5 if home else 2.5,Color.WHITE,true,-1,true)
 			"mist","cancel":
 				var fog := Color("c094ed") if f.type == "mist" else RED
 				for i in 12:
 					var center := p+Vector2(sin(i*5+t*4)*(12+20*t),-t*(40+5*i)-i*1.8)
 					c.draw_texture_rect(GLOW,Rect2(center-Vector2(18,27),Vector2(36,54)),false,Color(fog,fade*0.56))
-					c.draw_line(center,center+Vector2(1,7),Color(fog,fade),2,true)
+					Ink.line(c, center,center+Vector2(1,7),Color(fog,fade),2,true)
 			"net":
 				var size := 40+55*t
 				c.draw_texture_rect(WEB,Rect2(p-Vector2(size*0.5,size*0.5+20),Vector2.ONE*size),false,Color(ICE,fade))
@@ -158,13 +159,13 @@ func draw(c: Node2D, project: Callable) -> void:
 				c.draw_texture_rect(GLOW,Rect2(p-Vector2(62,60),Vector2(124,105)),false,Color(Color.WHITE if white else ICE,fade))
 				c.draw_set_transform(p,0,Vector2(1,0.88 if white else 0.35))
 				for i in 2:
-					c.draw_arc(Vector2.ZERO,13+42*t+7*i,0,TAU,52,Color(Color.WHITE if white else ICE,fade),3-i,true)
+					Ink.arc(c, Vector2.ZERO,13+42*t+7*i,0,TAU,52,Color(Color.WHITE if white else ICE,fade),3-i,true)
 				c.draw_set_transform(Vector2.ZERO)
 				for i in 9:
 					var v := Vector2.from_angle(i*TAU/9)
 					var a := p+v*(12+t*18) if white else p+Vector2(v.x*32,-t*60)
 					var d := v*21 if white else Vector2.UP*33
-					c.draw_polyline([a,a+d*0.5+Vector2(4,2),a+d],Color(Color.WHITE,fade),2,true)
+					Ink.polyline(c, [a,a+d*0.5+Vector2(4,2),a+d],Color(Color.WHITE,fade),2,true)
 			"spark","death","breach":
 				var size := 28.0 if f.type == "spark" else (120.0 if f.type == "breach" else 59.0)
 				p.y -= 24
@@ -172,5 +173,5 @@ func draw(c: Node2D, project: Callable) -> void:
 				for i in (9 if size < 32 else 23):
 					var dir := Vector2.from_angle(i*2.4+f.seed_id)*size*(0.65+0.17*(i%4))
 					var head := p+dir*t+Vector2(0,t*t*size*0.7)
-					c.draw_line(head,head-dir*0.31,Color("ffb047",fade) if i%2 else col,2.5,true)
-					c.draw_circle(head,1.5,Color(Color.WHITE,fade))
+					Ink.line(c, head,head-dir*0.31,Color("ffb047",fade) if i%2 else col,2.5,true)
+					Ink.circle(c, head,1.5,Color(Color.WHITE,fade))

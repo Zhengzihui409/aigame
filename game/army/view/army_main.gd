@@ -1,4 +1,5 @@
 extends Node2D
+const Ink = preload("res://army/view/army_ink.gd")
 const C = preload("res://army/data/config.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
@@ -369,7 +370,7 @@ func panel(r: Rect2, fill := PANEL, border := EDGE, stitched := false) -> void:
 
 
 func diamond(p: Vector2, radius: float, color: Color) -> void:
-	draw_colored_polygon(PackedVector2Array([p + Vector2.UP * radius, p + Vector2.RIGHT * radius,
+	Ink.fill(self, PackedVector2Array([p + Vector2.UP * radius, p + Vector2.RIGHT * radius,
 		p + Vector2.DOWN * radius, p + Vector2.LEFT * radius]), color)
 
 

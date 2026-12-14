@@ -1,4 +1,5 @@
 extends RefCounted
+const Ink = preload("res://army/view/army_ink.gd")
 ## Foot-relative silhouettes shared between battle and cards. All art faces right
 ## in local space. Only the presentation transform mirrors enemies.
 const WEB := preload("res://art/web.svg")
@@ -142,16 +143,16 @@ func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int
 		# Barb-shaped bases read as attackers even at zero saturation.
 		for i in 2:
 			var p := feet + Vector2(14*i-23,1)
-			c.draw_polyline([p+Vector2(9,-5),p,p+Vector2(9,5)],Color("ff705e"),2,true)
+			Ink.polyline(c, [p+Vector2(9,-5),p,p+Vector2(9,5)],Color("ff705e"),2,true)
 	elif fused:
 		c.draw_set_transform(feet,0,Vector2(1.17,0.4))
-		c.draw_arc(Vector2.ZERO,27,0,TAU,48,ICE,2.5,true)
+		Ink.arc(c, Vector2.ZERO,27,0,TAU,48,ICE,2.5,true)
 		for i in 14:
 			var v := Vector2.from_angle(i*TAU/14+time*0.55)
-			c.draw_line(v*23,v.rotated(0.08)*31,Color.WHITE,1.6,true)
+			Ink.line(c, v*23,v.rotated(0.08)*31,Color.WHITE,1.6,true)
 	else:
 		c.draw_set_transform(feet,0,Vector2(1,0.32))
-		c.draw_arc(Vector2.ZERO,18,0,TAU,40,aura,2,true)
+		Ink.arc(c, Vector2.ZERO,18,0,TAU,40,aura,2,true)
 	var facing := -1.0 if enemy else 1.0
 	# A quick contact beat followed by the smaller opposite recoil.
 	var reach := attack*(1.0+0.55*sin(attack*PI))
@@ -175,12 +176,12 @@ func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int
 	if not enemy and u.stable_ticks_left <= 0 and u.decay_rate_per_sec > 0:
 		var p := feet - Vector2(7,height*0.72)
 		var crack := PackedVector2Array([p,p+Vector2(7,7),p+Vector2(1,10),p+Vector2(9,21)])
-		c.draw_polyline(crack,Color("462e60"),3.5,true)
-		c.draw_polyline(crack,Color("eab9ff"),1.4,true)
+		Ink.polyline(c, crack,Color("462e60"),3.5,true)
+		Ink.polyline(c, crack,Color("eab9ff"),1.4,true)
 		for i in 7:
 			var t := fposmod(time*0.63+i/7.0,1)
 			var a := feet+Vector2(-13+sin(i*7.0+t*4)*10,-t*height)
-			c.draw_line(a,a+Vector2(1,-5),Color(0.86,0.64,1,1-t),2,true)
+			Ink.line(c, a,a+Vector2(1,-5),Color(0.86,0.64,1,1-t),2,true)
 	_bar(feet-Vector2(0,height+6),u)
 
 
@@ -410,16 +411,16 @@ func _bar(p: Vector2, u: Dictionary) -> void:
 	capsule(c,start,width,8,Color("091525"))
 	capsule(c,start,width,5,Color("552739") if u.enemy else Color("12504e"))
 	capsule(c,start,hp,5,tint)
-	c.draw_line(start+Vector2(0,-1),start+Vector2(hp,-1),tint.lightened(0.43),1,true)
+	Ink.line(c, start+Vector2(0,-1),start+Vector2(hp,-1),tint.lightened(0.43),1,true)
 	if cap < width:
 		capsule(c,start+Vector2(cap,0),width-cap,5,Color("59376e"))
 		var edge := cap
 		while edge < width:
-			c.draw_line(Vector2(x+edge,y+5),Vector2(x+minf(edge+3,width),y),Color("b088cc"),1.2,true)
+			Ink.line(c, Vector2(x+edge,y+5),Vector2(x+minf(edge+3,width),y),Color("b088cc"),1.2,true)
 			edge += 5
 
 
 static func capsule(cvs: Node2D, p: Vector2, width: float, h: float, color: Color) -> void:
-	cvs.draw_line(p,p+Vector2(width,0),color,h,true)
-	cvs.draw_circle(p,h/2,color,true,-1,true)
-	cvs.draw_circle(p+Vector2(width,0),h/2,color,true,-1,true)
+	Ink.line(cvs, p,p+Vector2(width,0),color,h,true)
+	Ink.circle(cvs, p,h/2,color,true,-1,true)
+	Ink.circle(cvs, p+Vector2(width,0),h/2,color,true,-1,true)

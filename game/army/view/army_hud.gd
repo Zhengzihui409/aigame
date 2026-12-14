@@ -1,4 +1,5 @@
 extends RefCounted
+const Ink = preload("res://army/view/army_ink.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const C = preload("res://army/data/config.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
@@ -187,20 +188,20 @@ func _plate(u, r: Rect2, fill: Color, rim: Color, cut := 9.0) -> void:
 	var c := minf(cut, minf(r.size.x, r.size.y) * 0.4)
 	var shape := PackedVector2Array([Vector2(x+c,y), Vector2(a-c,y), Vector2(a,y+c),
 		Vector2(a,b-c), Vector2(a-c,b), Vector2(x+c,b), Vector2(x,b-c), Vector2(x,y+c)])
-	u.draw_colored_polygon(shape, fill)
+	Ink.fill(u, shape, fill)
 	shape.append(shape[0])
-	u.draw_polyline(shape, rim.darkened(0.34), 2.0, true)
-	u.draw_polyline(shape.slice(0, 3), rim, 1.5, true)
-	u.draw_line(Vector2(x+c,b-3), Vector2(a-c,b-3), BLACK, 3.0)
-	u.draw_line(Vector2(x+c,y+3), Vector2(a-c,y+3), Color(rim,0.22))
+	Ink.polyline(u, shape, rim.darkened(0.34), 2.0, true)
+	Ink.polyline(u, shape.slice(0, 3), rim, 1.5, true)
+	Ink.line(u, Vector2(x+c,b-3), Vector2(a-c,b-3), BLACK, 3.0)
+	Ink.line(u, Vector2(x+c,y+3), Vector2(a-c,y+3), Color(rim,0.22))
 
 
 func _gem(u, p: Vector2, radius: float, tint: Color) -> void:
 	u.diamond(p, radius + 2, BLACK)
 	u.diamond(p, radius, tint.darkened(0.5))
-	u.draw_colored_polygon([p + Vector2.LEFT * radius, p + Vector2.UP * radius,
+	Ink.fill(u, [p + Vector2.LEFT * radius, p + Vector2.UP * radius,
 		p + Vector2.RIGHT * radius, p], tint)
-	u.draw_colored_polygon([p + Vector2.LEFT * radius, p, p + Vector2.DOWN * radius], tint.darkened(0.22))
+	Ink.fill(u, [p + Vector2.LEFT * radius, p, p + Vector2.DOWN * radius], tint.darkened(0.22))
 	u.diamond(p, radius * 0.48, tint.lightened(0.52))
 
 
@@ -211,58 +212,58 @@ func _mark(u, p: Vector2, action: String, color: Color, scale := 1.0) -> void:
 		Battle.ATTACK:
 			for side in [-1, 1]:
 				u.draw_set_transform(p, side * PI * 0.25, Vector2.ONE * scale)
-				u.draw_colored_polygon([Vector2(0,-23),Vector2(3,-16),Vector2(3,8),Vector2(-3,8),Vector2(-3,-16)], color)
-				u.draw_line(Vector2(0,-15), Vector2(0,7), color.darkened(0.45), 1.5)
-				u.draw_line(Vector2(-8,9), Vector2(8,9), color, 3)
-				u.draw_line(Vector2(0,10), Vector2(0,17), color, 3)
+				Ink.fill(u, [Vector2(0,-23),Vector2(3,-16),Vector2(3,8),Vector2(-3,8),Vector2(-3,-16)], color)
+				Ink.line(u, Vector2(0,-15), Vector2(0,7), color.darkened(0.45), 1.5)
+				Ink.line(u, Vector2(-8,9), Vector2(8,9), color, 3)
+				Ink.line(u, Vector2(0,10), Vector2(0,17), color, 3)
 				u.diamond(Vector2(0,18), 3, color)
 		Battle.HOLD:
 			var shield := PackedVector2Array([Vector2(0,-18),Vector2(16,-12),Vector2(13,5),
 				Vector2(8,13),Vector2(0,19),Vector2(-8,13),Vector2(-13,5),Vector2(-16,-12),Vector2(0,-18)])
-			u.draw_colored_polygon(shield.slice(0,8), color.darkened(0.65))
-			u.draw_polyline(shield, color, 2.5, true)
-			u.draw_line(Vector2(0,-12),Vector2(0,12),color,2.5)
-			u.draw_line(Vector2(-10,-4),Vector2(10,-4),color,2.5)
+			Ink.fill(u, shield.slice(0,8), color.darkened(0.65))
+			Ink.polyline(u, shield, color, 2.5, true)
+			Ink.line(u, Vector2(0,-12),Vector2(0,12),color,2.5)
+			Ink.line(u, Vector2(-10,-4),Vector2(10,-4),color,2.5)
 		"flag":
-			u.draw_line(Vector2(-10,-16), Vector2(-10,17), color, 3)
+			Ink.line(u, Vector2(-10,-16), Vector2(-10,17), color, 3)
 			u.diamond(Vector2(-10,-17), 4, color)
-			u.draw_colored_polygon([Vector2(-7,-14),Vector2(1,-16),Vector2(10,-11),Vector2(18,-12),
+			Ink.fill(u, [Vector2(-7,-14),Vector2(1,-16),Vector2(10,-11),Vector2(18,-12),
 				Vector2(13,-4),Vector2(17,4),Vector2(9,5),Vector2(0,1),Vector2(-7,3)], color)
 			u.diamond(Vector2(4,-6), 4, color.darkened(0.6))
-			u.draw_line(Vector2(-17,17),Vector2(-3,17),color,2)
+			Ink.line(u, Vector2(-17,17),Vector2(-3,17),color,2)
 		Battle.RETREAT:
-			u.draw_arc(Vector2(4,3), 11, -PI * 0.5, PI * 0.5, 18, color, 5, true)
-			u.draw_line(Vector2(4,14),Vector2(-8,14),color,5)
-			u.draw_line(Vector2(5,-8),Vector2(-9,-8),color,5)
-			u.draw_colored_polygon([Vector2(-19,-8), Vector2(-5,-18), Vector2(-5,2)], color)
+			Ink.arc(u, Vector2(4,3), 11, -PI * 0.5, PI * 0.5, 18, color, 5, true)
+			Ink.line(u, Vector2(4,14),Vector2(-8,14),color,5)
+			Ink.line(u, Vector2(5,-8),Vector2(-9,-8),color,5)
+			Ink.fill(u, [Vector2(-19,-8), Vector2(-5,-18), Vector2(-5,2)], color)
 		"transfer":
 			for d in [-1, 1]:
-				u.draw_line(Vector2(-16*d,-6*d),Vector2(12*d,-6*d),color,4)
-				u.draw_colored_polygon([Vector2(20*d,-6*d),Vector2(9*d,-14*d),Vector2(9*d,2*d)],color)
+				Ink.line(u, Vector2(-16*d,-6*d),Vector2(12*d,-6*d),color,4)
+				Ink.fill(u, [Vector2(20*d,-6*d),Vector2(9*d,-14*d),Vector2(9*d,2*d)],color)
 		"skull":
-			u.draw_circle(Vector2(0,-4), 15, color, true, -1, true)
+			Ink.circle(u, Vector2(0,-4), 15, color, true, -1, true)
 			u.draw_rect(Rect2(-9,2,18,13), color)
 			for side in [-1,1]:
-				u.draw_circle(Vector2(side*6,-3), 4.5, BLACK)
-				u.draw_line(Vector2(side*3,10),Vector2(side*3,16),BLACK,2)
-				u.draw_colored_polygon([Vector2(11*side,-11), Vector2(21*side,-19),
+				Ink.circle(u, Vector2(side*6,-3), 4.5, BLACK)
+				Ink.line(u, Vector2(side*3,10),Vector2(side*3,16),BLACK,2)
+				Ink.fill(u, [Vector2(11*side,-11), Vector2(21*side,-19),
 					Vector2(18*side,-7),Vector2(11*side,-2)],color)
-			u.draw_colored_polygon([Vector2(0,1),Vector2(3,7),Vector2(-3,7)],BLACK)
+			Ink.fill(u, [Vector2(0,1),Vector2(3,7),Vector2(-3,7)],BLACK)
 		"pause":
 			for side in [-1,1]:
 				u.draw_rect(Rect2(7*side-3,-12,6,24),color)
 		"menu":
 			for y in [-9,0,9]:
-				u.draw_line(Vector2(-13,y),Vector2(13,y),color,3)
+				Ink.line(u, Vector2(-13,y),Vector2(13,y),color,3)
 		"mute", "silent":
-			u.draw_colored_polygon([Vector2(-15,-5),Vector2(-9,-5),Vector2(0,-13),
+			Ink.fill(u, [Vector2(-15,-5),Vector2(-9,-5),Vector2(0,-13),
 				Vector2(0,13),Vector2(-9,5),Vector2(-15,5)],color)
 			if action == "mute":
 				for radius in [8,14]:
-					u.draw_arc(Vector2.ZERO,radius,-0.83,0.83,18,color,2.5,true)
+					Ink.arc(u, Vector2.ZERO,radius,-0.83,0.83,18,color,2.5,true)
 			else:
 				for side in [-1,1]:
-					u.draw_line(Vector2(4,side*6),Vector2(16,-side*6),color,3)
+					Ink.line(u, Vector2(4,side*6),Vector2(16,-side*6),color,3)
 	u.draw_set_transform(Vector2.ZERO)
 
 
@@ -292,23 +293,23 @@ func _fronts(u, v: Dictionary, x: float, end: float) -> void:
 		var line: Dictionary = v.lanes[i]
 		var y := 23 + i * 28
 		u.label("上" if i == 0 else "下", x - 19, y, 18, CYAN if i == lane else u.MUTED)
-		u.draw_line(Vector2(x,y),Vector2(end,y),STEEL,5)
+		Ink.line(u, Vector2(x,y),Vector2(end,y),STEEL,5)
 		for k in 11:
 			var tick := Vector2(x + span * k / 10, y)
 			var h := 6 if k % 5 == 0 else 3
-			u.draw_line(tick - Vector2(0,h),tick + Vector2(0,h),BRONZE,1.5)
+			Ink.line(u, tick - Vector2(0,h),tick + Vector2(0,h),BRONZE,1.5)
 		var a := x + span * clampf(inverse_lerp(C.GATE_X, C.CAMP_X, line.front_x),0,1)
 		var b := x + span * clampf(inverse_lerp(C.GATE_X, C.CAMP_X, enemy[i]),0,1)
 		var contact: bool = line.count > 0 and is_finite(enemy[i]) and absf(a - b) < 16
 		if line.count > 0:
-			u.draw_line(Vector2(x,y),Vector2(a,y),CYAN,3)
+			Ink.line(u, Vector2(x,y),Vector2(a,y),CYAN,3)
 			var p := Vector2(a, y - 7 if contact else y)
 			u.glow(p, 34, Color(CYAN,0.66))
-			u.draw_circle(p, 8, BLACK)
-			u.draw_circle(p, 6, CYAN)
-			u.draw_circle(p, 2.5, Color.WHITE)
+			Ink.circle(u, p, 8, BLACK)
+			Ink.circle(u, p, 6, CYAN)
+			Ink.circle(u, p, 2.5, Color.WHITE)
 		if is_finite(enemy[i]):
-			u.draw_line(Vector2(b,y),Vector2(end,y),CRIMSON,3)
+			Ink.line(u, Vector2(b,y),Vector2(end,y),CRIMSON,3)
 			var p := Vector2(b, y + 7 if contact else y)
 			u.glow(p, 36, Color(CRIMSON,0.67))
 			_gem(u, p, 7, CRIMSON)
@@ -317,7 +318,7 @@ func _fronts(u, v: Dictionary, x: float, end: float) -> void:
 func _top(u, v: Dictionary, w: float) -> void:
 	u.draw_rect(Rect2(0,0,w,74), Color("070d18fa"))
 	u.draw_rect(Rect2(0,70,w,4),Color("423329"))
-	u.draw_line(Vector2(0,70),Vector2(w,70),BRONZE,1.5)
+	Ink.line(u, Vector2(0,70),Vector2(w,70),BRONZE,1.5)
 	var secs := floori(v.tick * C.STEP)
 	u.label("雾谷 · 普通波" if v.window_open else "尾段清场", 76, 20, 19, RIM, true)
 	u.label("%02d:%02d / 01:00" % [floori(secs / 60.0), secs % 60], 76, 48)
@@ -328,8 +329,8 @@ func _top(u, v: Dictionary, w: float) -> void:
 	for p in [fire, skull]:
 		var tint := FLAME if p == fire else CRIMSON
 		u.glow(p, 86, Color(tint,0.36))
-		u.draw_circle(p,25,BLACK)
-		u.draw_arc(p,25,0,TAU,36,BRONZE,2,true)
+		Ink.circle(u, p,25,BLACK)
+		Ink.arc(u, p,25,0,TAU,36,BRONZE,2,true)
 		u.diamond(p + Vector2(0,25),4,RIM)
 	u.icon("soul", fire, 36)
 	_mark(u, skull, "skull", CRIMSON, 0.95)
@@ -370,14 +371,14 @@ func _tray(u, v: Dictionary, w: float) -> void:
 	u.draw_rect(Rect2(0, TRAY_Y, w, 140), BLACK)
 	u.draw_rect(Rect2(0, TRAY_Y + 5, w, 126), Color("0e1726"))
 	for i in 3:
-		u.draw_line(Vector2(0,TRAY_Y+i*3), Vector2(w,TRAY_Y+i*3), [BRONZE,BLACK,STEEL][i], 2)
-	u.draw_line(Vector2(0,715),Vector2(w,715),BRONZE,2)
+		Ink.line(u, Vector2(0,TRAY_Y+i*3), Vector2(w,TRAY_Y+i*3), [BRONZE,BLACK,STEEL][i], 2)
+	Ink.line(u, Vector2(0,715),Vector2(w,715),BRONZE,2)
 	var extra := w - 1280
 	var mana_end := 238 + extra * 0.17
 	var deck_end := 778 + extra * 0.63
 	for x in [mana_end,deck_end]:
-		u.draw_line(Vector2(x,588),Vector2(x,712),BLACK,5)
-		u.draw_line(Vector2(x,588),Vector2(x,712),BRONZE,1)
+		Ink.line(u, Vector2(x,588),Vector2(x,712),BLACK,5)
+		Ink.line(u, Vector2(x,588),Vector2(x,712),BRONZE,1)
 		for y in [588,650,712]:
 			_gem(u, Vector2(x,y),5,RIM)
 	_mana(u, v, mana_end)
@@ -391,14 +392,14 @@ func _liquid(u, p: Vector2, fraction: float, tint: Color) -> void:
 	# A circular segment capped by a horizontal meniscus. Full and empty need no fan.
 	const R := 42.0
 	if fraction >= 1:
-		u.draw_circle(p, R, tint, true, -1, true)
+		Ink.circle(u, p, R, tint, true, -1, true)
 	elif fraction > 0:
 		var angle := acos(1 - 2 * fraction)
 		var arc := PackedVector2Array()
 		for i in 49:
 			arc.append(p + Vector2.from_angle(PI/2 - angle + 2 * angle * i / 48) * R)
-		u.draw_colored_polygon(arc, tint)
-		u.draw_line(arc[0], arc[-1], tint.lightened(0.45), 2, true)
+		Ink.fill(u, arc, tint)
+		Ink.line(u, arc[0], arc[-1], tint.lightened(0.45), 2, true)
 
 
 func _mana(u, v: Dictionary, w: float) -> void:
@@ -407,12 +408,12 @@ func _mana(u, v: Dictionary, w: float) -> void:
 	u.glow(p, 173, Color("478dc45e"))
 	for side in [-1,1]:
 		var d := float(side)
-		u.draw_colored_polygon([p + Vector2(24*d,-34),p + Vector2(53*d,-57),
+		Ink.fill(u, [p + Vector2(24*d,-34),p + Vector2(53*d,-57),
 			p + Vector2(47*d,-25),p + Vector2(59*d,-33),p + Vector2(47*d,10),
 			p + Vector2(45*d,35),p + Vector2(23*d,46)],BRONZE)
-		u.draw_line(p + Vector2(52*d,-52), p + Vector2(43*d,-25), RIM,2,true)
+		Ink.line(u, p + Vector2(52*d,-52), p + Vector2(43*d,-25), RIM,2,true)
 	for layer in [[53,BLACK],[51,BRONZE],[48,SLATE],[44,STEEL],[42,BLACK]]:
-		u.draw_circle(p, layer[0], layer[1], true, -1, true)
+		Ink.circle(u, p, layer[0], layer[1], true, -1, true)
 	if v.reserved > 0:
 		_liquid(u, p, v.city.mana / cap, VIOLET)
 	_liquid(u, p, v.available_mana / cap, Color("117ba4"))
@@ -421,9 +422,9 @@ func _mana(u, v: Dictionary, w: float) -> void:
 		for i in 6:
 			var bubble := p + Vector2(sin(i*11.0)*24, 29 - fposmod(i*13 + v.tick*0.42,56))
 			if bubble.y > p.y + 42 - 84*v.available_mana/cap:
-				u.draw_circle(bubble,1.5 + (i%2),Color("9df8ffd2"),true,-1,true)
-	u.draw_arc(p,39,3.52,4.42,24,Color("bcefff85"),4,true)
-	u.draw_arc(p,44,0.37,1.78,24,CYAN,2,true)
+				Ink.circle(u, bubble,1.5 + (i%2),Color("9df8ffd2"),true,-1,true)
+	Ink.arc(u, p,39,3.52,4.42,24,Color("bcefff85"),4,true)
+	Ink.arc(u, p,44,0.37,1.78,24,CYAN,2,true)
 	for i in 8:
 		var dir := Vector2.from_angle(i*PI/4)
 		_gem(u,p + dir*50,6 if i%2 == 0 else 3, CYAN if i%2 == 0 else RIM)
@@ -433,7 +434,7 @@ func _mana(u, v: Dictionary, w: float) -> void:
 	if v.reserved:
 		u.label("预留 %d" % v.reserved,x,684,18,Color("ccaff9"))
 	else:
-		u.draw_line(Vector2(x-33,684),Vector2(x+33,684),BRONZE)
+		Ink.line(u, Vector2(x-33,684),Vector2(x+33,684),BRONZE)
 		_gem(u,Vector2(x,684),5,CYAN)
 
 
@@ -495,7 +496,7 @@ func _commands(u, v: Dictionary, x: float, width: float) -> void:
 		_mark(u,r.get_center()-Vector2(33,0),v.lanes[i].command,tint,0.58)
 		u.label(u.LANES[i],r.get_center().x+12,611,20,tint,true)
 		if selected:
-			u.draw_line(Vector2(r.position.x+10,628),Vector2(r.end.x-10,628),CYAN,2)
+			Ink.line(u, Vector2(r.position.x+10,628),Vector2(r.end.x-10,628),CYAN,2)
 	var actions := [Battle.ATTACK, Battle.HOLD, "flag", Battle.RETREAT]
 	for i in 4:
 		var action: String = actions[i]
@@ -525,8 +526,8 @@ func _commands(u, v: Dictionary, x: float, width: float) -> void:
 	if lane >= 0:
 		var n: int = u.battle.preview_transfer(lane,"all").get("count",0)
 		var counter := Vector2(r.end.x-18,607)
-		u.draw_circle(counter,17,RIM,true,-1,true)
-		u.draw_circle(counter,15,BLACK,true,-1,true)
+		Ink.circle(u, counter,17,RIM,true,-1,true)
+		Ink.circle(u, counter,15,BLACK,true,-1,true)
 		u.label(str(n),counter.x,counter.y,18,RIM)
 
 
@@ -568,7 +569,7 @@ func _legend(u) -> void:
 	]
 	for i in rows.size():
 		var p := Vector2(x - 339, 178 + i * 69)
-		u.draw_line(Vector2(x - 372, p.y - 34), Vector2(x + 372, p.y - 34), STEEL)
+		Ink.line(u, Vector2(x - 372, p.y - 34), Vector2(x + 372, p.y - 34), STEEL)
 		match i:
 			0:
 				for j in 3:
@@ -578,11 +579,11 @@ func _legend(u) -> void:
 					u.draw_rect(Rect2(p.x - 33 + 22 * j, p.y - 6, 22, 12),
 						[Color("49f2be"), Color("12504e"), Color("59376e")][j])
 				for j in 4:
-					u.draw_line(p + Vector2(11 + 5*j, 5), p + Vector2(15 + 5*j, -5), Color("b088cc"), 2)
+					Ink.line(u, p + Vector2(11 + 5*j, 5), p + Vector2(15 + 5*j, -5), Color("b088cc"), 2)
 			2:
 				for j in range(-2, 3):
 					u.draw_set_transform(p + Vector2(12*j, 0), 0.0, Vector2(1, 0.5 if j%2 else 0.9))
-					u.draw_arc(Vector2.ZERO, 9, 0, TAU, 24, CYAN if j%2 else RIM, 3, true)
+					Ink.arc(u, Vector2.ZERO, 9, 0, TAU, 24, CYAN if j%2 else RIM, 3, true)
 				u.draw_set_transform(Vector2.ZERO)
 			3: _mark(u, p, "transfer", CYAN)
 			4:
@@ -660,7 +661,7 @@ func _column(u, x: float, heading: String, rows: Array) -> void:
 	u.label(heading, x, 223, 25, u.GOLD, true)
 	var y := 288
 	for row in rows:
-		u.draw_line(Vector2(x - 141, y - 23), Vector2(x + 141, y - 23), u.EDGE)
+		Ink.line(u, Vector2(x - 141, y - 23), Vector2(x + 141, y - 23), u.EDGE)
 		u.label(row[0], x - 137, y, 19, u.MUTED, false, true)
 		u.label(row[1], x + 87, y, 21, u.ICE if row[0] == "实际入账" else u.CREAM)
 		y += 49
