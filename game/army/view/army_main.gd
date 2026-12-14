@@ -115,6 +115,10 @@ func transition(next: int, reset := false) -> void:
 	message_time = 0
 	if phase == BATTLE:
 		battle = Battle.new(prep)
+		# Match the split formation in the fixed-wave comparison on every fresh start.
+		var camps: Array = prep.barracks
+		if camps[0].lane == 0 and camps[1].lane == 1 and camps[0].card_id != "" and camps[1].card_id != "":
+			battle.set_lane_command(1, Battle.HOLD)
 		next_sample_ms = Time.get_ticks_msec() + 1000
 		sound.play("start")
 	elif phase == RESULT:

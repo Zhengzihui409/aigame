@@ -285,6 +285,8 @@ func _settlement() -> void:
 		b.d.city.mana = balance
 		for i in 8:
 			b._produce("p2", 0, 500, "active")
+		# Fixed half-health fixture even when the live card has odd maximum hp.
+		b.d.units[0].initial_max_hp = 60
 		b.d.units[0].hp = 30
 		b.d.units[0].current_max_hp = 30
 		b.issue_transfer(0, "half")
@@ -358,6 +360,18 @@ func _save() -> void:
 
 
 func _initialize() -> void:
+	var b := B.new()
+	b.set_lane_command(1, B.HOLD)
+	var damage := 0
+	for i in C.WINDOW:
+		for event in b.step():
+			if event.type == "gate_hit":
+				check(event.kind == "wolf" and event.lane == 1, "lower wolf pressure only")
+				damage += event.amount
+		if b.d.result != "":
+			break
+	check(b.d.result == B.VICTORY_BREACH and damage == 208 and
+		b.d.city.gate_hp == C.GATE_HP - damage, "split no rescue gate ledger")
 	_forge()
 	_summons()
 	_transfers()

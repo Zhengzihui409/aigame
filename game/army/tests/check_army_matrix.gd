@@ -75,9 +75,11 @@ func run(formation: String, rescue: String, path: String) -> Dictionary:
 	if path == "attack":
 		check(r.result == B.VICTORY_BREACH and r.tick < C.WINDOW and r.cancelled_enemies > 0,
 			"breach before window " + formation + rescue)
-	elif rescue == "mana" or formation == "split":
+	elif (formation == "split" and rescue != "none") or (formation == "web" and rescue == "mana"):
 		check(r.result == B.VICTORY_DEFEND and r.kills == r.plan_total and r.tick >= C.WINDOW,
 			"defend full wave " + formation + rescue)
+	else:
+		check(r.result == B.DEFEAT and r.gate_hp == 0, "uncovered tail " + formation + rescue)
 	return r
 
 
@@ -90,19 +92,26 @@ func _initialize() -> void:
 			for rescue in ["none", "bridge", "mana"]:
 				rows[path][formation][rescue] = run(formation, rescue, path)
 	var attack: Dictionary = rows.attack
-	check(attack.split.none.gate_hp == C.GATE_HP, "split protects the gate automatically")
-	check(attack.bone.none.tick + C.TICK_HZ < attack.split.none.tick, "bone rush is faster")
+	var split: Dictionary = attack.split
+	check(split.none.gate_hp >= 500 and split.none.gate_hp <= 700 and
+		split.none.wolf_gate == C.GATE_HP - split.none.gate_hp, "split takes visible wolf damage")
+	check(split.bridge.gate_hp == C.GATE_HP and split.bridge.arrived == 4 and
+		split.bridge.tick > split.none.tick and split.bridge.mana_spent == 0, "free rescue costs time")
+	check(split.mana.gate_hp == C.GATE_HP and split.mana.tick == split.none.tick and
+		split.mana.mana_spent == 30, "paid rescue keeps pressure")
+	check(attack.bone.none.tick + C.TICK_HZ < attack.web.none.tick, "bone rush beats web")
 	check(attack.split.none.front > attack.web.none.front + 50 and
 		attack.web.none.front > attack.bone.none.front + 50, "three distinct fronts")
-	check(attack.web.bridge.tick < attack.bone.bridge.tick and attack.web.none.roots > 0 and
-		attack.bone.none.children > 0, "web preserves assault after transfer and bone splits")
+	check(attack.web.bridge.gate_hp > attack.web.none.gate_hp + 200 and
+		attack.web.bridge.wolves >= 5 and attack.web.none.roots > 0, "web intercepts after crossing")
+	check(attack.bone.bridge.arrived == 1 and attack.bone.bridge.gate_hp < attack.bone.none.gate_hp and
+		attack.bone.none.children > 0, "splitting alone cannot cover the vacant lane")
 	for key in ["web", "bone"]:
 		var a: Dictionary = attack[key]
 		check(a.none.gate_hp < C.GATE_HP / 2.0 and a.none.wolf_gate > 200, "exposed gate " + key)
-		check(a.bridge.arrived > 0 and a.bridge.wolves >= 8 and a.bridge.wolf_gate == 0 and
-			a.bridge.mana_spent == 0 and a.bridge.gate_hp > a.none.gate_hp + 200 and
+		check(a.bridge.arrived > 0 and a.bridge.mana_spent == 0 and
 			a.bridge.tick > a.none.tick + 3 * C.TICK_HZ, "transfer tradeoff " + key)
-		check(a.mana.gate_hp == C.GATE_HP and a.mana.tick == a.none.tick and
+		check(a.mana.gate_hp > a.none.gate_hp + 300 and a.mana.tick == a.none.tick and
 			a.mana.front == a.none.front and a.mana.mana_spent == 39, "paid rescue " + key)
 		check(rows.hold[key].none.result == B.DEFEAT, "abandoned lane falls " + key)
 	print("ARMY_MATRIX failures=", failures)
