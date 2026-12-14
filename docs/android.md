@@ -11,6 +11,21 @@
 3. 使用 [Temurin OpenJDK 17](https://adoptium.net/temurin/releases/?version=17) 和 [Android 命令行工具](https://developer.android.com/studio#command-tools)。按 [Godot 4.8 安卓手册](https://docs.godotengine.org/en/4.8/tutorials/export/exporting_for_android.html)配置 Platform Tools、Build Tools 36.1.0、Android 36 平台、NDK 29.0.14206865、CMake 3.22.1。普通模板导出和需要原生编译的 Gradle 构建分开验收。
 4. 在编辑器设置的 Android 导出项中指向本机 JDK 根目录和 SDK 根目录。SDK 下应有 `platform-tools/adb.exe`。只用独立调试密钥做开发。正式包需要单独安排签名与安全备份。
 
+## 接手这台 Windows 机器
+
+仓库根目录的 `.env.local` 已被 Git 忽略，`AIGAME_TOOLS_ROOT` 记录本机工具目录。下列命令只读取该路径。新机器先按上节准备环境，独立样例和检查脚本仅随本机安装保留。
+
+```powershell
+$entry = Get-Content -LiteralPath .\.env.local | Where-Object { $_ -like 'AIGAME_TOOLS_ROOT=*' } | Select-Object -First 1
+if (-not $entry) { throw 'Missing AIGAME_TOOLS_ROOT' }
+$toolsRoot = ($entry -split '=', 2)[1]
+$Godot = Join-Path $toolsRoot 'Godot-4.8\Godot_v4.8-stable_win64_console.exe'
+& $Godot --version
+& (Join-Path $toolsRoot 'Verify-Android.ps1')
+```
+
+工具目录内的 `Open-Godot.cmd` 打开项目管理器。独立样例位于 `checks/android-smoke/`，包名 `org.aigame.envcheck`。复验会重新导入样例，运行无界面场景，覆盖 `checks/aigame-environment-test.apk` 与三份检查日志，并校验签名、包名及 CPU 架构。脚本不会安装到手机，不影响系统 Java 与 Gradle。样例仅验证工具链。
+
 ## 验证顺序
 
 - 用控制台版本查询引擎版本，确认 JDK、ADB 与 SDK 组件可用。通过不依赖游戏的测试工程验证编辑器导入、脚本执行、命令行导出、APK 包信息和签名。记录实际结果及遗漏项。
@@ -24,8 +39,40 @@ if ($LASTEXITCODE -ne 0) { throw 'Import failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
 ```
 
-- 在已授权的安卓手机上打开 USB 调试，用数据线连接，确认 ADB 列表中目标处于 `device` 状态。在编辑器选择可运行的 Android 预设并[部署到设备](https://docs.godotengine.org/en/4.8/tutorials/export/one-click_deploy.html)。仅在目标明确且已获准时安装。不要为处理签名冲突直接卸载有存档的应用。
-- 真机验收按[技术分册](architecture.md)执行。先验证断网启动、横屏安全区、触控暂停、恢复和重开，再做性能测试。保留构建版本与测试范围，不写入设备标识。
+- 开发版 APK 勾选 `x86_64` 供本机 Android 模拟器使用，可同时包含 `arm64-v8a`。只含 ARM64 的包不能作为本机 x86_64 模拟器的可靠测试基线。发布架构单独确定。
+- 完整版前，先在电脑模拟器验收。不要给用户手机安装测试包，也不要求用户提供手机下载反馈。完整版后再按[技术分册](architecture.md)单列触感、兼容和性能的真机测试。
+
+## 模拟器的使用边界
+
+本机 AVD 名为 `Aigame_API36`，系统镜像为 Android 16 / API 36 AOSP x86_64。配置保存在工具根目录的 `avd/`。使用 [Windows 虚拟化加速](https://developer.android.com/studio/run/emulator-acceleration)和宿主显卡，启动参数包含 `-gpu host -feature -Vulkan`。软件图形后端曾出现着色器链接错误，切到宿主显卡后复验通过。命令行参数见[安卓模拟器手册](https://developer.android.com/studio/run/emulator-commandline)。
+
+**本机快速复验**　先运行「接手这台 Windows 机器」中的环境检查，再执行下列命令。脚本后台启动专用模拟器或复用同名实例，等待安卓启动结束。只在刚刚由你启动的实例上执行后文的关闭命令。
+
+```powershell
+& (Join-Path $toolsRoot 'Start-Emulator.ps1')
+$adb = Join-Path $toolsRoot 'android-sdk\platform-tools\adb.exe'
+$target = 'emulator-5580'
+$name = (& $adb -s $target emu avd name | Select-Object -First 1)
+if ("$name".Trim() -ne 'Aigame_API36') { throw 'Check the emulator target' }
+& $adb -s $target install -r (Join-Path $toolsRoot 'checks\aigame-environment-test.apk')
+if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
+& $adb -s $target shell am start -W -n org.aigame.envcheck/com.godot.game.GodotAppLauncher
+& $adb -s $target logcat -d -s godot:I AndroidRuntime:E
+```
+
+等待当前进程打印 `AIGAME_SCENE_OK Android` 后再截图。首次启动可能有 Android 的全屏提示框，先确认画面并关闭提示，再记录应用本身。用 `adb -s emulator-5580 shell screencap -p /data/local/tmp/aigame-check.png` 后通过 `adb pull` 获取 PNG，拉取时同样显式指定 `-s emulator-5580`。结束自启实例用 `& $adb -s $target emu kill`。
+
+1. 按本机约定设置**当前进程**的 `ANDROID_HOME` 为工具目录下的 `android-sdk`，`ANDROID_AVD_HOME` 为 `avd`。先运行 `emulator.exe -accel-check` 和 `emulator.exe -list-avds`。
+2. 用未占用的端口启动指定 AVD。当前约定端口 5580，ADB 目标为 `emulator-5580`。安装前检查 `adb -s emulator-5580 emu avd name` 和 `adb -s emulator-5580 shell getprop sys.boot_completed`，确认名称与启动状态。若端口已被其他虚拟机使用，停止对该端口操作。
+3. 用显式的模拟器目标安装调试包。记录包名、启动结果、前台场景、截图或日志。遇到黑屏、错位等情况时记录横屏尺寸、图形后端和复现步骤。测试后关掉由本次任务启动的模拟器，避免持续占用资源。
+4. 本机独立样例与正式游戏的包名、存档和验收记录要分开。打包、模拟器安装、成功启动和看见预期画面是不同的检查项。
+
+## 首次导出容易遗漏的设置
+
+- 在 `project.godot` 的 `[rendering]` 下启用 `textures/vram_compression/import_etc2_astc=true`，再重新导入资源。
+- 在 `[application]` 中设置可用的 `config/icon`，并在导出预设中保留 `include_filter` 和 `exclude_filter` 两项，即使内容为空。提交无凭据的导出预设，排除 `.godot/`、密钥和导出产物。
+- 同时检查退出码、日志内的 `ERROR:`、输出时间与签名。此次样例曾在未配置图标时返回 0 并输出错误信息，已修复后复验。
+- 若 SDK 管理器下载清单失败，先确认官方仓库的 HTTPS 连接。此次只对安装子进程调整代理，使用 Google 官方清单与 Android CLI，未改系统网络配置。
 
 ## 维护
 
