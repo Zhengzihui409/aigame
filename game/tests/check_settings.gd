@@ -52,6 +52,7 @@ func tap(key: String) -> void:
 		ui._input(event)
 
 func shot(label: String) -> void:
+	night.curtain.advance(.2)
 	if "--visual" not in OS.get_cmdline_user_args():
 		return
 	await process_frame
@@ -80,7 +81,8 @@ func run() -> void:
 	await shot("home")
 	check(not ui.boxes.has("load") and not ui.boxes.has("seeds"),"clean title")
 	tap("codex")
-	check(ui.flash_time>0,"codex notice")
+	check(ui.codex.visible,"open codex")
+	tap("back")
 	tap("prepare")
 	await shot("expedition")
 	tap("seeds")
@@ -124,6 +126,8 @@ func run() -> void:
 	tap("auto_pause")
 	v.tutorial_seen = true
 	tap("reset_guide")
+	check(v.tutorial_seen,"guide reset requires confirmation")
+	tap("erase")
 	night._system_back("notify",2000)
 	tap("sound")
 	check(not v.muted and not v.tutorial_seen and not v.shake and Settings.new(base+".json").values==v,"persist UI")

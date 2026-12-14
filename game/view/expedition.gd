@@ -24,7 +24,7 @@ func back() -> void:
 	else:
 		preparing = false
 
-func action(id: String, ui) -> void:
+func action(id: String, _ui) -> void:
 	match id:
 		"prepare":
 			preparing = true
@@ -35,7 +35,6 @@ func action(id: String, ui) -> void:
 		"cancel_new": confirming = false
 		"campaign","trial": campaign = id == "campaign"
 		"seeds": expanded = not expanded
-		"codex": ui.note("缝魂录尚未开启")
 		_:
 			if id.begins_with("seed:"):
 				selected_seed = randi_range(10000,99999) if id == "seed:random" else id.get_slice(":",1).to_int()

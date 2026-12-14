@@ -57,7 +57,7 @@ func audio() -> void:
 		check(is_equal_approx(s._voices[0].volume_linear,.61),"independent SFX gain")
 	for key: String in ["page","stitch","bell","stamp","defeat"]:
 		s.play_cue(key)
-		check(s._voices[0].stream==s._bank[key],"cue "+key)
+		check(s._voices[s.SEAL if key=="stamp" else 0].stream==s._bank[key],"cue "+key)
 	s._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
 	s._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 	s._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
@@ -158,7 +158,7 @@ func campaign() -> void:
 			camp.switch_to("scout")
 			check(camp.scouted and camp.unlock_time==0,"hints cleared")
 		for id in row.repair: s.repair(id)
-		for pair in row.fuse: s.fuse(pair[0],pair[1])
+		for pair in row.fuse: night._fuse(pair[0],pair[1])
 		for id in row.recall: s.recall(id)
 		if s.is_final():
 			check(s.recall(1) and s.recall(2),"recall east tower and guard")
@@ -190,6 +190,7 @@ func campaign() -> void:
 		if s.phase!=Watch.Phase.PLAY: break
 	check(drums,"boss music on arrival")
 	check(night.hud.defeat_reason.contains("无冕骨王冲破东门"),"actual cause")
+	check("first_fuse" in night.hud.new_medals,"earned medal on loss")
 	check(s.phase==Watch.Phase.LOST and s.history().size()==4,"fifth night defeat")
 	night.curtain.advance(.2)
 	await shot("defeat")

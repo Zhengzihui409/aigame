@@ -3,7 +3,8 @@ extends Node
 ## simulation's random stream. Playback has no effect on the combat clock.
 
 const SAMPLE_RATE := 22050
-const VOICES := 5
+const VOICES := 6
+const SEAL := VOICES - 1
 const BED_RATE := 11025
 const BED_SECONDS := 6
 const CROSSFADE := 0.38
@@ -119,7 +120,7 @@ func set_paused(value: bool) -> void:
 	_paused = value
 	_apply_gain()
 	# The first voice belongs to the UI, which stays usable during tactical pause.
-	for i in range(1, _voices.size()):
+	for i in range(1, SEAL):
 		_voices[i].stream_paused = value
 
 
@@ -131,16 +132,19 @@ func play_cue(id: String) -> void:
 		return
 	# Reserve one voice for important feedback, even in a crowd.
 	var slot := 0
-	if id == "hit" or id == "kill":
+	if id == "stamp":
+		# A medal can arrive together with a stitch or the defeat cue.
+		slot = SEAL
+	elif id == "hit" or id == "kill":
 		slot = 2
-		while slot < VOICES and _voices[slot].playing:
+		while slot < SEAL and _voices[slot].playing:
 			slot += 1
-		if slot == VOICES:
+		if slot == SEAL:
 			return
 	elif id not in UI_CUES:
 		slot = 1
 	if id in ["start", "stamp", "defeat", "bell"]:
-		for i in range(1, VOICES):
+		for i in range(1, SEAL):
 			_voices[i].stop()
 		_last_ms.clear()
 	_last_ms[id] = now

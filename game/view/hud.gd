@@ -8,6 +8,9 @@ const Workshop = preload("res://view/workshop.gd")
 const Camp = preload("res://view/camp.gd")
 var forge := Workshop.new()
 var camp := Camp.new()
+const Codex = preload("res://view/codex.gd")
+var codex := Codex.new()
+var new_medals: Array[String] = []
 var resume_label := ""
 var expedition := preload("res://view/expedition.gd").new()
 var settings_panel := preload("res://view/settings_panel.gd").new()
@@ -92,6 +95,9 @@ func _layout() -> void:
 	targets.clear()
 	if settings_panel.opened:
 		settings_panel.layout(self)
+		return
+	if codex.visible:
+		codex.layout(self)
 		return
 	var right := width * .5 - 50
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
@@ -501,9 +507,13 @@ func _defeat() -> void:
 	_defeat_lineup()
 	_primary("restart","同种子重试本局",26)
 	_secondary("home","返回首页",25)
+	codex.medal_strip(self,new_medals)
 
 func _draw() -> void:
 	if not model:
+		return
+	if codex.visible:
+		codex.draw(self)
 		return
 	if settings_panel.opened or model.phase == Watch.Phase.READY:
 		if settings_panel.opened:
@@ -519,6 +529,8 @@ func _draw() -> void:
 		return
 	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
 		camp.draw()
+		if model.phase==Watch.Phase.WON and model.is_final():
+			codex.medal_strip(self,new_medals)
 		if flash_time > 0:
 			_plate(Rect2(-194,23,388,61),DARK,GOLD)
 			_fit(flash,0,52,22,365,GOLD)
