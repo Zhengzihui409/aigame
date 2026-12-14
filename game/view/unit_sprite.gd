@@ -15,6 +15,7 @@ var _hound: Sprite2D
 var _feet: Array[Sprite2D] = []
 var _second: Sprite2D
 var _wings: Array[Sprite2D] = []
+var _raven: Sprite2D
 var _king: Sprite2D
 var _crown_glow: Sprite2D
 var _hands: Array[Sprite2D] = []
@@ -49,14 +50,15 @@ func decorate(role: String, friendly: bool, ability: String, slowed: bool, secon
 			for i in 2:
 				_hands.append(_part(GLOVE,50))
 	if code == "r" and _wings.is_empty():
-		texture = Mark.RAVEN
-		hframes = 1
-		vframes = 1
-		offset = Vector2.ZERO
+		texture = null
+		# The source has a double-resolution canvas. Use the same world-space
+		# dimensions as the other fighters, independently of the import size.
+		_raven = _part(Mark.RAVEN,112)
 		for i in 2:
 			var wing := _part(Mark.WING,74,i==0)
 			wing.offset = Vector2(-74,-68)
 			_wings.append(wing)
+		move_child(_wings[0],0)
 	if code in ["m","h"] and not _charm:
 		_charm = _part(Mark.HEALER if code=="m" else Mark.ARMOR,45)
 		_charm.position = Vector2(14,-39)
@@ -132,14 +134,16 @@ func pose(kind: String, clock: float, moving: bool, swing: float, hurt: float) -
 		return
 	if kind == Cards.RAVEN:
 		var rise := sin(clock*4.0)*5.0
-		offset = Vector2(10*swing,-91+rise)
+		var perch := Vector2(10*swing,-87+rise)
+		_raven.position = perch
+		_raven.rotation = .12*swing
 		for i in 2:
 			var wing := _wings[i]
-			wing.position = offset + Vector2(-3,-4)
+			wing.position = perch + Vector2(-3,-4)
 			wing.rotation = sin(clock*9.0+i*.4)*.78 + (0.35 if i==0 else -.18)
-		if _extra: _extra.position = offset + Vector2(0,-29)
-		if _second: _second.position = offset + Vector2(16,-2)
-		self_modulate = Color(1+hurt,1+hurt,1+hurt)
+		if _extra: _extra.position = perch + Vector2(0,-29)
+		if _second: _second.position = perch + Vector2(16,-2)
+		_raven.self_modulate = Color(1+hurt,1+hurt,1+hurt)
 		return
 	if kind == "wolf" and _hound:
 		var phase := clock * 13
