@@ -60,6 +60,27 @@ static func image(canvas: Node2D, tex: Texture2D, center: Vector2, side: float, 
 	var dims := tex.get_size() * (side / maxf(tex.get_width(), tex.get_height()))
 	canvas.draw_texture_rect(tex, Rect2(center - dims * .5,dims), false,tint)
 
+## Split thread, pale lacing and a diamond knot stay legible without hue.
+static func seam(canvas: Node2D, center: Vector2, radius: float, mutated: bool) -> void:
+	var ice := Color("#a7ecff")
+	var size := Vector2(2.9,.86)*radius
+	canvas.draw_texture_rect(HALO,Rect2(center-size*.5,size),false,Color("#47caff99"))
+	for row in (2 if mutated else 1):
+		var tint := ice if row==0 else Color("#cebaff")
+		var origin := center+Vector2.UP*row*7
+		var scale := Vector2(radius,radius*.21)
+		for i in 16:
+			var a := origin+Vector2.from_angle(i*TAU/16)*scale
+			var b := origin+Vector2.from_angle((i+.74)*TAU/16)*scale
+			canvas.draw_line(a,b,INK,4,true)
+			canvas.draw_line(a,b,tint,2,true)
+		var knot := origin+Vector2.DOWN*scale.y
+		for x in [-12,0,12]:
+			var p := knot+Vector2(x,-absf(x)*.06)
+			canvas.draw_line(p-Vector2(2,3),p+Vector2(2,3),tint,2,true)
+		canvas.draw_colored_polygon(PackedVector2Array([knot+Vector2.UP*5,knot+Vector2.RIGHT*4,
+			knot+Vector2.DOWN*5,knot+Vector2.LEFT*4]),Color.WHITE)
+
 static func portrait(canvas: Node2D, kind: String, ability: String, p: Vector2, size: float, second: String="") -> void:
 	if kind.is_empty():
 		return

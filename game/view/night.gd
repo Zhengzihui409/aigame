@@ -120,6 +120,7 @@ func _ready() -> void:
 	hud.selected.connect(_select)
 	hud.dropped.connect(_drop)
 	hud.fuse_requested.connect(_fuse)
+	hud.forge.landed.connect(sound.play_cue.bind("stamp"))
 	hud.codex.replay_seed.connect(_replay)
 	_layout()
 	get_viewport().size_changed.connect(_layout)
@@ -273,12 +274,9 @@ func _fuse(base: int, material: int) -> void:
 		hud.note("卡牌已变化，请重新选择")
 		return
 	hud.camp.unlock_time = 0
-	var medals_before: int = profile.data.medals.size()
 	profile.record_fusion(sim.kind(result),sim.trait_of(result),sim.second_of(result),extracted)
-	hud.forge.completed(result)
 	sound.play_cue("stitch")
-	if profile.data.medals.size() > medals_before:
-		sound.play_cue("stamp")
+	hud.forge.completed(result,extracted)
 	_save()
 	print("NIGHTWATCH fused base=",base," donor=",material," result=",result," name=",sim.card_name(result),
 		" cards=",sim.cards.size()," pool=",hud.forge.pool," stationed=",sim.stationed.keys()," damaged=",sim.damaged)
@@ -366,6 +364,8 @@ func _system_back(kind: String, now_ms: int) -> bool:
 func _back(now_ms: int) -> void:
 	if curtain.mode in [Curtain.Mode.TITLE,Curtain.Mode.LOGO]:
 		curtain.skip()
+	elif sim.phase==Watch.Phase.PREP and hud.forge.playing():
+		hud.forge.skip()
 	elif hud.settings_panel.opened or hud.expedition.preparing or hud.codex.visible:
 		_action("back")
 	elif hud.confirm_restart:
@@ -784,6 +784,7 @@ func _defences() -> void:
 		var x := _tower_x(tower)
 		draw_texture_rect(Mark.icon(sim.kind(tower.id)),Rect2(x-54,284,108,185),false)
 		if not tower.ability.is_empty():
+			Mark.seam(self,Vector2(x,452),47,not tower.secondary.is_empty())
 			Mark.image(self,Mark.WEB if tower.ability == Cards.SPIDER else Mark.icon(tower.ability),
 				Vector2(x,367),84 if tower.ability == Cards.SPIDER else 46)
 		if not tower.secondary.is_empty():

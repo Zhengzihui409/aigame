@@ -184,6 +184,10 @@ func _hit(items: Array[Rect2], p: Vector2) -> int:
 func _down(pointer: int, p: Vector2) -> void:
 	if _pointer != NO_POINTER:
 		return
+	if model.phase==Watch.Phase.PREP and forge.playing():
+		# No owner for this release. A new press can be handled in the same frame.
+		forge.skip()
+		return
 	_pointer = pointer
 	_cursor = p
 	_origin = p

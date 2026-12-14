@@ -70,8 +70,8 @@ func _choose_card(id: int) -> void:
 	if id not in pool:
 		check(false,"missing fusion card "+str(id))
 		return
-	var goal := pool.find(id)/14
-	if goal!=night.hud.forge.page:
+	var goal := pool.find(id)/night.hud.forge.page_size
+	for i in absi(goal-night.hud.forge.page):
 		button("next_page" if goal>night.hud.forge.page else "back_page")
 	button("pick:%d"%id)
 
@@ -167,10 +167,12 @@ func _run() -> void:
 	check(plan.phase==Watch.Phase.WON and plan.night==5,"playtest plan")
 	night = Night.new()
 	if gray:
+		night.hud.camp.indicators.free()
 		night.hud.free()
 		night.hud=SilhouetteHUD.new()
 		night.hud.card_face=SilhouetteFaces.new()
 	root.add_child(night)
+	night.hud.forge.instant = true
 	night.set_process(false)
 	night.curtain.skip()
 	night.sound.set_muted(true)
