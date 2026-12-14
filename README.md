@@ -1,12 +1,14 @@
 # 长夜孤城（暂名）
 
-一款横屏、离线的 Android 卡牌守城游戏。**V0.3 缝魂工坊**支持战前合成与续玩。尝试用相同材料造出不同的守军，抵御东西两门的三波敌军。
+一款横屏、离线的 Android 卡牌守城游戏。**V0.4 双夜试炼**可以主动邀请一支额外敌军，夺取能力，在次夜投入实战。
 
 ## 试玩
 
 这台 Windows 电脑可直接双击 [Play.cmd](Play.cmd)。其他机器用 Godot 4.8 标准版导入 [game/project.godot](game/project.godot)，按 F5 运行。首次导入会生成本地资源缓存。
 
-进入「战前整备」，看箭塔和蜘蛛的预览。点「交换」比较两种结果，只有「确认合成」会消耗卡牌。也可以点「重新选择」后先选主体、再选副材，或直接把副材拖到主体上。成品优先进入起手。右上角可直接开战。
+进入「战前整备」，看箭塔和蜘蛛的预览。点「交换」比较两种结果，只有「确认合成」会消耗卡牌。也可以点「重新选择」后先选主体、再选副材，或直接把副材拖到主体上。成品优先进入起手。
+
+**在「侦察邀敌」里确定风险。** 先看三波敌军会从哪里来，再选织蛛群、重甲队或疾狼群，指定东西门，或者跳过。开战前可以反悔。守住后，复活、提取、变卖只能选一种。次夜可用装备好的塔继续守城，也能在「修复调防」中收回完好驻军或用金币修塔。
 
 **第一张牌可以这样用。** 点一下蛛网箭塔，选西门「驻城」，花 2 灵力放一座能减速的塔。等东门蜘蛛靠近，把第二张普通箭塔拖到东门「战术」，花 1 灵力齐射。想临时改变主意，松到空白处即可取消。
 
@@ -33,6 +35,8 @@ $Godot = Join-Path $root 'Godot-4.8\Godot_v4.8-stable_win64_console.exe'
 & $Godot --headless --path game --script res://tests/check_forge.gd
 & $Godot --headless --path game --script res://tests/check_store.gd
 & $Godot --headless --path game --script res://tests/check_workshop.gd
+& $Godot --headless --path game --script res://tests/check_invites.gd
+& $Godot --headless --path game --script res://tests/check_camp.gd
 ```
 
 Android 构建与模拟器回归步骤见[环境分册](docs/android.md)。游戏使用单独的包名 `org.aigame.nightwatch`。

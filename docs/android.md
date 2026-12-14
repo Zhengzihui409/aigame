@@ -36,14 +36,14 @@ $python = ((Get-Content .env.local | Where-Object { $_ -like 'AIGAME_PYTHON=*' }
 New-Item -ItemType Directory -Force -Path .\build | Out-Null
 & $Godot --headless --path .\game --import
 if ($LASTEXITCODE -ne 0) { throw 'Import failed' }
-& $Godot --headless --path .\game --export-debug Android "$PWD\build\nightwatch-v0.3-debug.apk"
+& $Godot --headless --path .\game --export-debug Android "$PWD\build\nightwatch-v0.4-debug.apk"
 if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
 ```
 
 - 开发版 APK 勾选 `x86_64` 供本机 Android 模拟器使用，可同时包含 `arm64-v8a`。只含 ARM64 的包不能作为本机 x86_64 模拟器的可靠测试基线。发布架构单独确定。
 - 完整版前，先在电脑模拟器验收。不要给用户手机安装测试包，也不要求用户提供手机下载反馈。完整版后再按[技术分册](architecture.md)单列触感、兼容和性能的真机测试。
 
-## V0.3 游戏回归
+## V0.4 游戏回归
 
 下例在专用模拟器上重启并测试游戏，保留应用数据。先完成所有 Godot 导入、导出和干净副本检查，再启动或核对模拟器。Godot 的编辑器进程退出时可能重启 ADB，已观察到并行导入会令测试脚本暂时找不到模拟器。若遇到该情况，等目标恢复为 `device`，重新核对 AVD 名再运行脚本。需 Python 3.11+，仅用标准库。
 
@@ -53,12 +53,12 @@ $adb = Join-Path $toolsRoot 'android-sdk\platform-tools\adb.exe'
 $target = 'emulator-5580'
 $name = (& $adb -s $target emu avd name | Select-Object -First 1)
 if ("$name".Trim() -ne 'Aigame_API36') { throw 'Unexpected AVD' }
-& $adb -s $target install --no-incremental -r .\build\nightwatch-v0.3-debug.apk
+& $adb -s $target install --no-incremental -r .\build\nightwatch-v0.4-debug.apk
 if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
 & $python tools/test_emulator.py
 ```
 
-回归脚本在 1600×720 运行两种合成路线，含拖动、主次交换、出牌后强停重启、暂停续玩、胜负和重开。它在专用测试实例上开始新局，覆盖该测试实例本版旧进度。记录见 `build/avd-v0.3/web/` 和 `build/avd-v0.3/mobile/`。结束后关闭本次任务启动的模拟器。
+回归脚本在 1600×720 先选后跳过，再改选并指定疾狼群从东门入场。真实点按结算选择，强停重启后验证已领奖，次夜将狼牙装入驻城箭塔并重新开战。会在专用 AVD 替换上一次试炼进度。记录在 `build/avd-v0.4/wolves/`。完成后关闭本次启动的模拟器。
 
 ## 模拟器的使用边界
 
