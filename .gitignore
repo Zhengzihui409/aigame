@@ -1,0 +1,36 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+
+# Editor and OS state
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vs/
+.vscode/*
+!.vscode/extensions.json
+*.suo
+*.user
+*.swp
+*~
+
+# Local caches, logs and generated output
+*.log
+*.tmp
+__pycache__/
+.venv/
+node_modules/
+/.cache/
+/build/
+/dist/
+/out/
+/tmp/
+/logs/
+/saves/

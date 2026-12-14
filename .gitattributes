@@ -1,0 +1,27 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Images and design sources
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.tga binary
+*.exr binary
+*.psd binary
+*.aseprite binary
+
+# Audio, video, models and fonts
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.flac binary
+*.mp4 binary
+*.webm binary
+*.glb binary
+*.blend binary
+*.ttf binary
+*.otf binary
+*.woff2 binary
