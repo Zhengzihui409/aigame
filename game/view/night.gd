@@ -28,6 +28,7 @@ var _impact := -100
 var _ranks := {}
 var _rank_tick := -1
 var _foreground := Node2D.new()
+var _intro_decor := Node2D.new()
 
 var sim := Watch.new()
 var sound := Sfx.new()
@@ -66,6 +67,8 @@ var _spark_frames: Array[Rect2] = []
 # Both spark sizes animate on the simulation clock. Pack their 11 poses into
 # two rows of growing cells, leaving room below the first cells for projectiles.
 const SPARK_FRAMES := 11
+# Free space below the short spark cells in each row.
+const SEAMS := [Rect2(364,136,190,64),Rect2(364,336,190,64)]
 const EMBER_REGION := Rect2(84,96,10,12)
 const HEAD_REGION := Rect2(106,94,12,12)
 const TRAIL_REGION := Rect2(80,335,85,14)
@@ -102,6 +105,7 @@ func _paint_effects(brush: Node2D) -> void:
 				var vec := Vector2.from_angle(j*2.4)
 				var p := cell.get_center()+vec*(10+(j%5+2)*14*t)
 				brush.draw_line(p,p+vec*7,Color.WHITE,3.0,true)
+		Mark.seam(brush,SEAMS[row].get_center(),63,row==1)
 	brush.draw_line(Vector2(88,100),Vector2(89,103),Color.WHITE,2.4,true)
 	brush.draw_circle(HEAD_REGION.get_center(),4,Color.WHITE,true,-1,true)
 	brush.draw_texture_rect(HALO,GLOW_REGION,false)
@@ -131,6 +135,8 @@ func _ready() -> void:
 	backdrop.position.y = 360
 	backdrop.z_index = -1
 	add_child(backdrop)
+	_intro_decor.draw.connect(_intro_stage)
+	add_child(_intro_decor)
 	_foreground.z_index = 6
 	_foreground.draw.connect(_draw_foreground)
 	add_child(_foreground)
@@ -192,6 +198,7 @@ func _save() -> bool:
 	return ok
 
 func _reset_display() -> void:
+	_intro_decor.hide()
 	curtain.skip()
 	stage.set_night(sim.night)
 	for actor in actors.values():
@@ -330,6 +337,7 @@ func _layout() -> void:
 	var old_scale := reach_scale
 	reach_scale = (span * .5 - 82.0) / Watch.REACH
 	# A pause freezes the simulation, not the screen layout.
+	_intro_decor.queue_redraw()
 	var ratio := reach_scale / old_scale
 	for actor in actors.values():
 		actor.position.x *= ratio
@@ -358,7 +366,10 @@ class IntroActor extends "res://view/unit_sprite.gd":
 			add_child(rig)
 			if _extra:
 				_extra.draw.connect(_stitches)
-		rig.pose(kind,clock,moving,swing,hurt)
+			# Retain the high-resolution idle silhouette. Rebuilding dozens of
+			# antialiased leg meshes each frame stalls the Android GL bridge.
+			rig.pose(kind,0.0,false,0.0,0.0)
+		rig.scale.y = 1.0-sin(clock*4.5)*.022
 		if _extra:
 			_extra.position = Vector2(-16,-78+sin(clock*4.5)*1.8)
 
@@ -371,6 +382,8 @@ class IntroActor extends "res://view/unit_sprite.gd":
 			_extra.draw_line(p-Vector2(7,14),p+Vector2(7,14),soul,6,true)
 
 func _show_intro() -> void:
+	_intro_decor.show()
+	_intro_decor.queue_redraw()
 	stage.set_night(1)
 	sound.ambience("camp")
 	# Only the right road is clear of the title veil. The king floats behind
@@ -396,28 +409,27 @@ func _intro_actor(role: String, x: float, y: float, factor: float, ally: bool, a
 
 func _intro_stage() -> void:
 	var soul := Color("#a7ecff")
-	var pulse := sin(intro_time*2.1)
 	var crown := Vector2(454*reach_scale,227)
-	Mark.image(self,HALO,crown,520,Color(1,.07,.11,.77+.1*pulse))
+	Mark.image(_intro_decor,HALO,crown,520,Color(1,.07,.11,.77))
 	for radius in [133,141]:
-		draw_arc(crown,radius,0,TAU,96,Color("#ff705395"),2,true)
+		_intro_decor.draw_arc(crown,radius,0,TAU,96,Color("#ff705395"),2,true)
 	for i in 20:
 		var axis := Vector2.from_angle(i*TAU/20.0)
 		var length := 163 if i%5==0 else 147
 		var foot := crown+axis*134
-		draw_colored_polygon(PackedVector2Array([foot-axis.orthogonal()*4,crown+axis*length,
+		_intro_decor.draw_colored_polygon(PackedVector2Array([foot-axis.orthogonal()*4,crown+axis*length,
 			foot+axis.orthogonal()*4,crown+axis*128]),Color("#ff996d"))
 	for side in [-1,1]:
 		var x: int = side*100
 		var p := Vector2(x,263)
-		Mark.image(self,HALO,p,259,Color(soul,.62+.12*pulse))
-		Mark.image(self,TOWER,p,189)
-		Mark.image(self,Mark.WEB,p+Vector2(0,22),95)
-		draw_dashed_line(p+Vector2(-32,47),p+Vector2(32,29),soul,2,5)
+		Mark.image(_intro_decor,HALO,p,259,Color(soul,.62))
+		Mark.image(_intro_decor,TOWER,p,189)
+		Mark.image(_intro_decor,Mark.WEB,p+Vector2(0,22),95)
+		_intro_decor.draw_dashed_line(p+Vector2(-32,47),p+Vector2(32,29),soul,2,5)
 		for i in 5:
 			var stitch := p+Vector2(-23+i*11,45-i*3)
-			draw_line(stitch-Vector2(3,5),stitch+Vector2(3,5),soul,2,true)
-	Mark.image(self,HALO,Vector2(152*reach_scale,391),296,Color(soul,.53+.09*pulse))
+			_intro_decor.draw_line(stitch-Vector2(3,5),stitch+Vector2(3,5),soul,2,true)
+	Mark.image(_intro_decor,HALO,Vector2(152*reach_scale,391),296,Color(soul,.53))
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
@@ -975,7 +987,8 @@ func _defences() -> void:
 		var x := _tower_x(tower)
 		draw_texture_rect(Mark.icon(sim.kind(tower.id)),Rect2(x-73,222,146,250),false)
 		if not tower.ability.is_empty():
-			Mark.seam(self,Vector2(x,450),63,not tower.secondary.is_empty())
+			var region: Rect2 = SEAMS[0 if tower.secondary.is_empty() else 1]
+			draw_texture_rect_region(_fx_atlas,Rect2(Vector2(x,450)-region.size*.5,region.size),region)
 			Mark.image(self,Mark.WEB if tower.ability == Cards.SPIDER else Mark.icon(tower.ability),
 				Vector2(x,334),113 if tower.ability == Cards.SPIDER else 62)
 		if not tower.secondary.is_empty():
@@ -1024,7 +1037,7 @@ func _draw() -> void:
 			var p := Vector2(sin(i*13.7 + 3*k)*(25+k*32),217-117*k)
 			draw_texture_rect_region(_fx_atlas,Rect2(p-Vector2(4,4),EMBER_REGION.size),EMBER_REGION,Color(1,.79,.34,1.0-k))
 	if sim.phase == Watch.Phase.READY:
-		_intro_stage()
+		_intro_decor.modulate.a = .92+.08*sin(intro_time*2.1)
 	else:
 		_defences()
 	for u in sim.units:
