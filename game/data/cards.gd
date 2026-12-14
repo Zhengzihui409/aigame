@@ -4,7 +4,10 @@ const TOWER := "tower"
 const GUARD := "guard"
 const PULSE := "pulse"
 const SPIDER := "spider"
-const NAMES := {SPIDER: "蜘蛛", TOWER: "箭塔", GUARD: "守卫", PULSE: "震荡"}
+const WOLF := "wolf"
+const ARMOR := "armor"
+const FIGHTER_CODES := {GUARD:"g", SPIDER:"a", ARMOR:"h", WOLF:"f"}
+const NAMES := {WOLF:"疾狼", ARMOR:"重甲兵", SPIDER: "蜘蛛", TOWER: "箭塔", GUARD: "守卫", PULSE: "震荡"}
 const PACK := [
 	TOWER, TOWER, GUARD, PULSE, GUARD,
 	TOWER, PULSE, TOWER, GUARD, PULSE, GUARD, PULSE
@@ -33,10 +36,14 @@ const WEB_SPEED := 0.5
 const GUARD_BONUS := 6
 const STAGGER_STEPS := 8
 const RANGED_REACH := 360.0
-const PREFIX := {SPIDER:"蛛网", TOWER:"连弩", PULSE:"震击", GUARD:"重刃"}
+const WOLF_PERIOD := 12
+const ARMOR_PERIOD := 24
+const WOLF_BONUS := 12
+const ARMOR_BONUS := 18
+const PREFIX := {WOLF:"追击", ARMOR:"穿甲", SPIDER:"蛛网", TOWER:"连弩", PULSE:"震击", GUARD:"重刃"}
 
 static func is_fighter(kind: String) -> bool:
-	return kind == GUARD or kind == SPIDER
+	return FIGHTER_CODES.has(kind)
 
 static func title(kind: String, ability: String) -> String:
 	if ability == TOWER and kind == SPIDER:
@@ -47,10 +54,16 @@ static func period(kind: String) -> int:
 	match kind:
 		TOWER: return TOWER_PERIOD
 		SPIDER: return SPIDER_PERIOD
+		WOLF: return WOLF_PERIOD
+		ARMOR: return ARMOR_PERIOD
 		_: return GUARD_PERIOD
 
 static func effect(kind: String, ability: String, hz: int) -> String:
 	match ability:
+		ARMOR:
+			return "对重甲额外造成 %d 伤害" % ARMOR_BONUS
+		WOLF:
+			return "对半血及以下敌人额外造成 %d 伤害" % WOLF_BONUS
 		SPIDER:
 			return "命中减速 %d%%，持续 %d 秒" % [roundi((1.0-WEB_SPEED)*100), WEB_SECONDS]
 		TOWER:
@@ -72,7 +85,7 @@ static func description(kind: String, deploy: bool) -> String:
 	match kind:
 		TOWER:
 			return "自动射击，每箭 %d 伤害" % TOWER_DAMAGE if deploy else "齐射，全路 %d 伤害" % VOLLEY_DAMAGE
-		GUARD, SPIDER:
+		GUARD, SPIDER, WOLF, ARMOR:
 			return "驻守至阵亡" if deploy else "增援 %d 秒" % RESCUE_SECONDS
 		_:
 			return "法术无法驻城" if deploy else "震退全路，%d 伤害" % PULSE_DAMAGE

@@ -51,6 +51,7 @@ func _run() -> void:
 			_tap(Vector2(0,612))
 		else:
 			night._action("restart")
+		_tap(hud.boxes["tab:scout"].get_center())
 		_tap(hud.boxes.begin.get_center())
 		var initial := s.snapshot()
 		var first := Vector2(-280,638)
@@ -110,6 +111,7 @@ func _run() -> void:
 		night._process(30.0)
 		check(s.paused and not s.holding and s.tick==2 and s.hand.size()==3,"background clears gesture")
 		_tap(hud.boxes.restart.get_center())
+		_tap(hud.boxes["tab:scout"].get_center())
 		_tap(hud.boxes.begin.get_center())
 		check(initial==s.snapshot() and hud.held==-1 and night.arrows.is_empty(),"clean restart")
 		for code in [KEY_A,KEY_D,KEY_S,KEY_LEFT,KEY_RIGHT]:

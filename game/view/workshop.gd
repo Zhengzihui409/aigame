@@ -49,15 +49,13 @@ func clear() -> void:
 
 func layout() -> void:
 	var boxes: Dictionary = _ui.boxes
-	boxes.home = Rect2(-591,22,155,60)
-	boxes.begin = Rect2(376,18,216,66)
 	boxes.body = Rect2(-549,135,180,158)
 	boxes.material = Rect2(-249,135,180,158)
 	boxes.swap = Rect2(-358,176,98,70)
 	boxes.clear = Rect2(-397,314,156,50)
 	boxes.confirm = Rect2(308,306,249,61)
 	pool.clear()
-	for id in _s.hand + _s.deck + _s.stationed.keys():
+	for id in _s.hand + _s.materials + _s.stationed.keys() + _s.deck:
 		pool.append(id)
 	page = clampi(page,0,maxi(0,(pool.size()-1)/PAGE))
 	if page > 0:
@@ -77,6 +75,12 @@ func _choose(id: int) -> void:
 		editing = 0
 	elif id == donor:
 		donor = -1
+		editing = 1
+	elif id in _s.materials:
+		donor = id
+		if base < 0: editing = 0
+	elif id in _s.stationed:
+		base = id
 		editing = 1
 	elif editing == 0:
 		base = id
@@ -168,7 +172,7 @@ func _result() -> void:
 			_ui._fit(preview.effect,363,187,20,400,PART)
 			_ui._fit("驻城 2   "+str(preview.deploy),363,226,19,400,PALE)
 			_ui._fit("战术 1   "+str(preview.tactic),363,258,19,400,PALE)
-			_ui._fit("%s  ·  %s" % [preview.slot,preview.period],137,321,19,273,DIM)
+			_ui._fit("%s  ·  间隔 %s" % [preview.slot,preview.period],137,321,19,273,DIM)
 			_ui._words("消耗两张  ·  生成一张",137,351,19,DIM)
 			_ui._primary("confirm","确认合成",25)
 	else:
@@ -185,10 +189,6 @@ func _result() -> void:
 		_ui._words("尚未消耗卡牌",285,333,18,DIM)
 
 func draw() -> void:
-	_ui.draw_rect(Rect2(-960,0,1920,720),Color("#050f20ce"))
-	_ui._words("缝魂工坊",0,48,35,BODY,_ui.FACE)
-	_ui._secondary("home","保存返回")
-	_ui._primary("begin","开始守夜",26)
 	_ui._plate(Rect2(-591,107,544,277),PANEL,Color("#536f76"),20)
 	_tile(base,"body","主体  ·  保留形态",BODY,editing==0)
 	_tile(donor,"material","副材  ·  赋予能力",PART,editing==1)
@@ -209,6 +209,8 @@ func draw() -> void:
 		var r: Rect2 = _ui.boxes[key]
 		var c := r.get_center()
 		var flag := "起手" if id in _s.hand else "牌堆"
+		if id in _s.materials:
+			flag = "材料"
 		if id in _s.stationed:
 			flag = "西门" if _s.stationed[id]==0 else "东门"
 		var selected := id==base or id==donor

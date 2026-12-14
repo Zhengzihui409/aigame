@@ -56,6 +56,7 @@ func _run() -> void:
 		_tap("pick:13")
 		check(forge.preview.name=="蛛网箭塔","tap order")
 		_tap("confirm")
+		_tap("tab:scout")
 		_tap("begin")
 		check(w.cards.size()==12 and w.phase==Watch.Phase.PLAY,"commit then fight")
 		check(w.play(w.hand[0],1,true),"deploy tower")

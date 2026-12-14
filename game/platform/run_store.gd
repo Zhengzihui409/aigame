@@ -12,7 +12,7 @@ var broken := false
 var _current := -1
 var _revision := 0
 
-func _init(path: String = "user://night-03") -> void:
+func _init(path: String = "user://night-04") -> void:
 	prefix = path
 
 func _digest(data: PackedByteArray) -> PackedByteArray:

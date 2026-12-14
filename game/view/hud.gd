@@ -5,8 +5,10 @@ signal selected(id: int)
 signal dropped(id: int, lane: int, deploy: bool)
 signal fuse_requested(base: int, material: int)
 const Workshop = preload("res://view/workshop.gd")
+const Camp = preload("res://view/camp.gd")
 const Mark = preload("res://view/emblems.gd")
 var forge := Workshop.new()
+var camp := Camp.new()
 var resume_label := ""
 var confirm_new := false
 const Cards = preload("res://data/cards.gd")
@@ -52,7 +54,7 @@ var _plates := {}
 # Each atlas cell includes four pixels for the selection rim and a one-pixel gutter.
 const CARD_SIZE := Vector2(126,134)
 const CELL := Vector2i(136,144)
-const FACES := [Cards.TOWER, Cards.GUARD, Cards.PULSE, Cards.SPIDER]
+const FACES := [Cards.TOWER, Cards.GUARD, Cards.PULSE, Cards.SPIDER, Cards.ARMOR, Cards.WOLF]
 const PRICE_STATES := Cards.DEPLOY_COST + 1
 var _faces: Texture2D
 
@@ -100,8 +102,8 @@ func _layout() -> void:
 	hand_boxes.clear()
 	targets.clear()
 	var right := width * .5 - 50
-	if model.phase == Watch.Phase.PREP:
-		forge.layout()
+	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
+		camp.layout()
 		return
 	boxes.sound = Rect2(right - 68,20,68,68)
 	if model.phase == Watch.Phase.READY:
@@ -202,8 +204,8 @@ func _up(pointer: int, p: Vector2, canceled: bool) -> void:
 		return
 	_move(pointer, p)
 	_pointer = NO_POINTER
-	if model.phase == Watch.Phase.PREP:
-		forge.release(pressed,_button(p),_dragging)
+	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
+		camp.release(pressed,_button(p),_dragging)
 	elif held >= 0:
 		var target := _hit(targets, p)
 		var from_hand := _hit(hand_boxes, _origin) >= 0
@@ -317,7 +319,7 @@ func _sound_button() -> void:
 	draw_set_transform(Vector2.ZERO)
 
 func _intro() -> void:
-	_words("第 一 夜    ·    雾 谷",0,39,21,GOLD,FACE)
+	_words("双 夜 试 炼    ·    雾 谷",0,39,21,GOLD,FACE)
 	var name_text := "长 夜 孤 城"
 	var size := 76
 	_words(name_text,1,107,size,Color("#0a1123"),FACE)
@@ -325,7 +327,7 @@ func _intro() -> void:
 	_rule(167,145)
 	if resume_label.is_empty():
 		_primary("start","战前整备",33)
-		_words("带上蜘蛛和箭塔，试试交换它们的合成顺序",0,688,22,Color("#cee1e4"))
+		_words("选择一支来犯的敌军，守住城火，将战利品带到次夜",0,688,22,Color("#cee1e4"))
 	else:
 		_secondary("start","确认重开" if confirm_new else "新的一局",27)
 		_primary("load","保留存档" if confirm_new else "继续守夜",28)
@@ -341,7 +343,7 @@ func _top() -> void:
 	draw_rect(Rect2(x+65,65,209*model.fire/100.0,8),Color("#f89c54") if model.fire>35 else RED)
 	if model.tick-loss_tick < 18:
 		_words("-%d"%loss,x+338,61-(model.tick-loss_tick),25,RED)
-	_words("第%s波  ·  共三波"%WAVE_NAMES[model.wave-1],0,37,28,GOLD,FACE)
+	_words("第 %d 夜  ·  第%s波"%[model.night,WAVE_NAMES[model.wave-1]],0,37,27,GOLD,FACE)
 	var sec := model.tick / Watch.HZ
 	_words("%02d:%02d    ·    击退 %d"%( [sec/60,sec%60,model.kills] ),0,77,21,BONE)
 	for id in ["pause","speed"]:
@@ -387,7 +389,7 @@ func _paint_card(brush: Node2D, kind: String, rect: Rect2, mana: int, active: bo
 		brush.draw_line(Vector2(cx+dir*45,y+40),Vector2(cx+dir*45,y+53),accent.darkened(.4),1.5)
 		brush.draw_line(Vector2(cx+dir*45,y+71),Vector2(cx+dir*45,y+84),accent.darkened(.4),1.5)
 	match kind:
-		Cards.SPIDER:
+		Cards.SPIDER, Cards.WOLF, Cards.ARMOR:
 			Mark.portrait(brush,kind,"",Vector2(cx,y+65),80)
 		Cards.TOWER:
 			brush.draw_texture_rect(TOWER,Rect2(cx-23,y+27,46,73),false)
@@ -482,7 +484,7 @@ func _finish() -> void:
 	var accent := GOLD if won else RED
 	draw_rect(Rect2(-960,0,1920,720),Color(.01,.04,.09,.52))
 	_plate(Rect2(-326,115,652,431), Color("#0a182bf7"),accent,22)
-	_words("第 一 夜    ·    雾 谷",0,164,21,accent,FACE)
+	_words("第 %d 夜    ·    雾 谷"%model.night,0,164,21,accent,FACE)
 	_words("长夜已尽" if won else "城火熄灭",0,226,57,accent,FACE)
 	_rule(283,175)
 	_words("三波敌军已退，孤城迎来了黎明" if won else "两门都要建塔，敌军聚集时用齐射或震荡",0,326,23,BONE)
@@ -492,14 +494,19 @@ func _finish() -> void:
 func _draw() -> void:
 	if not model:
 		return
-	if model.phase == Watch.Phase.PREP:
-		forge.draw()
+	if model.phase in [Watch.Phase.PREP, Watch.Phase.WON]:
+		camp.draw()
 		if flash_time > 0:
 			_plate(Rect2(-194,23,388,61),DARK,GOLD)
 			_fit(flash,0,52,22,365,GOLD)
 		return
 	for data in vitals:
 		var p: Vector2 = data[0]
+		if data[1] < 0:
+			_gem(p.x,p.y,10,DARK)
+			_gem(p.x,p.y,7,GOLD)
+			_gem(p.x,p.y,3,RED)
+			continue
 		draw_rect(Rect2(p-Vector2(24,4),Vector2(48,8)),DARK)
 		draw_rect(Rect2(p-Vector2(22,2),Vector2(44*float(data[1]),4)),MINT if data[2] else RED)
 	match model.phase:

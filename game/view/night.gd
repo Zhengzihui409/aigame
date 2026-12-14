@@ -70,19 +70,20 @@ func _ready() -> void:
 func _read_continue() -> void:
 	saved = store.load_latest(func(row: Dictionary) -> bool:
 		var probe := Watch.new()
-		return probe.restore_state(row) and probe.phase in [Watch.Phase.PREP,Watch.Phase.PLAY])
+		return probe.restore_state(row) and probe.phase in [Watch.Phase.PREP,Watch.Phase.PLAY,Watch.Phase.WON])
 	if store.recovered:
 		hud.note("已恢复至上一份有效进度")
 	elif store.broken:
 		hud.note("存档不可用，原件已保留")
 	hud.resume_label = ""
 	if not saved.is_empty():
-		hud.resume_label = "战前整备" if saved.phase == Watch.Phase.PREP else "守夜中  ·  %d 秒  ·  城火 %d" % [int(saved.tick)/Watch.HZ,saved.fire]
+		var step := "战前整备" if saved.phase == Watch.Phase.PREP else "守夜中  ·  %d 秒  ·  城火 %d" % [int(saved.tick)/Watch.HZ,saved.fire]
+		hud.resume_label = "第 %d 夜  ·  "%saved.night + ("战后结算" if saved.phase==Watch.Phase.WON else step)
 	hud.refresh(sim,speed,mute)
 	print("NIGHTWATCH title continue=",not saved.is_empty()," recovered=",store.recovered)
 
 func _save() -> bool:
-	if not store or sim.phase not in [Watch.Phase.PREP,Watch.Phase.PLAY]:
+	if not store or sim.phase not in [Watch.Phase.PREP,Watch.Phase.PLAY,Watch.Phase.WON]:
 		return true
 	var ok := store.save(sim.dump_state())
 	if not ok:
@@ -111,6 +112,7 @@ func _reset_display() -> void:
 func _enter_camp(suggest: bool) -> void:
 	_reset_display()
 	hud.model = sim
+	hud.camp.open(hud)
 	hud.forge.open(hud,suggest)
 	hud.configure(minf(view_size.x,1920.0),sim)
 	hud.refresh(sim,speed,mute)
@@ -125,7 +127,7 @@ func _load() -> void:
 	if saved.is_empty() or not sim.restore_state(saved):
 		hud.note("读取失败，已保留存档")
 		return
-	if sim.phase == Watch.Phase.PREP:
+	if sim.phase in [Watch.Phase.PREP,Watch.Phase.WON]:
 		_enter_camp(false)
 	else:
 		_reset_display()
@@ -214,7 +216,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_SPACE:
 				if sim.phase == Watch.Phase.PREP:
-					_action("begin")
+					if hud.camp.tab=="scout":
+						_action("begin")
+					else:
+						hud.camp.switch_to("scout")
+				elif sim.phase == Watch.Phase.WON:
+					return
 				elif sim.phase == Watch.Phase.READY and not saved.is_empty():
 					_action("load")
 				else:
@@ -272,6 +279,37 @@ func _action(id: String) -> void:
 			hud.confirm_new = false
 		else:
 			_load()
+	elif id.begins_with("offer:") or id in ["west_raid","east_raid","skip_raid"]:
+		_choose_raid(id)
+	elif id.begins_with("claim:"):
+		var action := id.get_slice(":",1)
+		if sim.claim(sim.offer_id,action):
+			hud.camp.choice = ""
+			hud._layout()
+			hud.queue_redraw()
+			_save()
+			sound.play_cue("summon")
+			print("NIGHTWATCH claimed action=",action," card=",sim.loot().card," gold=",sim.gold)
+	elif id.begins_with("repair:") or id.begins_with("recall:"):
+		var card := id.get_slice(":",1).to_int()
+		var ok := sim.repair(card) if id.begins_with("repair:") else sim.recall(card)
+		if ok:
+			sound.play_cue("tap")
+			hud.forge.clear()
+			hud._layout()
+			_save()
+		else:
+			hud.note("金币不足" if sim.needs_repair(card) else "无法收回")
+		hud.queue_redraw()
+	elif id == "advance":
+		if sim.advance_night():
+			_enter_camp(false)
+			_save()
+			print("NIGHTWATCH advanced night=",sim.night," gold=",sim.gold," materials=",sim.materials," stationed=",sim.stationed)
+		elif sim.phase==Watch.Phase.WON and sim.night==Watch.NIGHT_LIMIT:
+			if store: store.finish()
+			sim = Watch.new()
+			_go_home()
 	elif id in ["start","restart"]:
 		if sim.phase == Watch.Phase.READY and not saved.is_empty() and not hud.confirm_new:
 			hud.confirm_new = true
@@ -279,9 +317,11 @@ func _action(id: String) -> void:
 			_new_run()
 	elif id == "begin" and sim.begin_night():
 		_reset_display()
+		_sync_actors()
 		_save()
 		sound.play_cue("start")
 		print("NIGHTWATCH start seed=", sim.run_seed, " initial=",hash(sim.snapshot()))
+		print("NIGHTWATCH forecast night=",sim.night," raid=",sim.offer_id," side=",sim.offer_side," count=",sim.arrivals.size())
 	elif sim.phase == Watch.Phase.PLAY:
 		match id:
 			"pause":
@@ -297,6 +337,25 @@ func _action(id: String) -> void:
 	print("NIGHTWATCH input=",id," tick=",sim.tick," fire=",sim.fire," paused=",sim.paused," speed=",speed,
 		" mana=",sim.mana," hand=",sim.hand)
 
+func _choose_raid(id: String) -> void:
+	var offer := sim.offer_id
+	var side := sim.offer_side
+	if id.begins_with("offer:"):
+		offer = id.get_slice(":",1).to_int()
+	elif id=="skip_raid":
+		offer = -1
+	elif offer < 0:
+		hud.note("请先选择额外敌军")
+		return
+	else:
+		side = int(id=="east_raid")
+	if sim.choose_offer(offer,side):
+		_save()
+		sound.play_cue("tap")
+		hud.flash_time = 0
+		hud.queue_redraw()
+		print("NIGHTWATCH invitation id=",sim.offer_id," side=",sim.offer_side)
+
 func _point(u: Watch.Unit, distance: float) -> Vector2:
 	var lane_x := (-1 if u.lane == 0 else 1) * reach_scale * distance
 	return Vector2(lane_x, FLOOR_Y + ((u.id % 3)-1)*5)
@@ -306,6 +365,9 @@ func _consume_events() -> void:
 		var typ: String = e.type
 		var u: Watch.Unit = e.get("unit")
 		match typ:
+			"invitation":
+				hud.note(("西门" if e.side==0 else "东门")+" · "+str(sim.offers()[e.offer_id].name)+"抵达")
+				sound.play_cue("start")
 			"burst":
 				last_pulse[e.side] = sim.tick
 			"volley":
@@ -353,7 +415,11 @@ func _process(delta: float) -> void:
 			if sim.tick - _last_write >= 5*Watch.HZ:
 				_save()
 			if sim.phase != Watch.Phase.PLAY:
-				if store and not store.finish():
+				if sim.phase == Watch.Phase.WON:
+					hud.flash_time = 0
+					hud.camp.open(hud)
+					_save()
+				elif store and not store.finish():
 					hud.note("未能保存结算")
 				sound.play_cue("win" if sim.phase == Watch.Phase.WON else "lose")
 				print("NIGHTWATCH result=",Watch.Phase.keys()[sim.phase]," tick=",sim.tick," fire=",sim.fire," kills=",sim.kills," breaches=",sim.breaches)
@@ -390,6 +456,9 @@ func _sync_actors() -> void:
 		arrows.pop_front()
 	hud.vitals.clear()
 	for u in sim.units:
+		if u.invited:
+			var marker: Vector2 = actors[u.id].position - Vector2(0,137 if u.heavy else 113)
+			hud.vitals.append([marker,-1.0,false])
 		if u.hp < u.max_hp:
 			var pos: Vector2 = actors[u.id].position
 			pos.y -= 113.0 if u.heavy or u.kind == "guard" else 92.0

@@ -10,6 +10,9 @@ var _web: Sprite2D
 var _is_ally_spider := false
 var _attached := ""
 static var _friendly: ShaderMaterial
+const PAW := preload("res://art/units/paw.svg")
+var _hound: Sprite2D
+var _feet: Array[Sprite2D] = []
 
 func _init() -> void:
 	texture = ATLAS
@@ -18,8 +21,22 @@ func _init() -> void:
 	offset = Vector2(0,-51)
 
 func decorate(role: String, friendly: bool, ability: String, slowed: bool) -> void:
-	if role == "spider" and friendly and not _is_ally_spider:
-		_is_ally_spider = true
+	if role == "wolf" and not _hound:
+		texture = null
+		_hound = Sprite2D.new()
+		_hound.texture = Mark.WOLF
+		_hound.scale = Vector2.ONE * .5
+		add_child(_hound)
+		for i in 4:
+			var paw := Sprite2D.new()
+			paw.texture = PAW
+			paw.scale = Vector2.ONE * .5
+			paw.offset = Vector2(0,28)
+			paw.show_behind_parent = true
+			_feet.append(paw)
+			add_child(paw)
+	if role in ["spider","wolf"] and friendly and not material:
+		_is_ally_spider = role == "spider"
 		if _friendly == null:
 			_friendly = ShaderMaterial.new()
 			var shader := Shader.new()
@@ -34,6 +51,10 @@ void fragment() {
 """
 			_friendly.shader = shader
 		material = _friendly
+		if _hound:
+			_hound.use_parent_material = true
+			for paw in _feet:
+				paw.use_parent_material = true
 	if ability != _attached:
 		_attached = ability
 		if not _extra:
@@ -54,6 +75,23 @@ void fragment() {
 		_web.visible = slowed
 
 func pose(kind: String, clock: float, moving: bool, swing: float, hurt: float) -> void:
+	if kind == "wolf" and _hound:
+		var phase := clock * 13
+		var lean := swing * 13 - hurt * 8
+		var bob := sin(phase*2)*3 if moving else sin(clock*3)*1.3
+		_hound.position = Vector2(lean,-48+bob)
+		_hound.rotation = -.10 + .18*swing
+		_hound.self_modulate = Color(1+hurt,1+hurt*.6,1+hurt*.5)
+		for i in 4:
+			var swing_phase: float = phase + [0.0,PI,PI*.78,PI*1.78][i]
+			var front := i > 1
+			var foot := _feet[i]
+			foot.position = Vector2((-25 if not front else 24)+(i%2)*9+lean*.65,-34+bob*.42)
+			foot.rotation = (.61*sin(swing_phase) if moving else .11)*(-1 if front else 1)
+			foot.scale.y = .5 + (.04*cos(swing_phase) if moving else 0.0)
+		if _extra:
+			_extra.position = Vector2(lean-7,-80+bob)
+		return
 	var cell := posmod(floori(clock*3.2*8.0/TAU), 8)
 	if moving:
 		cell = 8 + posmod(floori(clock*float(WALK_RATE[kind])*16.0/TAU), 16)

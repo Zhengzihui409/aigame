@@ -6,6 +6,9 @@ const STEP := 1.0 / HZ
 const DEFAULT_SEED := 1214
 const FIRE_MAX := 100
 const Cards = preload("res://data/cards.gd")
+const Raids = preload("res://data/raids.gd")
+const REPAIR_COST := 2
+const NIGHT_LIMIT := 2
 const DRAW_TICKS := Cards.DRAW_SECONDS * HZ
 const MANA_TICKS := Cards.MANA_SECONDS * HZ
 const REACH := 600.0
@@ -44,6 +47,7 @@ class Unit:
 	var damage: int
 	var period: int
 	var heavy := false
+	var invited := false
 	var dist: float
 	var previous: float
 	var swing := -100
@@ -57,7 +61,7 @@ class Unit:
 		lane = side
 		born = now
 		next_attack = now
-		heavy = code == "B"
+		heavy = code in ["B","h"]
 		match code:
 			"g":
 				kind = "guard"
@@ -71,6 +75,24 @@ class Unit:
 				speed = 235.0
 				damage = 11
 				period = Cards.SPIDER_PERIOD
+			"h":
+				kind = "guard"
+				max_hp = 95
+				speed = 125.0
+				damage = 20
+				period = Cards.ARMOR_PERIOD
+			"f":
+				kind = "guard"
+				max_hp = 52
+				speed = 270.0
+				damage = 13
+				period = Cards.WOLF_PERIOD
+			"w":
+				kind = "wolf"
+				max_hp = 31
+				speed = 106.0
+				damage = 12
+				period = 13
 			"s":
 				kind = "spider"
 				max_hp = 21
@@ -83,7 +105,7 @@ class Unit:
 				speed = 41.0 if heavy else 56.0
 				damage = 21 if heavy else 13
 				period = 23
-		role = "spider" if code == "a" else kind
+		role = "wolf" if code == "f" else "spider" if code == "a" else kind
 		hp = max_hp
 		dist = 85.0 if kind == "guard" else REACH
 		previous = dist
@@ -113,6 +135,13 @@ var _id := 0
 var _commands: Array[Dictionary] = []
 var cards: Dictionary[int, Dictionary] = {}
 var _next_card := 0
+var night := 1
+var offer_id := -1
+var offer_side := 0
+var gold := 0
+var materials: Array[int] = []
+var _claim_action := ""
+var _claim_card := -1
 
 func _add_card(body: String, ability := "") -> int:
 	var id := _next_card
@@ -127,6 +156,8 @@ func trait_of(id: int) -> String:
 	return cards[id].ability if cards.has(id) else ""
 
 func card_name(id: int) -> String:
+	if id in materials:
+		return Raids.MATERIAL_NAMES[kind(id)]
 	return Cards.title(kind(id),trait_of(id))
 
 func description(id: int, deploy: bool) -> String:
@@ -138,6 +169,8 @@ func description(id: int, deploy: bool) -> String:
 	if Cards.is_fighter(body):
 		action = "驻守" if deploy else "增援 %d 秒" % Cards.RESCUE_SECONDS
 	match ability:
+		Cards.ARMOR: return action + " · 穿甲"
+		Cards.WOLF: return action + " · 追击"
 		Cards.SPIDER: return action + " · 减速 %d 秒" % Cards.WEB_SECONDS
 		Cards.TOWER: return action + (" · 额外远射" if Cards.is_fighter(body) else " · 双箭")
 		Cards.GUARD: return action + " · 伤害 +%d" % Cards.GUARD_BONUS
@@ -152,9 +185,119 @@ func prepare(value: int = DEFAULT_SEED) -> void:
 func begin_night() -> bool:
 	if phase != Phase.PREP:
 		return false
+	Raids.merge(arrivals,offer_id,offer_side,HZ)
 	phase = Phase.PLAY
 	holding = false
 	paused = false
+	return true
+
+func offers() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for id in Raids.GROUPS.size():
+		rows.append(Raids.info(id,HZ))
+	return rows
+
+func choose_offer(id: int, side := 0) -> bool:
+	if phase != Phase.PREP or not Raids.valid(id,side):
+		return false
+	offer_id = id
+	offer_side = side if id >= 0 else 0
+	return true
+
+func loot() -> Dictionary:
+	if phase != Phase.WON or offer_id < 0:
+		return {}
+	var result := Raids.info(offer_id,HZ)
+	result.claimed = not _claim_action.is_empty()
+	result.action = _claim_action
+	result.card = _claim_card
+	return result
+
+func claim(id: int, action: String) -> bool:
+	var reward := loot()
+	if reward.is_empty() or id != offer_id or reward.claimed or action not in Raids.ACTIONS:
+		return false
+	if action == "sell":
+		gold += reward.gold
+	else:
+		_claim_card = _add_card(reward.kind)
+		if action == "extract":
+			materials.append(_claim_card)
+		else:
+			deck.push_front(_claim_card)
+	_claim_action = action
+	return true
+
+func ready_next() -> bool:
+	return phase == Phase.WON and night < NIGHT_LIMIT and (offer_id == -1 or not _claim_action.is_empty())
+
+func advance_night() -> bool:
+	if not ready_next():
+		return false
+	var priority := _claim_card if _claim_action == "revive" else -1
+	night += 1
+	_reset_night(run_seed)
+	phase = Phase.PREP
+	# Only permanent garrisons remain. Start with fresh combat timers and
+	# healthy troops. Damage to a building persists until a paid repair.
+	for tower in towers:
+		tower.next_attack = 0
+	for id in stationed:
+		if Cards.is_fighter(kind(id)):
+			_execute(id,stationed[id],true)
+	events.clear()
+	hand.clear()
+	deck.clear()
+	discard.assign(damaged)
+	if priority >= 0:
+		deck.append(priority)
+	for id in cards:
+		if id != priority and id not in stationed and id not in materials and id not in damaged:
+			deck.append(id)
+	for i in Cards.INITIAL_HAND:
+		_draw_card()
+	return true
+
+func _return_to_hand(id: int) -> void:
+	hand.push_front(id)
+	if hand.size() > Cards.INITIAL_HAND:
+		deck.push_front(hand.pop_back())
+
+func needs_repair(id: int) -> bool:
+	if id in damaged:
+		return true
+	for tower in towers:
+		if tower.id == id:
+			return tower.hp < Cards.TOWER_HP
+	return false
+
+func repair(id: int) -> bool:
+	if phase != Phase.PREP or gold < REPAIR_COST or not needs_repair(id):
+		return false
+	gold -= REPAIR_COST
+	if id in damaged:
+		damaged.erase(id)
+		discard.erase(id)
+		_return_to_hand(id)
+	else:
+		for tower in towers:
+			if tower.id == id:
+				tower.hp = Cards.TOWER_HP
+	return true
+
+func recall(id: int) -> bool:
+	if phase != Phase.PREP or id not in stationed or needs_repair(id):
+		return false
+	stationed.erase(id)
+	for i in towers.size():
+		if towers[i].id == id:
+			towers.remove_at(i)
+			break
+	for i in units.size():
+		if units[i].card == id:
+			units.remove_at(i)
+			break
+	_return_to_hand(id)
 	return true
 
 func preview(base: int, material: int) -> Dictionary:
@@ -168,9 +311,11 @@ func preview(base: int, material: int) -> Dictionary:
 		result.reason = "请选择两张不同的牌"
 	elif base in damaged or material in damaged:
 		result.reason = "损坏牌须先修复"
+	elif base in materials:
+		result.reason = "提取的能力只能作副材"
 	elif material in stationed:
 		result.reason = "驻城牌只能作主体"
-	elif (base not in hand and base not in deck and base not in stationed) or (material not in hand and material not in deck):
+	elif (base not in hand and base not in deck and base not in stationed) or (material not in hand and material not in deck and material not in materials):
 		result.reason = "卡牌已不在可用区域"
 	elif not trait_of(base).is_empty() or not trait_of(material).is_empty():
 		result.reason = "成品已封口"
@@ -196,6 +341,7 @@ func fuse(base: int, material: int) -> int:
 	for consumed in [base,material]:
 		hand.erase(consumed)
 		deck.erase(consumed)
+		materials.erase(consumed)
 		cards.erase(consumed)
 	if base in stationed:
 		stationed[id] = stationed[base]
@@ -209,34 +355,23 @@ func fuse(base: int, material: int) -> int:
 				u.card = id
 				u.ability = plan["trait"]
 	else:
-		hand.push_front(id)
-		if hand.size() > Cards.INITIAL_HAND:
-			deck.push_front(hand.pop_back())
+		_return_to_hand(id)
 	while hand.size() < Cards.INITIAL_HAND and not deck.is_empty():
 		_draw_card()
 	return id
 
 
-func start(value: int = DEFAULT_SEED) -> void:
-	phase = Phase.PLAY
+func _reset_night(value: int) -> void:
+	offer_id = -1
+	offer_side = 0
+	_claim_action = ""
+	_claim_card = -1
 	paused = false
 	holding = false
 	tick = 0
 	fire = FIRE_MAX
 	mana = Cards.INITIAL_MANA
 	_shuffle.seed = value
-	cards.clear()
-	deck.clear()
-	_next_card = 0
-	for body in Cards.PACK:
-		deck.append(_add_card(body))
-	discard.clear()
-	damaged.clear()
-	stationed.clear()
-	towers.clear()
-	hand.clear()
-	for i in Cards.INITIAL_HAND:
-		_draw_card()
 	kills = 0
 	breaches = 0
 	wave = 1
@@ -256,9 +391,28 @@ func start(value: int = DEFAULT_SEED) -> void:
 				if row[offset] == ".":
 					continue
 				var jitter := rng.randi_range(0, 5) if offset > 0 else 0
-				arrivals.append({"at": (int(WAVE_START[w]) + offset) * HZ + jitter, "lane": lane, "code": row[offset]})
+				arrivals.append({"at": (int(WAVE_START[w]) + offset) * HZ + jitter, "lane": lane, "code": row[offset],"invited":false})
 	arrivals.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.at < b.at or (a.at == b.at and a.lane < b.lane))
+
+func start(value: int = DEFAULT_SEED) -> void:
+	_reset_night(value)
+	phase = Phase.PLAY
+	night = 1
+	gold = 0
+	materials.clear()
+	cards.clear()
+	deck.clear()
+	_next_card = 0
+	for body in Cards.PACK:
+		deck.append(_add_card(body))
+	discard.clear()
+	damaged.clear()
+	stationed.clear()
+	towers.clear()
+	hand.clear()
+	for i in Cards.INITIAL_HAND:
+		_draw_card()
 
 func _draw_card() -> void:
 	if hand.size() >= Cards.HAND_MAX:
@@ -279,7 +433,7 @@ func _draw_card() -> void:
 func count_at(side: int, body: String) -> int:
 	var count := 0
 	for id in stationed:
-		if stationed[id] == side and (kind(id) == body or (body == Cards.GUARD and kind(id) == Cards.SPIDER)):
+		if stationed[id] == side and (kind(id) == body or (body == Cards.GUARD and Cards.is_fighter(kind(id)))):
 			count += 1
 	return count
 
@@ -330,11 +484,12 @@ func play(id: int, side: int, deploy: bool) -> bool:
 	_commands.append({"id": id, "side": side, "deploy": deploy})
 	return true
 
-func _spawn(side: int, code: String, card := -1, expires := -1, ability := "") -> void:
+func _spawn(side: int, code: String, card := -1, expires := -1, ability := "", invited := false) -> void:
 	_id += 1
 	var u := Unit.new(_id, side, code, tick)
 	u.card = card
 	u.expires = expires
+	u.invited = invited
 	u.ability = ability
 	if u.kind == "guard":
 		for other in units:
@@ -348,7 +503,7 @@ func _execute(id: int, side: int, deploy: bool) -> void:
 	var body := kind(id)
 	var ability := trait_of(id)
 	if Cards.is_fighter(body):
-		_spawn(side, "a" if body == Cards.SPIDER else "g", id if deploy else -1,
+		_spawn(side, Cards.FIGHTER_CODES[body], id if deploy else -1,
 			-1 if deploy else tick + Cards.RESCUE_SECONDS * HZ, ability)
 	elif deploy:
 		var tower := Tower.new()
@@ -394,6 +549,10 @@ func _on_hit(ability: String, target: Unit, before_move := false) -> int:
 		Cards.SPIDER:
 			target.slow_until = tick + Cards.WEB_SECONDS * HZ + (0 if before_move else 1)
 			events.append({"type":"web","unit":target})
+		Cards.ARMOR:
+			return Cards.ARMOR_BONUS if target.heavy else 0
+		Cards.WOLF:
+			return Cards.WOLF_BONUS if target.hp*2 <= target.max_hp else 0
 		Cards.GUARD:
 			return Cards.GUARD_BONUS
 		Cards.PULSE:
@@ -472,7 +631,10 @@ func step() -> void:
 		events.append({"type": "wave"})
 	while cursor < arrivals.size() and int(arrivals[cursor].at) <= tick:
 		var arrival := arrivals[cursor]
-		_spawn(arrival.lane, arrival.code)
+		var invited: bool = arrival.get("invited",false)
+		if invited and tick == Raids.GROUPS[offer_id].time * HZ:
+			events.append({"type":"invitation","side":offer_side,"offer_id":offer_id})
+		_spawn(arrival.lane, arrival.code, -1, -1, "", invited)
 		cursor += 1
 	var damage := {}
 	for side in 2:
@@ -509,12 +671,13 @@ func step() -> void:
 		phase = Phase.WON
 
 # Snapshot schema names are explicit. Never load a property named by a save file.
-const SAVE_VERSION := 1
-const CONTENT_VERSION := "0.3.0"
-const COUNTERS := ["phase","tick","fire","mana","kills","breaches","wave","run_seed","cursor","_id","_next_card"]
-const CARD_ZONES := ["deck","hand","discard","damaged"]
+const SAVE_VERSION := 2
+const CONTENT_VERSION := "0.4.0"
+const COUNTERS := ["phase","tick","fire","mana","kills","breaches","wave","run_seed","cursor","_id","_next_card",
+	"night","gold","offer_id","offer_side","_claim_card"]
+const CARD_ZONES := ["deck","hand","discard","damaged","materials"]
 const UNIT_FIELDS := ["id","lane","code","born","card","expires","hp","dist","previous","swing","hurt",
-	"next_attack","ability","slow_until","next_shot"]
+	"next_attack","ability","slow_until","next_shot","invited"]
 const TOWER_FIELDS := ["id","lane","slot","hp","next_attack","ability"]
 
 static func _record(obj: Object, fields: Array) -> Dictionary:
@@ -527,7 +690,7 @@ func dump_state() -> Dictionary:
 	var data := _record(self,COUNTERS)
 	data.version = SAVE_VERSION
 	data.content = CONTENT_VERSION
-	data.night = 1
+	data.claim_action = _claim_action
 	data.shuffle = _shuffle.state
 	data.cards = cards.duplicate(true)
 	data.stationed = stationed.duplicate()
@@ -553,7 +716,7 @@ func restore_state(raw: Variant) -> bool:
 	var candidate: RefCounted = get_script().new()
 	if not candidate._decode(raw):
 		return false
-	for key in COUNTERS + CARD_ZONES + ["cards","stationed","_commands","arrivals","units","towers","_shuffle"]:
+	for key in COUNTERS + CARD_ZONES + ["cards","stationed","_commands","arrivals","units","towers","_shuffle","_claim_action"]:
 		set(key,candidate.get(key))
 	paused = phase == Phase.PLAY
 	holding = false
@@ -571,7 +734,7 @@ static func _valid_record(row: Variant, fields: Array, sample: Object) -> bool:
 func _decode(data: Dictionary) -> bool:
 	if not data.get("version") is int or not data.get("content") is String or not data.get("night") is int:
 		return false
-	if data.version != SAVE_VERSION or data.content != CONTENT_VERSION or data.night != 1:
+	if data.version != SAVE_VERSION or data.content != CONTENT_VERSION or data.night < 1 or data.night > NIGHT_LIMIT:
 		return false
 	for key in COUNTERS + ["shuffle"]:
 		if not data.get(key) is int:
@@ -582,12 +745,17 @@ func _decode(data: Dictionary) -> bool:
 	if not data.get("cards") is Dictionary or not data.get("stationed") is Dictionary:
 		return false
 	start(data.run_seed)
-	if data.arrivals != arrivals:
-		return false
 	if data.phase not in [Phase.PLAY,Phase.WON,Phase.LOST,Phase.PREP]:
 		return false
 	for key in COUNTERS:
 		set(key,data[key])
+	if not Raids.valid(offer_id,offer_side) or gold < 0 or not data.get("claim_action") is String:
+		return false
+	_claim_action = data.claim_action
+	if phase != Phase.PREP:
+		Raids.merge(arrivals,offer_id,offer_side,HZ)
+	if data.arrivals != arrivals:
+		return false
 	if tick < 0 or tick > 100000 or fire < 0 or fire > FIRE_MAX or mana < 0 or mana > Cards.MANA_MAX:
 		return false
 	if wave < 1 or wave > WAVE_START.size() or cursor < 0 or cursor > arrivals.size():
@@ -606,6 +774,8 @@ func _decode(data: Dictionary) -> bool:
 		return false
 	_shuffle.state = data.shuffle
 	if not _decode_cards(data):
+		return false
+	if not Raids.valid_claim(offer_id,_claim_action,_claim_card,phase==Phase.WON,cards,materials,deck):
 		return false
 	var pending := stationed.duplicate()
 	var rescues := []
@@ -633,6 +803,8 @@ func _decode_cards(data: Dictionary) -> bool:
 		for id in data[zone]:
 			if not id is int or not cards.has(id):
 				return false
+			if zone == "materials" and (not Raids.MATERIAL_NAMES.has(kind(id)) or not trait_of(id).is_empty()):
+				return false
 			if zone == "damaged":
 				if id not in discard or id in damaged or kind(id) != Cards.TOWER:
 					return false
@@ -656,7 +828,7 @@ func _decode_units(rows: Array, pending: Dictionary, rescues: Array) -> bool:
 	for row in rows:
 		if not _valid_record(row,UNIT_FIELDS,sample):
 			return false
-		if row.code not in ["a","g","B","b","s"] or row.lane not in [0,1] or row.id <= last_id or row.id > _id:
+		if row.code not in ["a","g","B","b","s","w","f","h"] or row.lane not in [0,1] or row.id <= last_id or row.id > _id:
 			return false
 		var u := Unit.new(row.id,row.lane,row.code,row.born)
 		for key in UNIT_FIELDS:
@@ -673,6 +845,8 @@ func _decode_units(rows: Array, pending: Dictionary, rescues: Array) -> bool:
 			return false
 		if u.slow_until > tick + Cards.WEB_SECONDS*HZ or u.next_shot > tick + Cards.TOWER_PERIOD:
 			return false
+		if u.invited and (u.kind == "guard" or offer_id < 0 or u.lane != offer_side or u.code != Raids.GROUPS[offer_id].code):
+			return false
 		if u.kind != "guard":
 			if u.card != -1 or u.expires != -1 or not u.ability.is_empty():
 				return false
@@ -683,7 +857,7 @@ func _decode_units(rows: Array, pending: Dictionary, rescues: Array) -> bool:
 			if not u.ability.is_empty() and not Cards.PREFIX.has(u.ability):
 				return false
 			rescues.append(u.lane)
-		elif u.expires != -1 or pending.get(u.card,-1) != u.lane or kind(u.card) != u.role or trait_of(u.card) != u.ability:
+		elif u.expires != -1 or pending.get(u.card,-1) != u.lane or Cards.FIGHTER_CODES.get(kind(u.card)) != u.code or trait_of(u.card) != u.ability:
 			return false
 		else:
 			pending.erase(u.card)
