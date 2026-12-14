@@ -34,3 +34,17 @@ node_modules/
 /tmp/
 /logs/
 /saves/
+
+# Godot import data, per-user exports and generated Android packages
+.godot/
+.gradle/
+.kotlin/
+export_credentials.cfg
+local.properties
+*.apk
+*.aab
+*.apks
+*.idsig
+*.pck
+/game/android/build/
+/game/android/.build_version
