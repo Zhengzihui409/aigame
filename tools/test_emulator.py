@@ -71,7 +71,7 @@ class Expedition:
                 d.click("invitation id=-1", 0, 320)
             else:
                 d.click(f"invitation id={oid}", (oid - 1) * 398, 465)
-                d.click(f"invitation id={oid} side={side}", 246 + 236 * side, 320)
+                d.click(f"invitation id={oid} side={side}", (oid - 1) * 398 + (side * 2 - 1) * 88, 652)
         d.shot(f"0{n}-scout")
         raid, side = plan["offer"]
         number = [27, 36, 49, 60, 70][n-1] + (3 if raid == 0 else 0)
@@ -183,7 +183,7 @@ class Expedition:
             key = plan["claim"]
             i = ["revive", "extract", "sell"].index(key)
             d.tap((i-1)*363, 360)
-            d.click("claimed action=" + key, 0, 550)
+            d.click("claimed action=" + key, 0, 607)
         for group, pick, names in (("draft", "pick_card", "cards"), ("relic", "pick_relic", "relics")):
             key = plan[pick]
             i = plan[names].index(key)

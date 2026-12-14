@@ -305,22 +305,82 @@ func _layout() -> void:
 	hud.cancel_pointer()
 	hud.configure(span,sim)
 
+# Close-up walkers use the original vector rig. Keep the battle sprite's
+# allegiance shader and mounted tower, but avoid stretching the pose atlas.
+class IntroActor extends "res://view/unit_sprite.gd":
+	var rig: Node2D
+
+	func pose(kind: String, clock: float, moving: bool, swing: float, hurt: float) -> void:
+		if kind not in ["guard","spider"]:
+			super.pose(kind,clock,moving,swing,hurt)
+			return
+		if not rig:
+			texture = null
+			rig = preload("res://view/actors.gd").new()
+			rig.use_parent_material = true
+			rig.show_behind_parent = true
+			add_child(rig)
+			if _extra:
+				_extra.draw.connect(_stitches)
+		rig.pose(kind,clock,moving,swing,hurt)
+		if _extra:
+			_extra.position = Vector2(-16,-78+sin(clock*4.5)*1.8)
+
+	func _stitches() -> void:
+		var soul := Color("#a7ecff")
+		Mark.image(_extra,Mark.HALO,Vector2(0,150),215,Color(soul,.7))
+		_extra.draw_dashed_line(Vector2(-70,149),Vector2(70,149),soul,6,12)
+		for i in 5:
+			var p := Vector2(26*(i-2),149)
+			_extra.draw_line(p-Vector2(7,14),p+Vector2(7,14),soul,6,true)
+
 func _show_intro() -> void:
 	stage.set_night(1)
 	sound.ambience("camp")
+	# Only the right road is clear of the title veil. The king floats behind
+	# the two raiders, while the tower carrier leads the defence.
+	_intro_actor("guard",0,494,1.28,true)
+	_intro_actor("spider",160,507,1.58,true,Cards.TOWER)
+	_intro_actor("bone",454,447,1.82,false,"","K")
+	_intro_actor("wolf",361,506,1.13,false)
+	_intro_actor("spider",548,510,1.13,false)
+
+func _intro_actor(role: String, x: float, y: float, factor: float, ally: bool, ability := "", code := "") -> void:
+	var actor := IntroActor.new()
+	actor.position = Vector2(x*reach_scale,y)
+	actor.scale = Vector2(factor if ally else -factor,factor)
+	actor.z_index = 1 if code=="K" else 3
+	actor.set_meta("role",role)
+	actor.decorate(role,ally,ability,false,"",code,code=="K",code=="K")
+	var key := actors.size()+1
+	actor.pose(role,intro_time+key*.7,false,0,0)
+	add_child(actor)
+	actors[key] = actor
+
+func _intro_stage() -> void:
+	var soul := Color("#a7ecff")
+	var pulse := sin(intro_time*2.1)
+	var crown := Vector2(454*reach_scale,227)
+	Mark.image(self,HALO,crown,520,Color(1,.07,.11,.77+.1*pulse))
+	for radius in [133,141]:
+		draw_arc(crown,radius,0,TAU,96,Color("#ff705395"),2,true)
+	for i in 20:
+		var axis := Vector2.from_angle(i*TAU/20.0)
+		var length := 163 if i%5==0 else 147
+		var foot := crown+axis*134
+		draw_colored_polygon(PackedVector2Array([foot-axis.orthogonal()*4,crown+axis*length,
+			foot+axis.orthogonal()*4,crown+axis*128]),Color("#ff996d"))
 	for side in [-1,1]:
-		for slot in 4:
-			var actor := Actor.new()
-			var role := ["guard", "guard", "bone", "spider"][slot] as String
-			actor.position = Vector2(side * float([205,290,464,545][slot]) * reach_scale, FLOOR_Y + (slot%2)*7)
-			var facing: int = side if slot < 2 else -side
-			var size_factor := 1.06 if slot%2 else .95
-			actor.pose(role,intro_time+slot*.7,false,0.0,0.0)
-			actor.scale = Vector2(facing * size_factor, size_factor)
-			actor.z_index = 2 + slot%2
-			actor.set_meta("role",role)
-			add_child(actor)
-			actors[side * (slot+1)] = actor
+		var x: int = side*100
+		var p := Vector2(x,263)
+		Mark.image(self,HALO,p,259,Color(soul,.62+.12*pulse))
+		Mark.image(self,TOWER,p,189)
+		Mark.image(self,Mark.WEB,p+Vector2(0,22),95)
+		draw_dashed_line(p+Vector2(-32,47),p+Vector2(32,29),soul,2,5)
+		for i in 5:
+			var stitch := p+Vector2(-23+i*11,45-i*3)
+			draw_line(stitch-Vector2(3,5),stitch+Vector2(3,5),soul,2,true)
+	Mark.image(self,HALO,Vector2(152*reach_scale,391),296,Color(soul,.53+.09*pulse))
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
@@ -603,6 +663,8 @@ func _choose_raid(id: String) -> void:
 	var side := sim.offer_side
 	if id.begins_with("offer:"):
 		offer = id.get_slice(":",1).to_int()
+		if id.get_slice_count(":")==3:
+			side = id.get_slice(":",2).to_int()
 	elif id=="skip_raid":
 		offer = -1
 	elif offer < 0:
@@ -826,7 +888,10 @@ func _draw() -> void:
 			var k := fposmod(i*.376+clock*(.38+i*.008),1.0)
 			var p := Vector2(sin(i*13.7 + 3*k)*(25+k*32),274-119*k)
 			draw_texture_rect_region(_fx_atlas,Rect2(p-Vector2(4,4),EMBER_REGION.size),EMBER_REGION,Color(1,.79,.34,1.0-k))
-	_defences()
+	if sim.phase == Watch.Phase.READY:
+		_intro_stage()
+	else:
+		_defences()
 	for value in actors.values():
 		var pos: Vector2 = value.position
 		draw_texture_rect(SHADOW,Rect2(pos-Vector2(38,7),Vector2(76,14)),false)

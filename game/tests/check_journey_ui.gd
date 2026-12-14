@@ -137,8 +137,16 @@ func _prepare(row: Dictionary) -> void:
 	check(w.hand==row.hand,"opening cards "+str(w.night))
 	button("tab:scout")
 	if row.offer[0]>=0:
-		button("offer:%d"%row.offer[0])
-		button("west_raid" if row.offer[1]==0 else "east_raid")
+		button("offer:1:1")
+		if w.night==4:
+			var forecast := night.hud.camp._forecast()
+			check(forecast[0].extra==[0,1] and forecast[1].extra==[0,1] and forecast[2].extra==[0,0],"split invitation across wave boundary")
+			button("wave_detail")
+			await _shot("split")
+			button("wave_detail")
+		button("offer:2:1")
+		await _shot("east"+str(w.night))
+		button("offer:%d:%d"%row.offer)
 	await _shot("scout"+str(w.night))
 	button("begin")
 	night.curtain.skip()
@@ -146,6 +154,8 @@ func _prepare(row: Dictionary) -> void:
 
 func _settle(row: Dictionary) -> void:
 	if row.claim!="":
+		button("take:extract")
+		await _shot("loot"+str(row.night))
 		button("take:"+row.claim)
 		button("collect")
 	button("take:"+row.pick_card)
