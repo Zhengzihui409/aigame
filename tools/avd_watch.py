@@ -26,7 +26,11 @@ def adb(*args):
 
 class Device:
     def __init__(self, version, label, width=1600):
-        if (adb("emu", "avd", "name").splitlines()[0].strip() != b"Aigame_API36"
+        # A Godot export can restart the ADB server. The emulator console can
+        # already know the AVD name while the shell is still reconnecting.
+        # Wait only for the dedicated serial, within adb()'s existing timeout.
+        adb("wait-for-device")
+        if (adb("emu", "avd", "name").partition(b"\n")[0].strip() != b"Aigame_API36"
                 or adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1"):
             raise RuntimeError("Wrong emulator")
         installed = adb("shell", "dumpsys", "package", PACKAGE).decode(errors="replace")
