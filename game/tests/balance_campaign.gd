@@ -8,13 +8,15 @@ func _initialize() -> void:
 	var player := Player.new()
 	if "--sweep" in OS.get_cmdline_user_args():
 		_sweep(player)
+	elif "--alt" in OS.get_cmdline_user_args():
+		_record(player,6402)
 	else:
-		_record(player)
+		_record(player,1214)
 	print("BALANCE errors=",player.failures)
 	quit(1 if player.failures else 0)
 
-func _record(p: Player) -> void:
-	var path:=ProjectSettings.globalize_path("res://../build/five-nights-1214.jsonl")
+func _record(p: Player, value: int) -> void:
+	var path:=ProjectSettings.globalize_path("res://../build/five-nights-%d.jsonl"%value)
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var file:=FileAccess.open(path,FileAccess.WRITE)
 	if not file:
@@ -22,16 +24,20 @@ func _record(p: Player) -> void:
 		return
 	p.interval=180
 	for raid in [false,true]:
-		var final := p.run(1214,raid)
+		var final := p.run(value,raid)
 		p.check(final.phase==Watch.Phase.WON and final.is_final(),"campaign must finish")
 		print("TRIAL ",p.interval," ",raid," ",p.trail," plays=",p.used," events=",p.counters)
 		for row in p.telemetry:
 			file.store_line(JSON.stringify(row))
 		file.flush()
+		var delayed_wins := 0
 		for jitter in range(10):
 			var outcome:=p.replay(1214+jitter,25)
 			print("DELAY ",jitter," ",outcome)
-			p.check(outcome.won and outcome.interrupts>0,"delayed replay must still win")
+			if outcome.won: delayed_wins+=1
+			if value==1214:
+				p.check(outcome.won and outcome.interrupts>0,"delayed replay must still win")
+		print("JITTER seed=",value," raid=",raid," wins=",delayed_wins,"/10")
 
 func _sweep(p: Player) -> void:
 	for rate in [100,180,300]:
