@@ -3,9 +3,37 @@ extends Node2D
 const VALLEY := preload("res://art/valley.svg")
 const CASTLE := preload("res://art/citadel.svg")
 const HALO := preload("res://art/halo.svg")
+const SKY := preload("res://view/sky.gdshader")
+# RGB maps the mist's luminance, alpha blends it with the original blue.
+const SKIES := [
+	Color(1,1,1,0), Color(.55,.99,1.33,.36), Color(1.27,.79,1.64,.67),
+	Color(1.24,.59,1.51,.86), Color(1.39,.37,.49,.9)
+]
+var sky := ShaderMaterial.new()
+var current := 0
+
+func _ready() -> void:
+	var valley := Sprite2D.new()
+	valley.texture = VALLEY
+	valley.position.y = 360
+	valley.show_behind_parent = true
+	sky.shader = SKY
+	valley.material = sky
+	add_child(valley)
+	set_night(1)
+
+func set_night(index: int) -> void:
+	if index == current:
+		return
+	current = index
+	sky.set_shader_parameter("mist",SKIES[index-1])
+	sky.set_shader_parameter("eclipse",index==5)
+	# Only the cached valley changes. The bridge, units and flame stay neutral.
+	var cache := get_viewport() as SubViewport
+	if cache:
+		cache.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _draw() -> void:
-	draw_texture(VALLEY, Vector2(-960, 0))
 	draw_texture_rect(CASTLE, Rect2(-210, 184, 420, 310), false)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 41

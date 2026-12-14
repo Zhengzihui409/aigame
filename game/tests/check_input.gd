@@ -80,6 +80,7 @@ func _run() -> void:
 			night._action("restart")
 		_tap(hud.boxes["tab:scout"].get_center())
 		_tap(hud.boxes.begin.get_center())
+		night.curtain.skip()
 		var initial := s.snapshot()
 		var first := Vector2(-280,638)
 		var west := Vector2(-370,190)
@@ -141,6 +142,7 @@ func _run() -> void:
 		_tap(hud.boxes.restart.get_center())
 		_tap(hud.boxes["tab:scout"].get_center())
 		_tap(hud.boxes.begin.get_center())
+		night.curtain.skip()
 		check(initial==s.snapshot() and hud.held==-1 and night.arrows.is_empty(),"clean restart")
 		for code in [KEY_A,KEY_D,KEY_S,KEY_LEFT,KEY_RIGHT]:
 			var key := InputEventKey.new()

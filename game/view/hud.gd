@@ -12,6 +12,7 @@ var resume_label := ""
 var confirm_new := false
 var next_seed := Watch.DEFAULT_SEED
 var confirm_restart := false
+var defeat_reason := ""
 var show_book := false
 const Cards = preload("res://data/cards.gd")
 const NO_POINTER := -2
@@ -58,6 +59,8 @@ const PITCH := 140.0
 var card_face := CardFace.new()
 
 func _ready() -> void:
+	add_child(camp.indicators)
+	camp.indicators.draw.connect(camp.draw_indicators)
 	# The smallest workshop cells use the same atlas as the full-size hand.
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
@@ -82,6 +85,8 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	queue_redraw()
 
 func _layout() -> void:
+	camp.indicators.visible = model.phase == Watch.Phase.PREP
+	camp.indicators.queue_redraw()
 	boxes.clear()
 	hand_boxes.clear()
 	targets.clear()
@@ -121,10 +126,11 @@ func _layout() -> void:
 			boxes.home = Rect2(-244,407,227,61)
 			boxes.book = Rect2(17,407,227,61)
 	else:
-		boxes.restart = Rect2(-154,436,308,78)
-		boxes.home = Rect2(-107,545,214,63)
+		boxes.restart = Rect2(-305,556,337,76)
+		boxes.home = Rect2(58,556,247,76)
 
 func reset_feedback() -> void:
+	defeat_reason = ""
 	flash_time = 0
 	vitals.clear()
 	loss_tick = -100
@@ -143,6 +149,8 @@ func note(message: String) -> void:
 	queue_redraw()
 
 func _process(delta: float) -> void:
+	if model and model.phase==Watch.Phase.PREP:
+		camp.animate(delta)
 	if flash_time > 0:
 		flash_time = maxf(0.0, flash_time-delta)
 		if flash_time == 0.0:
@@ -455,18 +463,66 @@ func _pause_panel() -> void:
 	_secondary("home","保存并返回")
 	_secondary("book","查看遗物" if model.is_campaign else camp.book.TRIAL_TITLE)
 
-func _finish() -> void:
-	var won := model.phase == Watch.Phase.WON
-	var accent := GOLD if won else RED
-	draw_rect(Rect2(-960,0,1920,720),Color(.01,.04,.09,.52))
-	_plate(Rect2(-326,115,652,431), Color("#0a182bf7"),accent,22)
-	_words("第 %d 夜    ·    雾 谷"%model.night,0,164,21,accent,FACE)
-	_words("长夜已尽" if won else "城火熄灭",0,226,57,accent,FACE)
-	_rule(283,175)
-	_fit("骨王蓄力时，用同侧震荡、缚影或临时援军打断" if model.is_campaign and model.is_final() else "两门都要设防，敌军聚集时用齐射或震荡",0,326,23,590,BONE)
-	_words("守住 %d 秒     击退 %d     城火 %d / 100"%[model.tick / Watch.HZ,model.kills,model.fire],0,386,22,MINT)
-	_primary("restart","同种子重开",26)
-	_secondary("home","返回首页")
+static func cause_of_defeat(events: Array, fire_before: int) -> String:
+	# There can be several breaches in one tick, including a shielded one.
+	for e in events:
+		if e.type not in ["boss_hit","breach"] or e.loss<=0:
+			continue
+		fire_before -= e.loss
+		if fire_before>0:
+			continue
+		var gate: String = Camp.SIDES[e.side if e.type=="boss_hit" else e.unit.lane]
+		if e.type=="boss_hit":
+			return "无冕骨王在%s蓄力，震灭城火"%gate
+		if e.unit.boss:
+			return "无冕骨王冲破%s，城火燃尽"%gate
+		return "%s失守，城火燃尽"%gate
+	return "城火燃尽"
+
+func _defeat_lineup() -> void:
+	var builds: Array[int] = []
+	for id in model.cards:
+		if not model.trait_of(id).is_empty():
+			builds.append(id)
+	var count := model.relics.size()+builds.size()
+	if count==0:
+		_words("尚未获得遗物或合成造物",0,447,23,STONE)
+		return
+	var pitch := minf(142,880.0/count)
+	for i in count:
+		var x := (i-(count-1)*.5)*pitch
+		var w := minf(79,pitch-6)
+		var rect := Rect2(x-w*.5,430-w*.65,w,w*1.3)
+		if i < model.relics.size():
+			var key := model.relics[i]
+			card_face.draw_item(self,rect,camp.book.RUNE[key])
+			_fit(model.relic_info(key).name,x,509,19,pitch-4,GOLD)
+		else:
+			var id := builds[i-model.relics.size()]
+			card_face.draw_card(self,rect,model.kind(id),model.trait_of(id),model.second_of(id),-1,false,id in model.damaged)
+			_fit(model.card_name(id),x,509,19,pitch-4,MINT)
+
+func _defeat() -> void:
+	var kills := model.kills
+	var breaches := model.breaches
+	for row in model.history():
+		kills += row.kills
+		breaches += row.breaches
+	draw_rect(Rect2(-960,0,1920,720),Color("#020710ca"))
+	_plate(Rect2(-497,44,994,627),Color("#091425f8"),Color("#965950"),30)
+	_plate(Rect2(-489,52,978,611),Color("#0b1524"),Color("#432e35"),26)
+	draw_texture_rect(Camp.Mark.HALO,Rect2(-234,55,468,207),false,Color("#e160453a"))
+	_words("第 %d 夜   ·   第 %d 波     /     种子 %d"%[model.night,model.wave,model.run_seed],0,94,21,GOLD,FACE)
+	_words("城火熄灭",0,156,54,RED,FACE)
+	_words(defeat_reason,0,218,26,BONE)
+	_rule(254,390)
+	_words("本局击退   %d"%kills,-177,294,26,MINT,FACE)
+	_words("突破   %d"%breaches,177,294,26,RED,FACE)
+	_gem(0,294,4,STONE)
+	_words("遗 物   ·   核 心 造 物",0,347,20,STONE,FACE)
+	_defeat_lineup()
+	_primary("restart","同种子重试本局",26)
+	_secondary("home","返回首页",25)
 
 func _draw() -> void:
 	if not model:
@@ -508,7 +564,7 @@ func _draw() -> void:
 			if not model.paused or held>=0:
 				_boss_warning()
 		_:
-			_finish()
+			_defeat()
 	_sound_button()
 
 func _boss_warning() -> void:

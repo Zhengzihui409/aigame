@@ -74,6 +74,7 @@ func run() -> void:
 	for width in [1280,1600]:
 		night._action("journey")
 		night._action("begin")
+		night.curtain.skip()
 		ui.configure(width,night.sim)
 		var w:=night.sim
 		for i in 49: night._process(.25)
