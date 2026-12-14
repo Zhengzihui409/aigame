@@ -25,11 +25,62 @@ class Varied extends Player:
 		check(s.advance_night(),"next night")
 		restore(s)
 
+# Change only the first relic. Keep hourglass available for the same last
+# draft. Play still adapts to each battle, so orders can differ between runs.
+class OtherOpening extends Player:
+	func settle(s: Watch) -> void:
+		if s.night!=1:
+			super.settle(s)
+			return
+		var choices := s.relic_choices()
+		choices.erase("mirror")
+		choices.erase("hourglass")
+		current.pick_relic=choices[0]
+		var cards := s.card_choices()
+		current.pick_card=Cards.BELL if Cards.BELL in cards else cards[0]
+		check(s.pick_card(current.pick_card) and s.pick_relic(current.pick_relic)
+			and s.advance_night(),"paired opening")
+
 func _initialize() -> void:
-	_series(false)
-	_series(true)
+	if "--paired" in OS.get_cmdline_user_args():
+		for interval in [100,120,180,240]:
+			_paired(interval)
+	else:
+		_series(false)
+		_series(true)
 	print("CAMPAIGN_STRESS failures=",errors)
 	quit(1 if errors>0 else 0)
+
+func _paired(interval: int) -> void:
+	var mirror := Player.new()
+	var other := OtherOpening.new()
+	mirror.interval=interval
+	other.interval=interval
+	var wins := [0,0]
+	var lost := [{},{}]
+	var split := {}
+	for value: int in SEEDS:
+		var runs := [mirror.run(value,true),other.run(value,true)]
+		var result := ""
+		for i in 2:
+			var s: Watch = runs[i]
+			if s.is_final() and s.phase==Watch.Phase.WON:
+				wins[i]+=1
+				result+="W"
+			else:
+				lost[i][s.night]=int(lost[i].get(s.night,0))+1
+				result+="L"
+		split[result]=int(split.get(result,0))+1
+		for n in mini(mirror.telemetry.size(),other.telemetry.size()):
+			var a: Dictionary = mirror.telemetry[n]
+			var b: Dictionary = other.telemetry[n]
+			if n==4 or a.result!="WON" or b.result!="WON": break
+			mirror.check(a.pick_card==b.pick_card and (a.pick_relic==b.pick_relic)==(n!=0)
+				and a.offer==b.offer and a.claim==b.claim,"paired decisions seed=%d night=%d" % [value,n+1])
+		print("OPENING ",value," ",other.telemetry[0].pick_relic," ",result," ",mirror.trail," / ",other.trail)
+	errors+=mirror.failures+other.failures
+	print("PAIRED interval=",interval," seeds=",SEEDS.size()," wins_mirror_other=",wins,
+		" losses_by_night=",lost," pairs=",split)
 
 func _series(varied: bool) -> void:
 	var won := 0
