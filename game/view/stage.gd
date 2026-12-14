@@ -34,7 +34,14 @@ func set_night(index: int) -> void:
 		cache.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _draw() -> void:
-	draw_texture_rect(CASTLE, Rect2(-210, 184, 420, 310), false)
+	# The rear rank stands on the upper course, the front rank on the coping.
+	draw_rect(Rect2(-960,432,1920,43),Color("273850"))
+	for row in 3:
+		for i in range(-13,13):
+			var x := i*83 + (row%2)*41
+			draw_rect(Rect2(x,433+row*12,81,11),Color("40556a").darkened(row*.09))
+	draw_line(Vector2(-960,432),Vector2(960,432),Color("86b7bb"),2)
+	draw_texture_rect(CASTLE, Rect2(-257, 96, 514, 386), false)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 41
 	draw_rect(Rect2(-960, 470, 1920, 250), Color("10192d"))
