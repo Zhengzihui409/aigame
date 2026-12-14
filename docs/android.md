@@ -36,29 +36,44 @@ $python = ((Get-Content .env.local | Where-Object { $_ -like 'AIGAME_PYTHON=*' }
 New-Item -ItemType Directory -Force -Path .\build | Out-Null
 & $Godot --headless --path .\game --import
 if ($LASTEXITCODE -ne 0) { throw 'Import failed' }
-& $Godot --headless --path .\game --export-debug Android "$PWD\build\nightwatch-v0.4-debug.apk"
+& $Godot --headless --path .\game --export-debug Android "$PWD\build\nightwatch-v0.5-debug.apk"
 if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
 ```
 
 - 开发版 APK 勾选 `x86_64` 供本机 Android 模拟器使用，可同时包含 `arm64-v8a`。只含 ARM64 的包不能作为本机 x86_64 模拟器的可靠测试基线。发布架构单独确定。
 - 完整版前，先在电脑模拟器验收。不要给用户手机安装测试包，也不要求用户提供手机下载反馈。完整版后再按[技术分册](architecture.md)单列触感、兼容和性能的真机测试。
 
-## V0.4 游戏回归
+## V0.5 游戏回归
 
-下例在专用模拟器上重启并测试游戏，保留应用数据。先完成所有 Godot 导入、导出和干净副本检查，再启动或核对模拟器。Godot 的编辑器进程退出时可能重启 ADB，已观察到并行导入会令测试脚本暂时找不到模拟器。若遇到该情况，等目标恢复为 `device`，重新核对 AVD 名再运行脚本。需 Python 3.11+，仅用标准库。
+下例在专用模拟器上更新并测试游戏。安装使用覆盖更新，随后脚本会重新开局，覆盖测试实例的续玩进度。先完成所有 Godot 导入、导出和干净副本检查，再启动或核对模拟器。运行触摸测试期间，避免同时启动或退出本机 Godot 进程。曾观察到 ADB 服务重启，模拟器仍在运行，回归脚本错过出牌时机。遇到这种情况，等目标恢复为 `device`，重新核对 AVD 名，整局重测。需 Python 3.11+，仅用标准库。
 
 ```powershell
+& $Godot --headless --path game --script res://tests/balance_campaign.gd
+if ($LASTEXITCODE) { throw 'Test plan failed' }
 & (Join-Path $toolsRoot 'Start-Emulator.ps1')
 $adb = Join-Path $toolsRoot 'android-sdk\platform-tools\adb.exe'
 $target = 'emulator-5580'
 $name = (& $adb -s $target emu avd name | Select-Object -First 1)
 if ("$name".Trim() -ne 'Aigame_API36') { throw 'Unexpected AVD' }
-& $adb -s $target install --no-incremental -r .\build\nightwatch-v0.4-debug.apk
+& $adb -s $target install --no-incremental -r .\build\nightwatch-v0.5-debug.apk
 if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
-& $python tools/test_emulator.py
+& $python -B -u tools/test_emulator.py --route raid --width 1600 --restart
+if ($LASTEXITCODE) { throw 'Invitation route failed' }
+& $python -B -u tools/test_emulator.py --route quiet --width 1280 --restart
+if ($LASTEXITCODE) { throw 'Quiet route failed' }
+& $python -B -u tools/test_trial.py
+if ($LASTEXITCODE) { throw 'Two-night trial failed' }
 ```
 
-回归脚本在 1600×720 先选后跳过，再改选并指定疾狼群从东门入场。真实点按结算选择，强停重启后验证已领奖，次夜将狼牙装入驻城箭塔并重新开战。会在专用 AVD 替换上一次试炼进度。记录在 `build/avd-v0.4/wolves/`。完成后关闭本次启动的模拟器。
+第一步把种子 1214 的两套出牌计划写到 `build/five-nights-1214.jsonl`。脚本按屏幕实际手牌顺序点选或拖动，使用应用日志同步时间并核对卡牌、阶段与战斗结果。五夜远征在 APK 中按 1 倍速度运行，双夜试炼部分阶段会用游戏自带的 2 倍速。
+
+- `raid` 在第三、第四夜主动邀敌，在第二夜奖励中途和第四夜已下令时强停重启。
+- `quiet` 全程跳过邀敌。先将专用 AVD 改成 1280×720 横屏，测试首领战中断续玩，结束后恢复原始显示尺寸。
+- 脚本不会篡改游戏内的手牌。若上夜驻军阵亡，它会识别回到起手的守卫牌并按空位重新部署，避免把合理的实战分支误判为错误。
+- 需要复验另一套奖励时，先在启动 AVD 前运行 `& $Godot --headless --path game --script res://tests/balance_campaign.gd -- --alt`，再运行 `& $python -B -u tools/test_emulator.py --route raid --seed 6402`。脚本通过首页的「换种子」选路，并在第三夜验证渡鸦增援。
+- `tools/test_trial.py` 用于双夜试炼的独立回归。若手动中断了窄屏检查，先检查 `wm size`，恢复为原始尺寸再运行。
+- `& $python -B -u tools/test_lifecycle.py` 单独检查种子 1785 的持牌切后台、系统返回、保留旧进度、确认重开和失败重试。用 1600×720，在其他回归结束后执行。
+- 每条路线的日志、截图、时长和战果在 `build/avd-v0.5/` 下。结束后确认实例仍为本任务启动的 `Aigame_API36`，用 `& $adb -s $target emu kill` 关闭。
 
 ## 模拟器的使用边界
 
@@ -95,3 +110,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
 ## 维护
 
 升级引擎时同时核对模板、插件、工具链和旧档。保留上一个通过验收的可用环境。命令行参数见 [Godot CLI](https://docs.godotengine.org/en/4.8/tutorials/editor/command_line_tutorial.html)。未来如扩展到 iOS，还需 [macOS 与 Xcode](https://docs.godotengine.org/en/4.8/tutorials/export/exporting_for_ios.html)。
+
+## 额外验证与本机试玩包
+
+- `res://tests/stress_forge.gd` 是可选的组合压力检查。它单独构造可控遭遇，覆盖不同主体、能力、二次改造和出牌方式。
+- `res://tests/stress_campaign.gd` 在两种选奖励方式下检查跨夜与战斗中途恢复。胜负仅用于观察，数据不一致才是回归错误。
+- `& $Godot --headless --path game --script res://tests/stress_campaign.gd -- --paired` 用 32 个种子、四档决策间隔比较第一件遗物。固定后续遗物、取牌与邀请选择，战斗动作仍按实际局面变化。
+- `res://tests/balance_campaign.gd -- --sweep` 比较不同种子、不同决策频率的测试策略。结果不能用作真人胜率。
+- `tools/package_review.ps1` 将指定 Git 提交的 `game/` 解压到隔离的构建目录，附加仅供预览的 Windows 导出配置，生成并进行无界面启动检查。示例为 `& .\tools\package_review.ps1 -Revision e07d38d`。默认使用 HEAD；不要与 ADB 测试同时执行。试玩包与日志均在被忽略的 `build/` 下，不写入仓库历史。

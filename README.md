@@ -1,16 +1,23 @@
 # 长夜孤城（暂名）
 
-一款横屏、离线的 Android 卡牌守城游戏。**V0.4 双夜试炼**可以主动邀请一支额外敌军，夺取能力，在次夜投入实战。
+一款横屏、离线的卡牌守城 Roguelike。守住最后一团城火，把战败敌人的能力移植到自己的守军或建筑上。**V0.5 可玩五夜远征，也保留了双夜试炼。**
 
 ## 试玩
 
 这台 Windows 电脑可直接双击 [Play.cmd](Play.cmd)。其他机器用 Godot 4.8 标准版导入 [game/project.godot](game/project.godot)，按 F5 运行。首次导入会生成本地资源缓存。
 
-进入「战前整备」，看箭塔和蜘蛛的预览。点「交换」比较两种结果，只有「确认合成」会消耗卡牌。也可以点「重新选择」后先选主体、再选副材，或直接把副材拖到主体上。成品优先进入起手。
+本机的 `build/review/` 另有三个独立 Windows 试玩版。[三版验收指南](docs/playtest.md)列出了建议的对照操作和两条可选路线。
 
-**在「侦察邀敌」里确定风险。** 先看三波敌军会从哪里来，再选织蛛群、重甲队或疾狼群，指定东西门，或者跳过。开战前可以反悔。守住后，复活、提取、变卖只能选一种。次夜可用装备好的塔继续守城，也能在「修复调防」中收回完好驻军或用金币修塔。
+**第一次玩推荐点「五夜远征」**，从种子 1214 开始。第一夜点「开始守夜」，给两门各建一座塔。过关后选新牌和遗物，第二夜尝试合成，第三、四夜可主动邀请敌军，第五夜迎战无冕骨王。想直接比较两种造物，选「双夜试炼」。
 
-**第一张牌可以这样用。** 点一下蛛网箭塔，选西门「驻城」，花 2 灵力放一座能减速的塔。等东门蜘蛛靠近，把第二张普通箭塔拖到东门「战术」，花 1 灵力齐射。想临时改变主意，松到空白处即可取消。
+| 环节 | 操作提示 |
+| --- | --- |
+| 缝魂 | 先点主体，再点副材。也可把副材拖到主体上。点「交换」比较两种结果，确认前不消耗牌。驻城主体原位升级，其他成品优先进入起手 |
+| 侦察 | 查看每波开始时间和两门压力。可跳过额外邀请，也能改选队伍、切换方向。守住后从复活、提取、变卖中选一种 |
+| 调防 | 满格时，在开战前收回一座完好建筑或一名驻军，腾出位置。用金币修复损坏牌或在岗受损建筑 |
+| 遗物 | 远征战前点「领主遗物」，或战斗暂停后点「查看遗物」。第三夜结算可选「二次异变」，让一件已合成的造物再获得一种不同能力。双夜试炼的同一位置可查看「试炼指南」 |
+
+**中途退出**可点击「保存并返回」。重新打开游戏后选「继续守夜」，战斗恢复到暂停状态。每个原型版本使用自己的本地进度。V0.5 的两种模式共用一个进度，新开局会替换它。
 
 | 操作 | 电脑操作 | 效果 |
 | --- | --- | --- |
@@ -18,9 +25,9 @@
 | 再次点选中的牌或点空白 | Esc | 取消选牌，不扣灵力。原本的手动暂停保留 |
 | 开始守夜 / 暂停 / 继续 | 空格 | 暂停时仍可下令，恢复后生效 |
 | 切换 1 倍与 2 倍速度 | F | 只改变时间推进速度 |
-| 声音开关 / 立即重开 | M / R | 触屏可在暂停或结算页面重开 |
+| 声音开关 / 重开 | M / R | 远征中重开须再次确认，会回到第一夜。死亡后可按原种子重来 |
 
-起手 5 张、3 灵力，每 4 秒抽 1 张，每 3 秒回 1 灵，手牌与灵力上限均为 8。每门可驻 2 塔、1 卫。守卫或蜘蛛可长期驻防或临时增援 6 秒。震荡只能用作战术，会击退所选一路的敌人。战术牌可洗回，驻城牌暂离牌库。城火归零就会失守，第三波清场且城火仍在即获胜。可暂停后保存返回、从首页继续。恢复战斗后手动点击「继续」，不结算后台时间。
+基础起手 5 张、3 灵力，每 4 秒抽 1 张，每 3 秒回 1 灵，手牌与灵力上限均为 8。每门可驻 2 塔、1 卫。生物可长期驻防或临时增援 6 秒。战术牌可洗回，驻城牌暂离牌库。城火归零或首领突破时失败。最后一波清场且城火仍在时本夜获胜。
 
 ## 开发
 
@@ -30,13 +37,12 @@
 $root = ((Get-Content .env.local | Where-Object { $_ -like 'AIGAME_TOOLS_ROOT=*' }) -split '=', 2)[1]
 $Godot = Join-Path $root 'Godot-4.8\Godot_v4.8-stable_win64_console.exe'
 & $Godot --headless --path game --import
-& $Godot --headless --path game --script res://tests/check_watch.gd
-& $Godot --headless --path game --script res://tests/check_input.gd
-& $Godot --headless --path game --script res://tests/check_forge.gd
-& $Godot --headless --path game --script res://tests/check_store.gd
-& $Godot --headless --path game --script res://tests/check_workshop.gd
-& $Godot --headless --path game --script res://tests/check_invites.gd
-& $Godot --headless --path game --script res://tests/check_camp.gd
+if ($LASTEXITCODE) { throw 'Import failed' }
+foreach ($file in Get-ChildItem game/tests/check_*.gd) {
+    & $Godot --headless --path game --script "res://tests/$($file.Name)"
+    if ($LASTEXITCODE) { throw "Test failed $($file.Name)" }
+}
+& $Godot --headless --path game --script res://tests/check_journey_ui.gd -- --skip
 ```
 
 Android 构建与模拟器回归步骤见[环境分册](docs/android.md)。游戏使用单独的包名 `org.aigame.nightwatch`。
