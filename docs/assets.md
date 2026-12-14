@@ -9,8 +9,10 @@
 | `game/art/units/watchtower.svg`、`game/view/hud.gd` | 2026-12-14 本项目 AI 编程协作，矢量箭塔、卡面和目标框复用现有原创图案 | 项目自制 | 无外部底图 | V0.2 原型 |
 | `game/art/units/silk.svg`、`game/art/web.svg`、`game/view/emblems.gd` | 2026-12-14 本项目原创 SVG 蜘蛛、蛛网及组合标记。友方蜘蛛沿用已有图集和独立着色 | 项目自制 | 无外部底图 | V0.3 工坊和战场 |
 | `game/art/units/hound.svg`、`paw.svg`、`iron.svg` | 本项目原创疾狼身体与四肢、重甲盾徽。使用游戏时钟驱动奔跑姿态 | 项目自制 | 无外部底图 | V0.4 邀敌与奖励 |
+| `game/art/units/` 中的 `frost`、`bell`、`mint`、`furnace`、`healer`、`raven`、`wing`、`monarch`、`gauntlet` SVG | 2026-12-14 本项目原创矢量建筑、新守军与无冕骨王分件。渡鸦和骨王动作由战斗时间驱动 | 项目自制 | 无外部参考图和模型输入 | V0.5 远征 |
+| `game/art/relics/`、`game/art/bind.svg`、`chain.svg`、`heal.svg` | 2026-12-14 本项目原创遗物和法术图示 | 项目自制 | 无外部底图 | V0.5 远征 |
 | `game/view/sound.gd` | 本项目原创运行时合成音效，正弦波与固定种子噪声 | 项目自制 | 无采样音频 | V0.1 原型 |
-| `game/art/type/` | Adobe，Noto CJK 简体中文 Serif Bold 与 Sans Medium，按游戏文本裁剪并重命名 | [SIL OFL 1.1](../game/art/type/OFL.txt) | 随 APK 保留两份版权声明与完整 OFL | V0.2 中文排版 |
+| `game/art/type/` | Adobe，Noto CJK 简体中文 Serif Bold 与 Sans Medium，按游戏文本裁剪并重命名 | [SIL OFL 1.1](../game/art/type/OFL.txt) | 随 APK 保留两份版权声明与完整 OFL | V0.2～0.5 中文排版 |
 
 ## 重建资源
 

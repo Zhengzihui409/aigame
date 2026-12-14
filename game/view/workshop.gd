@@ -26,18 +26,29 @@ func open(ui, suggest := false) -> void:
 	_ui = ui
 	_s = ui.model
 	clear()
+	pool.clear()
 	page = 0
 	if suggest:
-		for id in _s.hand + _s.deck:
-			if _s.kind(id) == Cards.TOWER and base < 0:
+		for id in _s.hand + _s.deck + _s.stationed.keys():
+			if _s.kind(id) == Cards.TOWER and _s.trait_of(id).is_empty() and base < 0:
 				base = id
-			if _s.kind(id) == Cards.SPIDER and donor < 0:
+			if _s.kind(id) == Cards.SPIDER and id not in _s.stationed and _s.trait_of(id).is_empty() and donor < 0:
 				donor = id
+		if _s.can_mutate():
+			for candidate in _s.stationed.keys()+_s.hand+_s.deck:
+				if not _s.trait_of(candidate).is_empty():
+					for material in _s.materials+_s.hand+_s.deck:
+						if _s.preview(candidate,material).ok:
+							base = candidate
+							donor = material
+							break
+					if base==candidate:
+						break
 		if donor < 0 or base < 0:
 			clear()
 		else:
 			editing = 1
-			info = "试配中，确认后才消耗两张牌"
+			info = "二次异变试配，确认将消耗本局唯一一次机会" if not _s.trait_of(base).is_empty() else "试配中，确认后才消耗两张牌"
 
 func clear() -> void:
 	base = -1
@@ -149,7 +160,7 @@ func _tile(id: int, name: String, title: String, color: Color, chosen: bool) -> 
 		_ui._words("＋",c.x,c.y+4,44,DIM)
 		_ui._words("点选下方卡牌",c.x,c.y+54,18,DIM)
 		return
-	Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),c,82)
+	Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),c,82,_s.second_of(id))
 	_ui._fit(_s.card_name(id),c.x,c.y+55,24,155,PALE,_ui.FACE)
 
 func _result() -> void:
@@ -159,9 +170,11 @@ func _result() -> void:
 	if ok or finished:
 		var label: String = _s.card_name(last) if finished else preview.name
 		var kind: String = _s.kind(last) if finished else preview.kind
-		var ability: String = _s.trait_of(last) if finished else preview["trait"]
+		var upgraded := not finished and not str(preview.get("previous","")).is_empty()
+		var ability: String = _s.trait_of(last) if finished else _s.trait_of(base) if upgraded else preview["trait"]
+		var secondary: String = _s.second_of(last) if finished else preview["trait"] if upgraded else ""
 		Mark.image(_ui,Mark.HALO,Vector2(81,213),208,Color(Mark.color(kind),.34))
-		Mark.portrait(_ui,kind,ability,Vector2(81,211),135)
+		Mark.portrait(_ui,kind,ability,Vector2(81,211),135,secondary)
 		_ui._fit(label,363,145,32,380,BODY,_ui.FACE)
 		if finished:
 			_ui._words("已合成",81,306,22,PART)
@@ -169,20 +182,34 @@ func _result() -> void:
 			_ui._fit("战术   " + _s.description(last,false),363,238,21,404,PALE)
 			_ui._words("已升级驻城单位" if last in _s.stationed else "已放入起手牌",363,312,23,PART)
 		else:
-			_ui._fit(preview.effect,363,187,20,400,PART)
-			_ui._fit("驻城 2   "+str(preview.deploy),363,226,19,400,PALE)
-			_ui._fit("战术 1   "+str(preview.tactic),363,258,19,400,PALE)
-			_ui._fit("%s  ·  间隔 %s" % [preview.slot,preview.period],137,321,19,273,DIM)
+			if upgraded:
+				_ui._fit(preview.previous,363,182,19,401,BODY)
+			_ui._fit(preview.effect,363,212 if upgraded else 187,20,400,PART)
+			_ui._fit("驻城 2   "+str(preview.deploy),363,242 if upgraded else 226,19,400,PALE)
+			_ui._fit("战术 1   "+str(preview.tactic),363,272 if upgraded else 258,19,400,PALE)
+			var period := str(preview.period)
+			_ui._fit("%s  ·  %s" % [preview.slot,period if period.begins_with("冷却") else "间隔 "+period],137,321,19,273,DIM)
 			_ui._words("消耗两张  ·  生成一张",137,351,19,DIM)
-			_ui._primary("confirm","确认合成",25)
+			_ui._primary("confirm","二次异变" if upgraded else "确认合成",25)
 	else:
 		_ui._words("合成预览",285,163,30,BODY,_ui.FACE)
 		if not preview.is_empty():
 			_ui._fit(preview.reason,285,225,23,557,NO)
-			_ui._words("换一张牌，或交换主次再试",285,276,20,DIM)
+			var suggested := "换一张牌，或交换主次再试"
+			if donor in _s.stationed:
+				suggested = "先到修复调防收回该牌，才能当作副材"
+			elif donor in _s.materials or base in _s.materials:
+				suggested = "试试把提取物放在右边的副材栏"
+			_ui._fit(suggested,285,276,20,550,DIM)
 		elif base >= 0:
-			_ui._words("选择副材，让主体获得一种能力",285,223,22,PALE)
-			_ui._fit(_s.description(base,true),285,274,20,550,DIM)
+			var tip := "选择副材，让主体获得一种能力"
+			if Cards.is_spell(_s.kind(base)):
+				tip = "法术只能作副材，点交换移到右边"
+			elif not _s.trait_of(base).is_empty() and (not _s.can_mutate() or not _s.second_of(base).is_empty()):
+				tip = "成品已封口，不能继续合成"
+			_ui._fit(tip,285,211,22,550,PALE)
+			_ui._fit(_s.description(base,true),285,255,20,550,DIM)
+			_ui._fit(_s.description(base,false),285,289,20,550,DIM)
 		else:
 			_ui._words("先选主体，再选副材",285,221,23,PALE)
 			_ui._words("也可以把副材直接拖到主体牌上",285,273,20,DIM)
@@ -196,6 +223,7 @@ func draw() -> void:
 	_ui._secondary("clear","重新选择",20)
 	_result()
 	var hint := info if not info.is_empty() else "点选主体和副材，或把副材拖到主体上"
+	if _s.can_mutate() and info.is_empty(): hint = "本局可再改造一张成品，限一次"
 	_ui._fit(hint,0,410,21,720,PALE)
 	_ui._words("可选 %d 张"%pool.size(),-505,410,19,DIM)
 	_ui._words("%d / %d 页"%[page+1,maxi(1,ceili(pool.size()/float(PAGE)))],503,410,18,DIM)
@@ -219,7 +247,7 @@ func draw() -> void:
 		if _ui._dragging and _ui._button(_ui._cursor)==key:
 			line = BODY
 		_ui._plate(r,Color("#283342") if selected else Color("#0e2033"),line,11)
-		Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),c+Vector2(-32,-12),56)
+		Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),c+Vector2(-32,-12),56,_s.second_of(id))
 		_ui._words(flag,c.x+34,c.y-10,18,line if selected else DIM)
 		_ui._fit(_s.card_name(id),c.x,c.y+29,21,141,Mark.color(_s.kind(id)),_ui.FACE)
 	if _ui._dragging and _ui.pressed.begins_with("pick:"):

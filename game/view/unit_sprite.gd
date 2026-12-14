@@ -13,6 +13,15 @@ static var _friendly: ShaderMaterial
 const PAW := preload("res://art/units/paw.svg")
 var _hound: Sprite2D
 var _feet: Array[Sprite2D] = []
+var _second: Sprite2D
+var _wings: Array[Sprite2D] = []
+var _king: Sprite2D
+var _crown_glow: Sprite2D
+var _hands: Array[Sprite2D] = []
+var _casting := false
+var _rage := false
+var _charm: Sprite2D
+const GLOVE := preload("res://art/units/gauntlet.svg")
 
 func _init() -> void:
 	texture = ATLAS
@@ -20,7 +29,40 @@ func _init() -> void:
 	vframes = 12
 	offset = Vector2(0,-51)
 
-func decorate(role: String, friendly: bool, ability: String, slowed: bool) -> void:
+func _part(tex: Texture2D, side: float, behind:=false) -> Sprite2D:
+	var part := Sprite2D.new()
+	part.texture = tex
+	part.show_behind_parent = behind
+	part.scale = Vector2.ONE * (side / maxf(tex.get_size().x,tex.get_size().y))
+	add_child(part)
+	return part
+
+func decorate(role: String, friendly: bool, ability: String, slowed: bool, secondary: String="", code: String="", casting:=false, rage:=false) -> void:
+	if code == "K":
+		_casting = casting
+		_rage = rage
+		if not _king:
+			texture = null
+			_crown_glow = _part(Mark.HALO, 225)
+			_crown_glow.position.y = -103
+			_king = _part(Mark.KING,175)
+			for i in 2:
+				_hands.append(_part(GLOVE,50))
+	if code == "r" and _wings.is_empty():
+		texture = Mark.RAVEN
+		hframes = 1
+		vframes = 1
+		offset = Vector2.ZERO
+		for i in 2:
+			var wing := _part(Mark.WING,74,i==0)
+			wing.offset = Vector2(-74,-68)
+			_wings.append(wing)
+	if code in ["m","h"] and not _charm:
+		_charm = _part(Mark.HEALER if code=="m" else Mark.ARMOR,45)
+		_charm.position = Vector2(14,-39)
+	if not secondary.is_empty() and not _second:
+		_second = _part(Mark.icon(secondary),32)
+		_second.position = Vector2(16,-63)
 	if role == "wolf" and not _hound:
 		texture = null
 		_hound = Sprite2D.new()
@@ -75,6 +117,30 @@ void fragment() {
 		_web.visible = slowed
 
 func pose(kind: String, clock: float, moving: bool, swing: float, hurt: float) -> void:
+	if _king:
+		var float_y := sin(clock*2.2)*3.8
+		var reach := swing*16 - hurt*5
+		_king.position = Vector2(reach,-93+float_y)
+		_king.modulate = Color(1.0+hurt,.75 if _rage else 1.0,.7 if _rage else 1.0)
+		_crown_glow.self_modulate = Color(1,.10 if _rage else .34,.14,.86 if _casting else .43)
+		for i in 2:
+			var sign_x := -1 if i==0 else 1
+			var arm := _hands[i]
+			arm.position = Vector2(sign_x*49+reach*1.2, -89+sin(clock*3.5+i*3.14)*7-(46 if _casting else 0))
+			arm.rotation = .45*sign_x + (-1.7*sign_x if _casting else -.21)
+			arm.flip_h = i==1
+		return
+	if kind == Cards.RAVEN:
+		var rise := sin(clock*4.0)*5.0
+		offset = Vector2(10*swing,-91+rise)
+		for i in 2:
+			var wing := _wings[i]
+			wing.position = offset + Vector2(-3,-4)
+			wing.rotation = sin(clock*9.0+i*.4)*.78 + (0.35 if i==0 else -.18)
+		if _extra: _extra.position = offset + Vector2(0,-29)
+		if _second: _second.position = offset + Vector2(16,-2)
+		self_modulate = Color(1+hurt,1+hurt,1+hurt)
+		return
 	if kind == "wolf" and _hound:
 		var phase := clock * 13
 		var lean := swing * 13 - hurt * 8

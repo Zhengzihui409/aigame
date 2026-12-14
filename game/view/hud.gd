@@ -11,6 +11,9 @@ var forge := Workshop.new()
 var camp := Camp.new()
 var resume_label := ""
 var confirm_new := false
+var next_seed := Watch.DEFAULT_SEED
+var confirm_restart := false
+var show_book := false
 const Cards = preload("res://data/cards.gd")
 const TOWER := preload("res://art/units/watchtower.svg")
 const HALO := preload("res://art/halo.svg")
@@ -54,7 +57,8 @@ var _plates := {}
 # Each atlas cell includes four pixels for the selection rim and a one-pixel gutter.
 const CARD_SIZE := Vector2(126,134)
 const CELL := Vector2i(136,144)
-const FACES := [Cards.TOWER, Cards.GUARD, Cards.PULSE, Cards.SPIDER, Cards.ARMOR, Cards.WOLF]
+const FACES := [Cards.TOWER,Cards.GUARD,Cards.PULSE,Cards.SPIDER,Cards.ARMOR,Cards.WOLF,
+	Cards.FROST,Cards.BELL,Cards.MINT,Cards.FURNACE,Cards.HEALER,Cards.RAVEN,Cards.BIND,Cards.HEAL,Cards.CHAIN]
 const PRICE_STATES := Cards.DEPLOY_COST + 1
 var _faces: Texture2D
 
@@ -87,10 +91,10 @@ func refresh(state: Watch, speed: int, silent: bool) -> void:
 	model = state
 	rate = speed
 	muted = silent
-	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,confirm_new,
+	var next := [model.phase,model.paused,held,rate,muted,model.fire,model.wave,model.kills,resume_label,confirm_new,next_seed,
 		model.tick / Watch.HZ, model.hand.duplicate(),model.mana,model.deck.size(),model.discard.size(),
 		model.damaged.size(),model.stationed.size(),model.cursor,model.units.size(),
-		mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0]
+		mini(model.tick-loss_tick,18),model.tick/3 if not vitals.is_empty() else 0,show_book,confirm_restart,model.gold]
 	if next == _shown:
 		return
 	_shown = next
@@ -107,12 +111,19 @@ func _layout() -> void:
 		return
 	boxes.sound = Rect2(right - 68,20,68,68)
 	if model.phase == Watch.Phase.READY:
-		if resume_label.is_empty():
-			boxes.start = Rect2(-165,568,330,82)
+		if resume_label.is_empty() or confirm_new:
+			boxes.start = Rect2(-520,570,250,75)
+			boxes.journey = Rect2(-193,562,386,89)
+			boxes.seed = Rect2(270,570,250,75)
+			if confirm_new:
+				boxes.load = Rect2(-101,491,202,55)
 		else:
 			boxes.start = Rect2(-306,568,275,82)
 			boxes.load = Rect2(8,568,300,82)
 	elif model.phase == Watch.Phase.PLAY:
+		if show_book:
+			boxes.close_book = Rect2(-131,608,262,72)
+			return
 		boxes.pause = Rect2(right - 148,20,68,68)
 		boxes.speed = Rect2(right - 240,20,78,68)
 		for i in model.hand.size():
@@ -125,15 +136,19 @@ func _layout() -> void:
 		elif model.paused:
 			boxes.restart = Rect2(-245,287,228,70)
 			boxes.resume = Rect2(17,287,228,70)
-			boxes.home = Rect2(-113,406,226,58)
+			boxes.home = Rect2(-244,407,227,61)
+			boxes.book = Rect2(17,407,227,61)
 	else:
 		boxes.restart = Rect2(-154,436,308,78)
+		boxes.home = Rect2(-107,545,214,63)
 
 func reset_feedback() -> void:
 	flash_time = 0
 	vitals.clear()
 	loss_tick = -100
 	confirm_new = false
+	confirm_restart = false
+	show_book = false
 	cancel_pointer()
 
 func lost_fire(at: int, amount: int) -> void:
@@ -319,19 +334,25 @@ func _sound_button() -> void:
 	draw_set_transform(Vector2.ZERO)
 
 func _intro() -> void:
-	_words("双 夜 试 炼    ·    雾 谷",0,39,21,GOLD,FACE)
+	_words("雾 谷    ·    无 冕 之 夜",0,39,21,GOLD,FACE)
 	var name_text := "长 夜 孤 城"
 	var size := 76
 	_words(name_text,1,107,size,Color("#0a1123"),FACE)
 	_words(name_text,0,103,size,BONE,FACE)
 	_rule(167,145)
-	if resume_label.is_empty():
-		_primary("start","战前整备",33)
-		_words("选择一支来犯的敌军，守住城火，将战利品带到次夜",0,688,22,Color("#cee1e4"))
+	if resume_label.is_empty() or confirm_new:
+		_secondary("start","双夜试炼",27)
+		_primary("journey","五夜远征",34)
+		_secondary("seed","换种子  ·  %d"%next_seed,23)
+		if confirm_new:
+			_secondary("load","保留旧进度",20)
+			_words("选择任一模式将替换已保存的进度",0,685,22,RED)
+		else:
+			_words("远征逐夜解锁合成与邀敌，试炼可直接体验两者",0,688,22,Color("#cee1e4"))
 	else:
-		_secondary("start","确认重开" if confirm_new else "新的一局",27)
-		_primary("load","保留存档" if confirm_new else "继续守夜",28)
-		_words("重开将替换当前进度" if confirm_new else resume_label,0,688,22,RED if confirm_new else MINT)
+		_secondary("start","另开新局",27)
+		_primary("load","继续守夜",28)
+		_words(resume_label,0,688,22,MINT)
 
 func _top() -> void:
 	var x := -width * .5 + 50
@@ -343,9 +364,9 @@ func _top() -> void:
 	draw_rect(Rect2(x+65,65,209*model.fire/100.0,8),Color("#f89c54") if model.fire>35 else RED)
 	if model.tick-loss_tick < 18:
 		_words("-%d"%loss,x+338,61-(model.tick-loss_tick),25,RED)
-	_words("第 %d 夜  ·  第%s波"%[model.night,WAVE_NAMES[model.wave-1]],0,37,27,GOLD,FACE)
+	_words("第 %d / %d 夜  ·  第%s波"%[model.night,model.night_limit(),WAVE_NAMES[model.wave-1]],0,37,26,GOLD,FACE)
 	var sec := model.tick / Watch.HZ
-	_words("%02d:%02d    ·    击退 %d"%( [sec/60,sec%60,model.kills] ),0,77,21,BONE)
+	_words("%02d:%02d   ·   击退 %d   ·   %d 金"%( [sec/60,sec%60,model.kills,model.gold] ),0,77,21,BONE)
 	for id in ["pause","speed"]:
 		var rect: Rect2 = boxes[id]
 		_plate(rect,Color("#2d465a") if pressed==id else Color("#0c1b30e8"),Color("#627786"))
@@ -368,8 +389,8 @@ func _card(id: int, rect: Rect2) -> void:
 		_plate(rect.grow(-5),Color("#231f38"),Color("#725b96"),9)
 		_words("驻2",c.x-24,c.y-48,18,MINT if model.mana >= 2 else RED)
 		_words("术1",c.x+24,c.y-48,18,MINT if model.mana >= 1 else RED)
-		Mark.portrait(self,body,ability,c+Vector2(0,-2),68)
-		_fit(model.card_name(id),c.x,c.y+45,21,115,Color("#eadaff"),FACE)
+		Mark.portrait(self,body,ability,c+Vector2(0,-2),68,model.second_of(id))
+		_fit(model.card_name(id),c.x,c.y+45,21,117,Color("#eadaff"),FACE)
 		return
 	var origin := Vector2(CELL * Vector2i(FACES.find(body),row))
 	draw_texture_rect_region(_faces,rect.grow(4),Rect2(origin+Vector2.ONE,rect.grow(4).size))
@@ -389,8 +410,10 @@ func _paint_card(brush: Node2D, kind: String, rect: Rect2, mana: int, active: bo
 		brush.draw_line(Vector2(cx+dir*45,y+40),Vector2(cx+dir*45,y+53),accent.darkened(.4),1.5)
 		brush.draw_line(Vector2(cx+dir*45,y+71),Vector2(cx+dir*45,y+84),accent.darkened(.4),1.5)
 	match kind:
-		Cards.SPIDER, Cards.WOLF, Cards.ARMOR:
-			Mark.portrait(brush,kind,"",Vector2(cx,y+65),80)
+		Cards.SPIDER, Cards.WOLF, Cards.ARMOR, Cards.HEALER, Cards.RAVEN, Cards.BIND, Cards.HEAL, Cards.CHAIN:
+			Mark.portrait(brush,kind,"",Vector2(cx,y+65),70)
+		Cards.FROST,Cards.BELL,Cards.MINT,Cards.FURNACE:
+			Mark.portrait(brush,kind,"",Vector2(cx,y+65),73)
 		Cards.TOWER:
 			brush.draw_texture_rect(TOWER,Rect2(cx-23,y+27,46,73),false)
 		Cards.GUARD:
@@ -400,7 +423,7 @@ func _paint_card(brush: Node2D, kind: String, rect: Rect2, mana: int, active: bo
 			brush.draw_arc(Vector2(cx,y+67),32,.21,PI-.21,24,accent,2,true)
 			brush.draw_arc(Vector2(cx,y+67),25,.21,PI-.21,24,GOLD,2,true)
 	var tactic_color := MINT if mana >= Cards.TACTIC_COST else RED
-	if kind == Cards.PULSE:
+	if Cards.is_spell(kind):
 		_words("战术 %d" % Cards.TACTIC_COST,cx,y+18,18,tactic_color,LABEL,brush)
 	else:
 		_words("驻%d" % Cards.DEPLOY_COST,cx-25,y+18,18,MINT if mana >= Cards.DEPLOY_COST else RED,LABEL,brush)
@@ -455,17 +478,31 @@ func _aim() -> void:
 			_plate(rect.grow(4),color,BONE)
 		_plate(rect,fill,color)
 		var action := "驻城" if deploy else "战术"
-		if kind == Cards.PULSE and deploy:
+		if Cards.is_spell(kind) and deploy:
 			action = "仅限战术"
 		else:
 			action += "   ·   %d 灵" % Cards.cost(deploy)
 		_words(action,p.x,p.y-17,23,color,FACE)
 		_fit(model.description(held,deploy) if ok else issue,p.x,p.y+17,20,291,BONE if ok else RED)
+	var traits := [model.trait_of(held),model.second_of(held)]
+	if not str(traits[0]).is_empty():
+		var second := not str(traits[1]).is_empty()
+		_plate(Rect2(-189,184,378,82 if second else 47),Color("#141b31f5"),Color("#735e9c"))
+		for i in (2 if second else 1):
+			_fit(Cards.effect(kind,traits[i],Watch.HZ),0,207+i*34,19,359,Color("#e6d6fa"))
+	elif not model.issue(held,0,false).is_empty() and not model.issue(held,1,false).is_empty():
+		_plate(Rect2(-189,184,378,47),Color("#141b31f5"),Color("#735e9c"))
+		_fit("战术  "+model.description(held,false),0,207,19,359,GOLD)
 	if _dragging and hover < 0:
 		draw_arc(_cursor,26,0,TAU,32,GOLD,3,true)
 		_gem(_cursor.x, _cursor.y,6,BONE)
 
 func _pause_panel() -> void:
+	if show_book:
+		draw_rect(Rect2(-960,0,1920,720),Color("#040d1eeb"))
+		camp.book.draw(self,model, true)
+		_primary("close_book","返回战场",24)
+		return
 	draw_rect(Rect2(-960,0,1920,720),Color(0,.03,.08,.24))
 	_plate(Rect2(-297,150,594,232),Color("#0a1629f8"),Color("#b39266"),21)
 	_words("战术暂停",0,188,38,GOLD,FACE)
@@ -475,9 +512,10 @@ func _pause_panel() -> void:
 	else:
 		_words("可以继续下令，恢复时间后生效",0,254,22,BONE)
 	_plate(boxes.restart,Color("#27384c"),Color("#88a7b2"))
-	_words("重新守夜",-131,322,26,BONE,FACE)
+	_words("确认重开" if confirm_restart else "重开全局",-131,322,26,RED if confirm_restart else BONE,FACE)
 	_primary("resume","继续",27)
 	_secondary("home","保存并返回")
+	_secondary("book","查看遗物")
 
 func _finish() -> void:
 	var won := model.phase == Watch.Phase.WON
@@ -487,9 +525,10 @@ func _finish() -> void:
 	_words("第 %d 夜    ·    雾 谷"%model.night,0,164,21,accent,FACE)
 	_words("长夜已尽" if won else "城火熄灭",0,226,57,accent,FACE)
 	_rule(283,175)
-	_words("三波敌军已退，孤城迎来了黎明" if won else "两门都要建塔，敌军聚集时用齐射或震荡",0,326,23,BONE)
+	_fit("骨王蓄力时，用同侧震荡、缚影或临时援军打断" if model.is_campaign and model.is_final() else "两门都要设防，敌军聚集时用齐射或震荡",0,326,23,590,BONE)
 	_words("守住 %d 秒     击退 %d     城火 %d / 100"%[model.tick / Watch.HZ,model.kills,model.fire],0,386,22,MINT)
-	_primary("restart","再守一夜" if won else "重新挑战")
+	_primary("restart","同种子重开",26)
+	_secondary("home","返回首页")
 
 func _draw() -> void:
 	if not model:
@@ -516,6 +555,9 @@ func _draw() -> void:
 				_plate(Rect2(-225,501,450,48),DARK,GOLD)
 				_fit(flash,0,525,21,425,GOLD)
 		Watch.Phase.PLAY:
+			if show_book:
+				_pause_panel()
+				return
 			_top()
 			_commands()
 			if held >= 0:
@@ -525,6 +567,31 @@ func _draw() -> void:
 			elif flash_time > 0:
 				_plate(Rect2(-152,108,304,48),Color("#0d1b2ef2"),Color("#907954"))
 				_words(flash,0,132,22,GOLD)
+			if not model.paused or held>=0:
+				_boss_warning()
 		_:
 			_finish()
 	_sound_button()
+
+func _boss_warning() -> void:
+	var boss := model.boss_status()
+	if boss.is_empty():
+		return
+	var gate := "西门" if boss.side == 0 else "东门"
+	var y := 282 if held >= 0 else 165
+	if not boss.alive and int(boss.time) - model.tick/Watch.HZ > 12:
+		return
+	if not boss.alive:
+		_plate(Rect2(-185, y,370,47),DARK,RED)
+		_words("%s  ·  骨王将在 %d 秒后入场"%[gate,maxi(0,boss.time-model.tick/Watch.HZ)],0,y+23,21,RED)
+		return
+	var dim := 384 if held>=0 else 510
+	var color := RED if boss.casting else GOLD
+	_plate(Rect2(-dim/2, y,dim,102 if boss.casting else 64),Color("#1f1524f9"),color)
+	var phase := "狂怒" if boss.stage == 2 else "降临"
+	var alert := "蓄力 %d 秒"%boss.left if boss.casting else phase
+	_fit("%s · %s   %d/%d   %s"%[gate,boss.name,boss.hp,boss.max_hp,alert],0,y+22,22,dim-16,color,FACE)
+	draw_rect(Rect2(-dim/2+18,y+43,dim-36,8),Color("#492338"))
+	draw_rect(Rect2(-dim/2+18,y+43,(dim-36)*float(boss.hp)/boss.max_hp,8),Color("#fb6b61"))
+	if boss.casting:
+		_fit("同门打断  "+str(boss.counter),0,y+76,20,dim-15,BONE)

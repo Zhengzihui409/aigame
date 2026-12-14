@@ -30,6 +30,9 @@ var last_breach := -100
 var view_size := Vector2.ZERO
 var reach_scale := 1.0
 var _last_probe := 0
+var _next_seed := 1214
+var _seed_index := 0
+var _last_alert := -100
 var store: RunStore
 var saved: Dictionary = {}
 var _last_write := 0
@@ -78,7 +81,7 @@ func _read_continue() -> void:
 	hud.resume_label = ""
 	if not saved.is_empty():
 		var step := "战前整备" if saved.phase == Watch.Phase.PREP else "守夜中  ·  %d 秒  ·  城火 %d" % [int(saved.tick)/Watch.HZ,saved.fire]
-		hud.resume_label = "第 %d 夜  ·  "%saved.night + ("战后结算" if saved.phase==Watch.Phase.WON else step)
+		hud.resume_label = ("五夜远征" if saved.journey.enabled else "双夜试炼") + "  ·  第 %d 夜  ·  "%saved.night + ("战后结算" if saved.phase==Watch.Phase.WON else step)
 	hud.refresh(sim,speed,mute)
 	print("NIGHTWATCH title continue=",not saved.is_empty()," recovered=",store.recovered)
 
@@ -105,6 +108,7 @@ func _reset_display() -> void:
 	last_pulse.fill(-100)
 	_skip_delta = true
 	last_breach = -100
+	_last_alert = -100
 	hud.reset_feedback()
 	sound.set_paused(false)
 	_last_write = sim.tick
@@ -112,14 +116,19 @@ func _reset_display() -> void:
 func _enter_camp(suggest: bool) -> void:
 	_reset_display()
 	hud.model = sim
-	hud.camp.open(hud)
-	hud.forge.open(hud,suggest)
+	hud.camp.open(hud,"forge" if sim.can_fuse() else "scout")
+	hud.forge.open(hud,suggest and sim.can_fuse())
 	hud.configure(minf(view_size.x,1920.0),sim)
 	hud.refresh(sim,speed,mute)
-	print("NIGHTWATCH prep seed=",sim.run_seed," cards=",sim.cards.size()," hand=",sim.hand)
+	print("NIGHTWATCH prep seed=",sim.run_seed," cards=",sim.cards.size()," hand=",sim.hand,
+		" night=",sim.night," campaign=",sim.is_campaign," pool=",hud.forge.pool,
+		" stationed=",sim.stationed.keys()," damaged=",sim.damaged," gold=",sim.gold)
 
-func _new_run() -> void:
-	sim.prepare()
+func _new_run(campaign: bool=false) -> void:
+	if campaign:
+		sim.campaign(_next_seed)
+	else:
+		sim.prepare()
 	_enter_camp(true)
 	_save()
 
@@ -146,6 +155,22 @@ func _go_home() -> void:
 		_read_continue()
 	_show_intro()
 
+func _complete() -> void:
+	if store and not store.finish():
+		hud.note("未能保存结算")
+		return
+	_reset_display()
+	sim = Watch.new()
+	_go_home()
+
+func _cycle_seed() -> void:
+	_seed_index = (_seed_index + 1) % 4
+	if _seed_index < 3:
+		_next_seed = [1214,1785,6402][_seed_index]
+	else:
+		_next_seed = randi_range(10000,99999)
+	hud.next_seed = _next_seed
+
 func _fuse(base: int, material: int) -> void:
 	var result := sim.fuse(base,material)
 	if result < 0:
@@ -154,7 +179,8 @@ func _fuse(base: int, material: int) -> void:
 	hud.forge.completed(result)
 	sound.play_cue("summon")
 	_save()
-	print("NIGHTWATCH fused base=",base," donor=",material," result=",result," name=",sim.card_name(result)," cards=",sim.cards.size())
+	print("NIGHTWATCH fused base=",base," donor=",material," result=",result," name=",sim.card_name(result),
+		" cards=",sim.cards.size()," pool=",hud.forge.pool," stationed=",sim.stationed.keys()," damaged=",sim.damaged)
 
 func _layout() -> void:
 	var bounds := get_viewport_rect().size
@@ -186,6 +212,7 @@ func _show_intro() -> void:
 			actor.position = Vector2(side * float([205,290,464,545][slot]) * reach_scale, FLOOR_Y + (slot%2)*7)
 			var facing: int = side if slot < 2 else -side
 			var size_factor := 1.06 if slot%2 else .95
+			actor.pose(role,intro_time+slot*.7,false,0.0,0.0)
 			actor.scale = Vector2(facing * size_factor, size_factor)
 			actor.z_index = 2 + slot%2
 			actor.set_meta("role",role)
@@ -202,7 +229,9 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
 		_save()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
-		if sim.holding:
+		if hud.show_book:
+			_action("close_book")
+		elif sim.holding:
 			hud.cancel_pointer()
 		elif sim.phase == Watch.Phase.PLAY:
 			_pause(not sim.paused)
@@ -215,6 +244,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_SPACE:
+				if hud.show_book:
+					_action("close_book")
+					return
 				if sim.phase == Watch.Phase.PREP:
 					if hud.camp.tab=="scout":
 						_action("begin")
@@ -224,21 +256,30 @@ func _unhandled_key_input(event: InputEvent) -> void:
 					return
 				elif sim.phase == Watch.Phase.READY and not saved.is_empty():
 					_action("load")
+				elif sim.phase == Watch.Phase.READY:
+					_action("journey")
+				elif sim.phase == Watch.Phase.LOST:
+					_action("restart")
 				else:
-					_action("pause" if sim.phase == Watch.Phase.PLAY else "start")
+					_action("pause")
 			KEY_ESCAPE:
+				if hud.show_book:
+					_action("close_book")
+					return
 				if sim.phase == Watch.Phase.PREP:
 					hud.forge.clear()
 					hud._layout()
 				hud.cancel_pointer()
 			KEY_R:
-				if sim.phase != Watch.Phase.READY:
+				if sim.phase in [Watch.Phase.PLAY,Watch.Phase.LOST]:
 					_action("restart")
 			KEY_F: _action("speed")
 			KEY_M: _action("sound")
 
 func _select(id: int) -> void:
 	sim.holding = id >= 0
+	if id >= 0:
+		hud.confirm_restart = false
 	_skip_delta = true
 	sound.set_paused(sim.paused or sim.holding)
 	hud.refresh(sim,speed,mute)
@@ -260,6 +301,8 @@ func _drop(id: int, side: int, deploy: bool) -> void:
 
 func _pause(value: bool) -> void:
 	_skip_delta = true
+	hud.confirm_restart = false
+	hud.show_book = false
 	sim.set_paused(value)
 	sound.set_paused(value)
 	hud.refresh(sim, speed, mute)
@@ -274,6 +317,11 @@ func _action(id: String) -> void:
 		sound.play_cue("tap")
 	elif id == "home":
 		_go_home()
+	elif id == "seed":
+		_cycle_seed()
+	elif id in ["book","close_book"]:
+		hud.show_book = id=="book"
+		hud.confirm_restart = false
 	elif id == "load":
 		if hud.confirm_new:
 			hud.confirm_new = false
@@ -290,6 +338,16 @@ func _action(id: String) -> void:
 			_save()
 			sound.play_cue("summon")
 			print("NIGHTWATCH claimed action=",action," card=",sim.loot().card," gold=",sim.gold)
+	elif id.begins_with("draft:") or id.begins_with("relic:"):
+		var key := id.get_slice(":",1)
+		var ok := sim.pick_card(key) if id.begins_with("draft:") else sim.pick_relic(key)
+		if ok:
+			hud.camp.choice = ""
+			hud._layout()
+			hud.queue_redraw()
+			_save()
+			sound.play_cue("summon")
+			print("NIGHTWATCH picked ",id," night=",sim.night," relics=",sim.relics)
 	elif id.begins_with("repair:") or id.begins_with("recall:"):
 		var card := id.get_slice(":",1).to_int()
 		var ok := sim.repair(card) if id.begins_with("repair:") else sim.recall(card)
@@ -301,20 +359,32 @@ func _action(id: String) -> void:
 		else:
 			hud.note("金币不足" if sim.needs_repair(card) else "无法收回")
 		hud.queue_redraw()
+		print("NIGHTWATCH service=",id," ok=",ok," hand=",sim.hand," gold=",sim.gold)
 	elif id == "advance":
 		if sim.advance_night():
-			_enter_camp(false)
+			_enter_camp(sim.is_campaign and (sim.night==2 or sim.can_mutate()))
 			_save()
 			print("NIGHTWATCH advanced night=",sim.night," gold=",sim.gold," materials=",sim.materials," stationed=",sim.stationed)
-		elif sim.phase==Watch.Phase.WON and sim.night==Watch.NIGHT_LIMIT:
-			if store: store.finish()
-			sim = Watch.new()
-			_go_home()
-	elif id in ["start","restart"]:
+		elif sim.phase==Watch.Phase.WON and sim.is_final():
+			if sim.is_campaign:
+				_cycle_seed()
+			_complete()
+	elif id == "restart":
+		if sim.is_campaign and sim.phase==Watch.Phase.PLAY and not hud.confirm_restart:
+			if sim.holding: hud.cancel_pointer()
+			_pause(true)
+			hud.confirm_restart = true
+			hud.note("从第一夜重新开始？再点一次确认")
+		else:
+			if sim.is_campaign:
+				_next_seed = sim.run_seed
+				hud.next_seed = _next_seed
+			_new_run(sim.is_campaign)
+	elif id in ["start","journey"]:
 		if sim.phase == Watch.Phase.READY and not saved.is_empty() and not hud.confirm_new:
 			hud.confirm_new = true
 		else:
-			_new_run()
+			_new_run(id=="journey")
 	elif id == "begin" and sim.begin_night():
 		_reset_display()
 		_sync_actors()
@@ -365,6 +435,23 @@ func _consume_events() -> void:
 		var typ: String = e.type
 		var u: Watch.Unit = e.get("unit")
 		match typ:
+			"boss_warn","boss_interrupt","boss_hit","boss_rage","boss_down":
+				var notice := {"boss_warn":"骨王蓄力","boss_interrupt":"成功打断","boss_hit":"城火受创",
+					"boss_rage":"骨王狂怒","boss_down":"无冕骨王已陨"}
+				hud.note(notice[typ])
+				_last_alert = sim.tick
+				sound.play_cue("breach" if typ=="boss_hit" else "start" if typ=="boss_warn" else "burst")
+				if typ=="boss_hit":
+					last_breach = sim.tick
+					hud.lost_fire(sim.tick,e.loss)
+				print("NIGHTWATCH boss=",typ," tick=",sim.tick," fire=",sim.fire)
+			"lord","mirror","bell","restore","echo":
+				if sim.tick-_last_alert > 42 and typ in ["lord","echo"]:
+					hud.note("领主赐灵" if typ=="lord" else "复生回声")
+				if typ=="bell":
+					sound.play_cue("tap")
+				if typ=="mirror":
+					last_pulse[e.side] = sim.tick
 			"invitation":
 				hud.note(("西门" if e.side==0 else "东门")+" · "+str(sim.offers()[e.offer_id].name)+"抵达")
 				sound.play_cue("start")
@@ -379,10 +466,13 @@ func _consume_events() -> void:
 				sound.play_cue("summon")
 				print("NIGHTWATCH built id=",e.tower.id," lane=",e.tower.lane," ability=",e.tower.ability)
 			"ruin":
-				hud.note(("西门" if e.tower.lane == 0 else "东门") + "箭塔损坏")
+				hud.note(("西门" if e.tower.lane == 0 else "东门") + "建筑损坏")
 			"breach":
-				last_breach = sim.tick
-				hud.lost_fire(sim.tick, e.loss)
+				if e.loss>0:
+					last_breach = sim.tick
+					hud.lost_fire(sim.tick, e.loss)
+				else:
+					hud.note("守夜灯抵消了这次突破")
 			"wave":
 				hud.note("第 %d 波来袭" % sim.wave)
 			"hit","kill","summon","depart":
@@ -423,6 +513,8 @@ func _process(delta: float) -> void:
 					hud.note("未能保存结算")
 				sound.play_cue("win" if sim.phase == Watch.Phase.WON else "lose")
 				print("NIGHTWATCH result=",Watch.Phase.keys()[sim.phase]," tick=",sim.tick," fire=",sim.fire," kills=",sim.kills," breaches=",sim.breaches)
+				if sim.phase==Watch.Phase.WON:
+					print("NIGHTWATCH rewards night=",sim.night," cards=",sim.card_choices()," relics=",sim.relic_choices()," gold=",sim.gold)
 				break
 		_sync_actors()
 		hud.refresh(sim, speed, mute)
@@ -435,14 +527,15 @@ func _sync_actors() -> void:
 		if not actors.has(u.id):
 			var fresh := Actor.new()
 			var facing := (-1 if u.lane == 0 else 1) * (1 if u.kind == "guard" else -1)
-			var factor := 1.24 if u.heavy else 1.0
+			var factor := 1.24 if u.heavy and not u.boss else 1.0
 			fresh.scale = Vector2(factor * facing,factor)
-			fresh.z_index = 2
+			fresh.z_index = 3 if u.boss else 2
 			add_child(fresh)
 			actors[u.id] = fresh
 		var a: Node2D = actors[u.id]
 		a.position = _point(u,lerpf(u.previous, u.dist, clampf(bank / Watch.STEP,0,1)))
-		a.decorate(u.role,u.kind == "guard",u.ability,u.slow_until > sim.tick)
+		a.decorate(u.role,u.kind == "guard",u.ability,u.slow_until > sim.tick or u.root_until > sim.tick,
+			u.secondary,u.code,u.cast_end>0,u.stage==2)
 		a.pose(u.role, sim.tick * Watch.STEP + bank + u.id*.29, absf(u.dist-u.previous) > .01,
 			maxf(0, 1.0-(sim.tick-1-u.swing + bank/Watch.STEP)/7.0),
 			maxf(0, 1.0-(sim.tick-1-u.hurt + bank/Watch.STEP)/4.0))
@@ -459,9 +552,9 @@ func _sync_actors() -> void:
 		if u.invited:
 			var marker: Vector2 = actors[u.id].position - Vector2(0,137 if u.heavy else 113)
 			hud.vitals.append([marker,-1.0,false])
-		if u.hp < u.max_hp:
+		if u.hp < u.max_hp and not u.boss:
 			var pos: Vector2 = actors[u.id].position
-			pos.y -= 113.0 if u.heavy or u.kind == "guard" else 92.0
+			pos.y -= 158.0 if u.role==Cards.RAVEN or u.code=="h" else 113.0 if u.heavy or u.kind=="guard" else 92.0
 			hud.vitals.append([pos,float(u.hp)/u.max_hp,u.kind == "guard"])
 
 func _tower_x(tower: Watch.Tower) -> float:
@@ -470,10 +563,12 @@ func _tower_x(tower: Watch.Tower) -> float:
 func _defences() -> void:
 	for tower in sim.towers:
 		var x := _tower_x(tower)
-		draw_texture_rect(TOWER,Rect2(x-54,284,108,185),false)
+		draw_texture_rect(Mark.icon(sim.kind(tower.id)),Rect2(x-54,284,108,185),false)
 		if not tower.ability.is_empty():
 			Mark.image(self,Mark.WEB if tower.ability == Cards.SPIDER else Mark.icon(tower.ability),
 				Vector2(x,367),84 if tower.ability == Cards.SPIDER else 46)
+		if not tower.secondary.is_empty():
+			Mark.image(self,Mark.icon(tower.secondary),Vector2(x,424),43)
 		for i in Watch.Cards.TOWER_HP:
 			draw_rect(Rect2(x-22+15*i,278,13,5),Color("#ffdc93") if i<tower.hp else Color("#533544"))
 	for arrow in arrows:

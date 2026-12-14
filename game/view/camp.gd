@@ -3,6 +3,7 @@ extends RefCounted
 const Watch = preload("res://sim/watch.gd")
 const Mark = preload("res://view/emblems.gd")
 const Cards = preload("res://data/cards.gd")
+const Chronicle = preload("res://view/chronicle.gd")
 const INK := Color("#0d1d30f5")
 const SEA := Color("#8ce7d4")
 const LIGHT := Color("#f3e9cf")
@@ -10,8 +11,8 @@ const GOLD := Color("#ffda8a")
 const MIST := Color("#b1c3d0")
 const GREY := Color("#48617c")
 const RED := Color("#ff9481")
-const PAGES := ["forge","scout","gates"]
-const PAGE_NAMES := ["缝魂工坊","侦察邀敌","修复调防"]
+const PAGES := ["book","forge","scout","gates"]
+const PAGE_NAMES := ["领主遗物","缝魂工坊","侦察邀敌","修复调防"]
 const ACTIONS := ["revive","extract","sell"]
 const CHOICES := ["完整复活","提取能力","变卖换金"]
 const SIDES := ["西门","东门"]
@@ -21,6 +22,7 @@ var page := 0
 var _ui
 var _s: Watch
 var _roster: Array[int] = []
+var book := Chronicle.new()
 
 func open(ui, initial: String="forge") -> void:
 	_ui = ui
@@ -30,6 +32,9 @@ func open(ui, initial: String="forge") -> void:
 	page = 0
 
 func switch_to(where: String) -> void:
+	if where=="forge" and not _s.can_fuse():
+		_ui.note("第二夜解锁合成")
+		return
 	tab = where
 	_ui.flash_time = 0
 	page = 0
@@ -38,12 +43,12 @@ func switch_to(where: String) -> void:
 
 func layout() -> void:
 	var boxes: Dictionary = _ui.boxes
-	boxes.home = Rect2(-591,22,155,60)
+	boxes.home = Rect2(-596,22,135,60)
 	if _s.phase == Watch.Phase.WON:
 		_reward_layout()
 		return
 	for i in PAGES.size():
-		boxes["tab:"+str(PAGES[i])] = Rect2(-387+i*191,22,181,60)
+		boxes["tab:"+str(PAGES[i])] = Rect2(-440+i*160,22,150,60)
 	boxes.begin = Rect2(376,18,216,66)
 	match tab:
 		"forge": _ui.forge.layout()
@@ -64,10 +69,12 @@ func release(source: String, dest: String, dragged: bool) -> void:
 		choice = source.get_slice(":",1)
 		_ui.queue_redraw()
 	elif source == "collect":
+		var loot := _s.loot()
+		var pick := "claim" if not loot.is_empty() and not loot.claimed else book.draft_type(_s)
 		if choice.is_empty():
-			_ui.note("先选择一种处置方式")
-		else:
-			_ui.command.emit("claim:"+choice)
+			_ui.note("请先选择一项")
+		elif not pick.is_empty():
+			_ui.command.emit(pick+":"+choice)
 	elif source in ["next_roster","prev_roster"]:
 		page += 1 if source == "next_roster" else -1
 		_ui._layout()
@@ -84,7 +91,7 @@ func _bar() -> void:
 			_ui._plate(r,Color("#17393e"),SEA)
 			_ui._words(PAGE_NAMES[i],r.get_center().x,52,23,SEA,_ui.FACE)
 		else:
-			_ui._secondary(name,PAGE_NAMES[i])
+			_ui._secondary(name,PAGE_NAMES[i],22,PAGES[i]!="forge" or _s.can_fuse())
 	_ui._words("金币 %d"%_s.gold,279,51,21,GOLD)
 	_ui._primary("begin","开始守夜" if tab=="scout" else "前往侦察",25)
 
@@ -95,11 +102,14 @@ func draw() -> void:
 	else:
 		_bar()
 		match tab:
+			"book": book.draw(_ui,_s,false)
 			"forge": _ui.forge.draw()
 			"scout": _scout()
 			"gates": _gates()
 
 func _scout_layout() -> void:
+	if not _s.can_invite():
+		return
 	var boxes: Dictionary = _ui.boxes
 	boxes.skip_raid = Rect2(-88,291,185,60)
 	boxes.west_raid = Rect2(149,291,195,60)
@@ -124,17 +134,22 @@ func _scout() -> void:
 	_ui._words("必来 %d 名"%_s.arrivals.size(),0,120,21,LIGHT)
 	var forecast := "只守基础波次" if extra.is_empty() else "%s额外来敌  +%d 名"%[SIDES[_s.offer_side],extra.count]
 	_ui._words(forecast,401,120,21,SEA if extra.is_empty() else RED)
-	for w in Watch.WAVE_START.size():
-		var start := int(Watch.WAVE_START[w])
-		var end := int(Watch.WAVE_START[w+1]) if w+1 < Watch.WAVE_START.size() else 10000
+	var starts := _s.wave_starts()
+	for w in starts.size():
+		var start := int(starts[w])
+		var end := int(starts[w+1]) if w+1 < starts.size() else 10000
 		var lanes := [0,0]
 		var heavy := 0
 		var spiders := 0
+		var wolves := 0
+		var boss := 0
 		for arrival in _s.arrivals:
 			if arrival.at >= start * Watch.HZ and arrival.at < end * Watch.HZ:
 				lanes[arrival.lane] += 1
 				heavy += int(arrival.code=="B")
 				spiders += int(arrival.code=="s")
+				wolves += int(arrival.code=="w")
+				boss += int(arrival.code=="K")
 		var plus: bool = not extra.is_empty() and extra.time >= start and extra.time < end
 		var x := float((w-1)*398)
 		_ui._plate(Rect2(x-188,149,376,121),Color("#292538") if plus else INK,RED if plus else GREY)
@@ -142,7 +157,15 @@ func _scout() -> void:
 		for i in 2:
 			var suffix := " +%d"%extra.count if plus and _s.offer_side==i else ""
 			_ui._words("%s %d%s"%[SIDES[i],lanes[i],suffix],x+(i-.5)*168,211,21,RED if suffix else LIGHT)
-		_ui._words("骨兵 %d    蜘蛛 %d    重甲 %d"%[lanes[0]+lanes[1]-heavy-spiders,spiders,heavy],x,245,18,MIST)
+		var parts := PackedStringArray()
+		var counts := [lanes[0]+lanes[1]-heavy-spiders-wolves-boss,spiders,heavy,wolves,boss]
+		for k in counts.size():
+			if counts[k]>0:
+				parts.append("%s %d"%[["骨兵","蜘蛛","重甲","疾狼","首领"][k],counts[k]])
+		_ui._fit("   ".join(parts),x,245,18,351,MIST)
+	if not _s.can_invite():
+		book.guidance(_ui,_s)
+		return
 	_ui._words("额外邀请    ·    至多一支",-394,321,23,GOLD,_ui.FACE)
 	_pill("skip_raid","跳过邀请",selection<0)
 	_pill("west_raid","引至西门",selection>=0 and _s.offer_side==0)
@@ -185,7 +208,7 @@ func _gates() -> void:
 		var id := _roster[page*6+i]
 		var center := Vector2(-301 + 582*(i%2),247+126*(i/2))
 		_ui._plate(Rect2(center-Vector2(274,53),Vector2(553,106)),INK,GREY)
-		Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),center-Vector2(224,0),76)
+		Mark.portrait(_ui,_s.kind(id),_s.trait_of(id),center-Vector2(224,0),76,_s.second_of(id))
 		_ui._fit(_s.card_name(id),center.x-70,center.y-18,23,202,Mark.color(_s.kind(id)),_ui.FACE)
 		var state := "已损坏"
 		if id in _s.stationed:
@@ -195,7 +218,7 @@ func _gates() -> void:
 					state += "  ·  耐久 %d/%d"%[tower.hp,Cards.TOWER_HP]
 		_ui._fit(state,center.x-70,center.y+19,19,200,MIST)
 		if _s.needs_repair(id):
-			_ui._secondary("repair:"+str(id),"修复  %d 金币"%Watch.REPAIR_COST,21,_s.gold>=Watch.REPAIR_COST)
+			_ui._secondary("repair:"+str(id),"免费修复" if _s.repair_cost()==0 else "修复  %d 金币"%_s.repair_cost(),21,_s.gold>=_s.repair_cost())
 		else:
 			_ui._secondary("recall:"+str(id),"收回",22)
 	if page>0: _ui._secondary("prev_roster","上一页")
@@ -208,13 +231,17 @@ func _reward_layout() -> void:
 		for i in ACTIONS.size():
 			_ui.boxes["take:"+str(ACTIONS[i])] = Rect2((i-1)*363-169,265,338,203)
 		_ui.boxes.collect = Rect2(-156,518,312,77)
+	elif book.draft_type(_s)!="":
+		book.draft_layout(_ui,_s)
+	elif _s.is_campaign:
+		_ui.boxes.advance = Rect2(-154,574 if _s.is_final() else 539,308,76)
 	else:
 		_ui.boxes.advance = Rect2(-153,460,306,75)
 
 func _rewards() -> void:
 	_ui._secondary("home","保存返回")
 	_ui._words("第 %d 夜    ·    守城成功"%_s.night,0,65,35,GOLD,_ui.FACE)
-	_ui._words("城火 %d / 100      击退 %d      突破 %d      金币 %d"%[_s.fire,_s.kills,_s.breaches,_s.gold],0,134,23,SEA)
+	_ui._words("城火 %d / 100      本夜击退 %d      突破 %d      金币 %d"%[_s.fire,_s.kills,_s.breaches,_s.gold],0,134,23,SEA)
 	_ui._rule(174,275)
 	var loot := _s.loot()
 	if not loot.is_empty() and not loot.claimed:
@@ -241,6 +268,10 @@ func _rewards() -> void:
 		else:
 			_ui._primary("collect","确认"+str(CHOICES[ACTIONS.find(choice)]),25)
 		_ui._words("只有完整生物能独立出战，提取的材料只能用于合成",0,649,20,MIST)
+	elif book.draft_type(_s)!="":
+		book.draft(_ui,_s,choice)
+	elif _s.is_campaign:
+		book.recap(_ui,_s)
 	else:
 		_ui._plate(Rect2(-364,219,728,187),INK,GREY,18)
 		_ui._words("本夜没有邀请敌人" if loot.is_empty() else "战利品已收取",0,273,29,LIGHT,_ui.FACE)

@@ -48,7 +48,7 @@ func _run() -> void:
 	for width in [1280,1600]:
 		hud.configure(width,s)
 		if s.phase == Watch.Phase.READY:
-			_tap(Vector2(0,612))
+			_tap(hud.boxes.start.get_center())
 		else:
 			night._action("restart")
 		_tap(hud.boxes["tab:scout"].get_center())

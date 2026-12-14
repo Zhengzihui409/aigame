@@ -9,6 +9,17 @@ const FIRE := preload("res://art/ember.svg")
 const HALO := preload("res://art/halo.svg")
 const WOLF := preload("res://art/units/hound.svg")
 const ARMOR := preload("res://art/units/iron.svg")
+const FROST := preload("res://art/units/frost.svg")
+const BELL := preload("res://art/units/bell.svg")
+const MINT := preload("res://art/units/mint.svg")
+const FURNACE := preload("res://art/units/furnace.svg")
+const HEALER := preload("res://art/units/healer.svg")
+const RAVEN := preload("res://art/units/raven.svg")
+const WING := preload("res://art/units/wing.svg")
+const BIND := preload("res://art/bind.svg")
+const CHAIN := preload("res://art/chain.svg")
+const HEAL := preload("res://art/heal.svg")
+const KING := preload("res://art/units/monarch.svg")
 const INK := Color("#081729")
 
 static func color(kind: String) -> Color:
@@ -19,6 +30,12 @@ static func color(kind: String) -> Color:
 		Cards.PULSE: return Color("#ffa071")
 		"wolf": return Color("#ffa9af")
 		"armor": return Color("#d1c9ff")
+		Cards.FROST: return Color("#97e8fe")
+		Cards.MINT,Cards.CHAIN: return Color("#ffdf8f")
+		Cards.BELL,Cards.BIND: return Color("#ddbaf9")
+		Cards.HEALER,Cards.HEAL: return Color("#90f0bc")
+		Cards.RAVEN: return Color("#c3cbff")
+		Cards.FURNACE: return Color("#ff986b")
 		_: return Color("#d7c4ff")
 
 static func icon(kind: String) -> Texture2D:
@@ -28,13 +45,22 @@ static func icon(kind: String) -> Texture2D:
 		Cards.SPIDER: return SILK
 		"wolf": return WOLF
 		"armor": return ARMOR
+		Cards.FROST: return FROST
+		Cards.BELL: return BELL
+		Cards.MINT: return MINT
+		Cards.FURNACE: return FURNACE
+		Cards.HEALER: return HEALER
+		Cards.RAVEN: return RAVEN
+		Cards.BIND: return BIND
+		Cards.HEAL: return HEAL
+		Cards.CHAIN: return CHAIN
 		_: return FIRE
 
 static func image(canvas: Node2D, tex: Texture2D, center: Vector2, side: float, tint := Color.WHITE) -> void:
 	var dims := tex.get_size() * (side / maxf(tex.get_width(), tex.get_height()))
 	canvas.draw_texture_rect(tex, Rect2(center - dims * .5,dims), false,tint)
 
-static func portrait(canvas: Node2D, kind: String, ability: String, p: Vector2, size: float) -> void:
+static func portrait(canvas: Node2D, kind: String, ability: String, p: Vector2, size: float, second: String="") -> void:
 	if kind.is_empty():
 		return
 	var mobile := kind == Cards.SPIDER and ability == Cards.TOWER
@@ -43,6 +69,8 @@ static func portrait(canvas: Node2D, kind: String, ability: String, p: Vector2, 
 		for i in 4:
 			var foot := pos+Vector2(-.21+.36*(i/2)+.055*(i%2),.23+.045*(i%2))*size
 			image(canvas,preload("res://art/units/paw.svg"),foot,size*.31)
+	elif kind == Cards.RAVEN:
+		image(canvas,WING,pos+Vector2(-.09,-.19)*size,size*.55)
 	image(canvas,icon(kind),pos,size * (.80 if mobile else 1.0))
 	if ability.is_empty():
 		return
@@ -54,3 +82,7 @@ static func portrait(canvas: Node2D, kind: String, ability: String, p: Vector2, 
 		var badge := p + Vector2(.20,.18)*size
 		image(canvas,HALO,badge,size*.69,INK)
 		image(canvas,icon(ability),badge,size*.48)
+	if not second.is_empty():
+		var mutation := p+Vector2(-.24,.20)*size
+		image(canvas,HALO,mutation,size*.58,INK)
+		image(canvas,icon(second),mutation,size*.46)
