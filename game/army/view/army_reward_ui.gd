@@ -288,7 +288,7 @@ func _recap(u,x: float,d: Dictionary) -> void:
 			u.label("空营",cx,542,21,u.MUTED,true)
 	_discoveries(u,x)
 	var lord_id: String = u.RogueUI.lord(u.run.d)
-	u.RogueUI.emblem(u,lord_id,Rect2(x-596,649,54,54))
+	u.Actors.draw_lord_crest(u,lord_id,Rect2(x-596,649,54,54))
 	u.label(Lords.DEFS[lord_id].name,x-443,662,19,u.GOLD,true)
 	u.label("种子 %d"%u.run.d.run_seed,x-443,689,18,u.MUTED)
 	u.button("home",Rect2(x-325,648,310,56),"返回主城","gold",24)
@@ -314,7 +314,7 @@ func _discoveries(u,x: float) -> void:
 	if lords:
 		u.label("新领主",x-285,617,18,u.ICE)
 		for i in lords.size():
-			u.RogueUI.emblem(u,lords[i],Rect2(x-246+i*43,597,40,40))
+			u.Actors.draw_lord_crest(u,lords[i],Rect2(x-246+i*43,597,40,40))
 	if starters:
 		var names := []
 		for id in starters:
@@ -334,7 +334,7 @@ func _findings(u,x: float) -> void:
 	u.label("本局新发现",x-318 if lords else x,123,29,u.GOLD,true)
 	for i in lords.size():
 		var cx := x+46+i*236
-		u.RogueUI.emblem(u,lords[i],Rect2(cx-109,89,58,58))
+		u.Actors.draw_lord_crest(u,lords[i],Rect2(cx-109,89,58,58))
 		u.label(Lords.DEFS[lords[i]].name,cx+21,120,21,u.GOLD,true)
 	var keys: Array = receipt.get("new_creations",[])
 	for index in range(discovery_page*12,mini(keys.size(),(discovery_page+1)*12)):

@@ -190,7 +190,7 @@ func _detail(u,x: float) -> void:
 		u.label("即将开放" if info.coming_soon else "尚未解锁",x,575,21,u.MUTED)
 		return
 	u.label("%d 关分支远征  ·  通关 %d 次"%[Chapters.STAGES,u.profile.chapter_clears(selected)],x,351,20,u.CREAM)
-	u.RogueUI.emblem(u,d.selected_lord,Rect2(x-108,375,62,62))
+	u.Actors.draw_lord_crest(u,d.selected_lord,Rect2(x-108,375,62,62))
 	u.label(u.RogueUI.Lords.DEFS[d.selected_lord].name,x+42,405,23,u.GOLD,true)
 	u.hub._pair(u,x,491,d.selected_starter,0.61)
 	u.label(Starters.DEF[d.selected_starter].name,x,575,21,u.ICE,true)

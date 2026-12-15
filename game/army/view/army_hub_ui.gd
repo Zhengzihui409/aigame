@@ -400,7 +400,7 @@ func _monument(u,x: float) -> void:
 		if new_lords:
 			u.label("新",x-160,y+123,18,u.ICE)
 			for j in new_lords.size():
-				u.RogueUI.emblem(u,new_lords[j],Rect2(x-141+j*36,y+107,32,32))
+				Actors.draw_lord_crest(u,new_lords[j],Rect2(x-141+j*36,y+107,32,32))
 		u.label("种子 %d"%r.seed,x+39,y+72,18,u.MUTED)
 		u.button("replay/%d"%i,Rect2(x-35,y+91,179,43),"同种子再战","ice",19)
 		if u.has_run and not u.unfinished and r.run_id == u.run.d.run_id:
@@ -495,7 +495,7 @@ func _lord(u,x: float,id: String,owned: bool,tint: Color) -> void:
 			good = "灵限 %d  ·  回灵 +%d%%"%[C.MANA_CAP+def.cap,def.regen_pct]
 			trade = "大厅 %d金/波"%def.hall_income
 	u.sigil(Vector2(x,324),81,tint)
-	u.RogueUI.emblem(u,id,Rect2(x-75,249,150,150))
+	Actors.draw_lord_crest(u,id,Rect2(x-75,249,150,150))
 	if not owned:
 		u.draw_circle(Vector2(x,324),78,Color("07132488"))
 	u.label(good,x,432,20,u.ICE if owned else u.MUTED)

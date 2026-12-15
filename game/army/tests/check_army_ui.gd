@@ -1167,10 +1167,14 @@ func _event_run(event: String) -> Campaign:
 
 func _v09_archive() -> void:
 	await mount()
-	var art: Script = Main.Actors
-	check(art.has_method("draw_portrait"),"static atlas methods discoverable")
-	for kind in Main.RogueUI.STAND_INS:
-		check(Main.RogueUI.needs_portrait(kind) == (kind not in Main.Actors.ROWS),"atlas "+kind)
+	for kind in ["necromancer","wraith","enemy_mage","enemy_wraith"]:
+		check(kind in Main.Actors.ROWS and kind in Main.Actors.BOUNDS,"atlas "+kind)
+	for id in Main.RogueUI.Relics.DEFS:
+		check(id in Main.Actors.RELICS,"relic icon "+id)
+	for id in Main.RogueUI.Lords.DEFS:
+		check(id in Main.Actors.LORDS,"lord crest "+id)
+	for id in Main.RogueUI.Organs.DEFS:
+		check(id in Main.Actors.PARTS,"organ icon "+id)
 	await click("hall")
 	check(not u.regions.has("lord/stitcher") and not u.regions.has("lord/harbinger"),"locked lords")
 	await shot("v09-hall-locked")
@@ -1393,6 +1397,7 @@ func _v09_battle() -> void:
 	await click("start")
 	await advance(2)
 	var b := u.battle
+	check(u.stage._battle == b,"stage bound to live battle")
 	for unit in b.d.units:
 		if not unit.enemy and unit.lane==0:
 			unit.x = 500.0

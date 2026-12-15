@@ -276,7 +276,7 @@ func refresh(sync_stage := true) -> void:
 		view = battle.ui_state()
 		if battle != bound_battle:
 			bound_battle = battle
-			stage.bind(RogueUI.stage_source(battle))
+			stage.bind(battle)
 		if sync_stage:
 			stage.tick_visual(0.0, battle.paused)
 		stage.set_overlay(hud.overlay(self))
@@ -819,14 +819,8 @@ func sigil(p: Vector2, radius: float, tint: Color) -> void:
 
 
 func _draw_portrait(canvas, kind: String, organs: Array, rect: Rect2, enemy := false, silhouette := false) -> void:
-	if RogueUI.needs_portrait(kind):
-		RogueUI.emblem(canvas,kind,rect,silhouette)
-	else:
-		Actors.draw_portrait(canvas, kind, organs, rect, enemy, silhouette)
+	Actors.draw_portrait(canvas, kind, organs, rect, enemy, silhouette)
 
 
 func _draw_organ_badge(canvas, organ_id: String, rect: Rect2, silhouette := false) -> void:
-	if organ_id in Actors.PARTS:
-		Actors.draw_organ_icon(canvas, organ_id, rect, silhouette)
-	else:
-		RogueUI.emblem(canvas,organ_id,rect,silhouette)
+	Actors.draw_organ_icon(canvas, organ_id, rect, silhouette)

@@ -135,7 +135,7 @@ func strip(u, r: Dictionary, start: Vector2, combat := false) -> void:
 		var tint: Color = COLORS[Relics.DEFS[id].category]
 		u.regions["rogue/info/"+id] = rect
 		u.hud._plate(u,rect,u.INK,u.EDGE if dim else (u.CREAM if rect.has_point(u.pointer) else tint))
-		emblem(u,id,rect.grow(-3))
+		Actors.draw_relic_icon(u,id,rect.grow(-3))
 		if dim:
 			u.hud._plate(u,rect.grow(-1),Color("050b17b8"),u.EDGE)
 
@@ -165,7 +165,7 @@ func draw(u,x: float) -> void:
 	if detail:
 		var def: Dictionary = Relics.DEFS[detail]
 		u.dialog(674,346)
-		emblem(u,detail,Rect2(x-48,205,96,96))
+		Actors.draw_relic_icon(u,detail,Rect2(x-48,205,96,96))
 		u.label(def.name,x,330,27,u.GOLD,true)
 		u.label(def.effect,x,383,21,u.CREAM)
 		var spent := used(u.run.d.roguelike,detail,false)
@@ -211,7 +211,7 @@ func _cards(u,x: float,options: Array) -> void:
 		u.hud._plate(u,Rect2(cx-62,150,124,41),u.INK,tint,13)
 		u.label(CATEGORIES[def.category],cx,170,19,tint,true)
 		u.sigil(Vector2(cx,282),76,tint)
-		emblem(u,id,Rect2(cx-69,213,138,138))
+		Actors.draw_relic_icon(u,id,Rect2(cx-69,213,138,138))
 		u.label(def.name,cx,390,28,u.GOLD,true)
 		u.label(short_rule(id),cx,431,19,u.CREAM)
 		u.button("rogue/pick/"+id,Rect2(cx-123,466,246,56),"领取" if ok else "条件已变化","gold" if ok else "off",22)
@@ -226,7 +226,7 @@ func _lantern(u,x: float) -> void:
 		var key: String = ["upper","lower"][i]
 		var p: Dictionary = u.run.preview_event(key)
 		u.hub._frame(u,Rect2(cx-216,226,432,298),u.hub.BRASS)
-		emblem(u,"lantern_path",Rect2(cx-43,243,86,86))
+		Actors.draw_relic_icon(u,"lantern_path",Rect2(cx-43,243,86,86))
 		for lane in 2:
 			var n := lineup.filter(func(b): return b.lane == lane).size()
 			var speed: float = fog.light if i == lane else fog.dark
@@ -304,138 +304,3 @@ func _loan(u,x: float,offer: Dictionary) -> void:
 		u.label(p.reason,x,356,23,u.RED)
 	u.button("rogue/event/borrow",Rect2(x-282,487,564,60),"预支 %d金  ·  下波获胜扣 %d金"%[offer.advance,offer.debt],
 		"gold" if p.ok else "off",22)
-
-
-# B1's static painters and extra rows are optional in an isolated UI checkout.
-# Never rewrite a unit in Battle. Only the detached stage snapshot gets a stand-in.
-const STAND_INS := {"necromancer":"archer","wraith":"bat","enemy_mage":"archer","enemy_wraith":"wolf"}
-
-
-static func needs_portrait(kind: String) -> bool:
-	return kind in STAND_INS and not Actors.BOUNDS.has(kind)
-
-
-class StagePreview:
-	var source
-	var aliases := {}
-	var events: Array:
-		get: return source.events
-
-	func ui_state() -> Dictionary:
-		var snapshot: Dictionary = source.ui_state()
-		for unit in snapshot.units:
-			if unit.kind in aliases:
-				unit.kind = aliases[unit.kind]
-		return snapshot
-
-	func preview_summon(card: String,lane: int,x: float) -> Dictionary:
-		return source.preview_summon(card,lane,x)
-
-
-static func stage_source(battle):
-	var preview := StagePreview.new()
-	for kind in STAND_INS:
-		if needs_portrait(kind):
-			preview.aliases[kind] = STAND_INS[kind]
-	preview.source = battle
-	return battle if preview.aliases.is_empty() else preview
-
-
-static func emblem(u,id: String,rect: Rect2,silhouette := false) -> void:
-	var art: Script = Actors
-	if id in Relics.DEFS and art.has_method("draw_relic_icon"):
-		art.call("draw_relic_icon",u,id,rect)
-		return
-	if id in Lords.DEFS and art.has_method("draw_lord_crest"):
-		art.call("draw_lord_crest",u,id,rect)
-		return
-	var span := minf(rect.size.x,rect.size.y)
-	var gold: Color = Color("040814") if silhouette else u.GOLD
-	var light: Color = gold if silhouette else (u.RED if id.begins_with("enemy") else u.ICE)
-	var dark := Color("07111f")
-	u.draw_set_transform(rect.get_center(),0,Vector2.ONE*span/100)
-	if not silhouette:
-		u.glow(Vector2.ZERO,125,Color(light,0.32))
-	if id in Lords.DEFS:
-		var crest := PackedVector2Array([Vector2(-33,-32),Vector2(0,-42),Vector2(33,-32),
-			Vector2(28,14),Vector2(0,43),Vector2(-28,14),Vector2(-33,-32)])
-		u.draw_colored_polygon(crest,Color("142437"))
-		u.draw_polyline(crest,gold,3,true)
-		for side in [-1,1]:
-			for j in 3:
-				u.draw_line(Vector2(side*30,j*8-21),Vector2(side*(47-j*3),j*11-36),gold,3,true)
-	var p := Vector2.ZERO
-	match id:
-		"warden":
-			for i in 3:
-				var h := 22 if i==1 else 12
-				u.draw_rect(Rect2((i-1)*12-4,-h,8,36),gold)
-				u.diamond(Vector2((i-1)*12,-h-3),4,light)
-			u.draw_arc(Vector2(0,14),6,PI,TAU,16,dark,5,true)
-		"harbinger","necromancer","enemy_mage","wraith","enemy_wraith":
-			var hood := PackedVector2Array([Vector2(-23,6),Vector2(-14,-21),Vector2(0,-28),Vector2(14,-21),
-				Vector2(23,6),Vector2(12,19),Vector2(0,27),Vector2(-12,19),Vector2(-23,6)])
-			u.draw_colored_polygon(hood,dark)
-			u.draw_polyline(hood,light,3,true)
-			for side in [-1,1]:
-				u.draw_line(Vector2(4*side,0),Vector2(14*side,-6),light,4,true)
-				if id != "harbinger":
-					u.draw_line(Vector2(side*15,17),Vector2(side*32,39),light,3,true)
-			u.diamond(Vector2(0,-15),5,gold)
-			if id in ["necromancer","enemy_mage"]:
-				u.draw_line(Vector2(-34,39),Vector2(-34,-27),gold,4,true)
-				u.diamond(Vector2(-34,-30),9,light)
-		"stitcher","stitch_needle":
-			for side in [-1,1] if id=="stitcher" else [1]:
-				var tip := Vector2(-22*side,25)
-				var eye := Vector2(19*side,-23)
-				u.draw_line(tip,eye,gold,4,true)
-				u.draw_arc(eye,5,0,TAU,24,gold,3,true)
-			u.draw_arc(Vector2(-3,-4),20,-2.8,1.6,36,light,3,true)
-			u.diamond(p,6,light)
-		"soul_bell":
-			u.draw_arc(Vector2(0,-8),22,PI,TAU,40,gold,5,true)
-			for side in [-1,1]:
-				u.draw_line(Vector2(22*side,-9),Vector2(30*side,21),gold,5,true)
-				u.draw_arc(p,39,-0.5 if side>0 else PI-0.5,0.5 if side>0 else PI+0.5,19,light,3,true)
-			u.draw_line(Vector2(-35,22),Vector2(35,22),gold,6,true)
-			u.diamond(Vector2(0,30),9,light)
-			u.diamond(Vector2(0,-34),6,gold)
-			u.diamond(p,12,light)
-		"empty_coffin_drum":
-			u.draw_rect(Rect2(-31,-20,62,46),Color("41212b"))
-			for i in 5:
-				u.draw_line(Vector2(-30+i*12,-23 if i%2 else 24),Vector2(-18+i*12,24 if i%2 else -23),gold,3,true)
-			for y in [-25,26]:
-				u.draw_line(Vector2(-36,y),Vector2(36,y),gold,6,true)
-			u.draw_line(Vector2(-29,-41),Vector2(13,-28),light,4,true)
-			u.diamond(Vector2(13,-28),8,light)
-		"blank_deed":
-			u.draw_rect(Rect2(-26,-35,52,69),Color("69462a"))
-			u.draw_rect(Rect2(-26,-35,52,69),gold,false,3)
-			for y in [-34,34]:
-				u.draw_line(Vector2(-32,y),Vector2(32,y),gold,6,true)
-			for y in [-20,-11,-2]:
-				u.draw_line(Vector2(-17,y),Vector2(12,y),gold,2,true)
-			u.diamond(Vector2(12,17),13,light)
-		"vigil_candle":
-			u.draw_rect(Rect2(-10,-5,20,36),gold)
-			u.draw_line(Vector2(-27,31),Vector2(27,31),gold,6,true)
-			u.diamond(Vector2(0,-21),12,light)
-			u.diamond(Vector2(0,-31),7,light)
-		"lantern_path","soul_siphon":
-			u.draw_arc(Vector2(0,-30),11,PI,TAU,24,gold,3,true)
-			for side in [-1,1]:
-				u.draw_line(Vector2(side*25,-20),Vector2(side*17,25),gold,4,true)
-				u.draw_line(Vector2(side*26,-20),Vector2(0,-33),gold,4,true)
-			u.draw_line(Vector2(-25,25),Vector2(25,25),gold,5,true)
-			u.diamond(p,15,light)
-			u.diamond(Vector2(0,34),7,gold)
-		_:
-			var tint: Color = u.RED if id=="volatile_core" and not silhouette else light
-			for i in 8:
-				var dir := Vector2.from_angle(i*PI/4)
-				u.draw_line(dir*10,dir*(41 if not i%2 else 30),tint,4,true)
-				u.diamond(dir*26,5,gold)
-			u.diamond(p,18,tint)
-	u.draw_set_transform(Vector2.ZERO)
