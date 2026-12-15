@@ -18,6 +18,8 @@ var detail := ""
 var camp := 0
 var offset := 0
 var pool := 0
+const PICKER_PAGE := 14
+var picker_start := 0
 
 
 func back() -> bool:
@@ -50,7 +52,9 @@ func act(u, key: String) -> bool:
 			offset = 0
 		"more": offset = int(id)
 		"lane": return Forge.set_main_lane(s,int(id),1-s.barracks[int(id)].lane)
+		"picker": picker_start = int(id)
 		"camp","fill":
+			picker_start = 0
 			camp = int(id)
 			modal = key.get_slice("/",0)
 		"assign":
@@ -116,19 +120,19 @@ func draw(u) -> void:
 	var x: float = u.width/2
 	var s: Dictionary = u.prep
 	u.draw_rect(Rect2(0,0,u.width,73),Color("080e19f9"))
-	u.hud._bar(u,x-413,235,"城门",s.gate_hp,C.GATE_HP,u.hud.FLAME)
-	u.icon("tower",Vector2(x-582,34),60)
-	u.label("第 %d / 5 波" % u.run.d.wave_index,x-500,35,23,u.CREAM,true)
-	var coin := Vector2(x-96,36)
+	u.hud._bar(u,x-245,197,"城门",s.gate_hp,C.GATE_HP,u.hud.FLAME)
+	u.icon("tower",Vector2(x-587,34),53)
+	u.label(u.wave_position(u.run.d.wave),x-412,35,21,u.CREAM,true)
+	var coin := Vector2(x+10,36)
 	u.draw_circle(coin,17,u.GOLD)
 	u.draw_circle(coin,14,Color("8d5429"))
 	u.diamond(coin,10,u.GOLD)
 	u.diamond(coin,5,u.INK)
-	u.label(str(s.gold),x-40,35,25,u.GOLD)
-	if u.run.d.wave_index < C.PLANS.size():
-		u.label("+%d" % s.income,x+21,36,18,u.GOLD)
-	u.hud._gem(u,Vector2(x+139,36),15,u.ICE)
-	u.label("%d / %d" % [s.mana,s.mana_cap],x+218,35,24,u.ICE)
+	u.label(str(s.gold),x+65,35,25,u.GOLD)
+	if not u.Campaign._last_wave(u.run.d):
+		u.label("+%d" % s.income,x+127,36,18,u.GOLD)
+	u.hud._gem(u,Vector2(x+218,36),15,u.ICE)
+	u.label("%d / %d" % [s.mana,s.mana_cap],x+299,35,24,u.ICE)
 	for i in 3:
 		var r := Rect2(x+416+i*70,11,58,50)
 		u.button(["help","mute","menu"][i],r,"?" if i == 0 else "","",24)
@@ -195,7 +199,7 @@ func _lineup(u,x: float) -> void:
 func _scout(u,x: float) -> void:
 	var wave: Dictionary = u.run.d.wave
 	var target: String = {"normal":"守城或破营","timed_siege":"%d秒破黑铁要塞"%(wave.time_limit_ticks*C.STEP),"boss_hunt":"斩杀无冕骨王"}[wave.wave_type]
-	var tint: Color = u.RED if wave.wave_index >= 4 else u.GOLD
+	var tint: Color = u.GOLD if wave.wave_type == "normal" else u.RED
 	u.glow(Vector2(x,192),420,Color(tint,0.12))
 	u.label(wave.name,x-178,184,32,u.CREAM,true)
 	u.diamond(Vector2(x-53,185),7,tint)
@@ -394,8 +398,14 @@ func _dialog(u,x: float) -> void:
 			ids.erase(base if camp else mat)
 		u.dialog(1050,570)
 		u.label("%d号营"%(camp+1) if modal == "camp" else "缝魂工坊",x,124,26,u.GOLD,true)
-		for i in ids.size():
-			var id: String = ids[i]
+		if ids.size() > PICKER_PAGE:
+			for side in [-1,1]:
+				var start: int = picker_start+side*PICKER_PAGE
+				u.button("picker/%d"%start,Rect2(x+side*352-50,553,100,54),"<" if side<0 else ">",
+					"" if start>=0 and start<ids.size() else "off",22)
+		for index in range(picker_start,mini(picker_start+PICKER_PAGE,ids.size())):
+			var i := index-picker_start
+			var id: String = ids[index]
 			var cx: float = x-423+(i%7)*141
 			var y: float = 232+floori(i/7.0)*189
 			var r := Rect2(cx-66,y-73,132,162)
@@ -438,7 +448,7 @@ func _dialog(u,x: float) -> void:
 	else:
 		u.label("雾谷速查",x,217,29,u.GOLD,true)
 		for i in 4:
-			u.label(["大厅与矿场每波产金，祭坛提高回灵和上限。","兵营按主路自动出兵，空营不出兵。","缝魂消耗右槽，移植件可花灵力拆回。","第4波限时破垒，第5波击杀骨王。"][i],x,278+i*43,20,u.CREAM)
+			u.label(["大厅与矿场每波产金，祭坛提高回灵和上限。","兵营按主路自动出兵，空营不出兵。","缝魂消耗右槽，移植件可花灵力拆回。","破垒须在时限内摧毁要塞，斩王须击杀骨王。"][i],x,278+i*43,20,u.CREAM)
 	u.button("close",Rect2(x-275 if modal=="conflict" else x-130,458,260,57),"返回")
 
 

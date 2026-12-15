@@ -498,6 +498,12 @@ func _dense() -> void:
 	check(b.d.units.size() >= 30,"dense army")
 	_save("dense-battle",await _frame())
 	await _measure("dense")
+	# Reuse the same crowd and frozen FX clock to isolate the atmosphere cost.
+	for theme in Stage.Landscape.AIR:
+		b.d.wave.theme = theme
+		await _measure("dense-"+theme)
+	b.d.wave.erase("theme")
+	stage.tick_visual(0.0,true)
 	_save("frontline-zero",await _frame())
 	stage.set_camera_x(stage.min_camera_x())
 	_save("citadel-blood-moon",await _frame())
@@ -523,7 +529,8 @@ func _measure(tag: String) -> void:
 			samples.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_CANVAS,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 	samples.sort()
 	print("DRAWS ",tag," ",viewport.size.x," units=",stage._state.units.size()," median=",samples[4]," samples=",samples)
-	check(samples[0] > 0 and samples[-1] <= (95 if tag in ["reference","dense"] else 100),"canvas draw budget "+tag)
+	var limit := 85 if tag.begins_with("dense") else (95 if tag=="reference" else 100)
+	check(samples[0] > 0 and samples[-1] <= limit,"canvas draw budget "+tag)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -767,10 +774,9 @@ func _citadel() -> void:
 
 
 func _run() -> void:
-	if DisplayServer.get_name() == "headless":
-		printerr("Run check_army_stage with a graphical rendering driver.")
-		quit(1)
-		return
+	# The dummy renderer cannot read pixels or measure draw calls. Run the actual
+	# projection, picking and simulation-isolation checks on both drivers.
+	var renders := DisplayServer.get_name() != "headless"
 	if OS.get_cmdline_user_args().size():
 		folder = OS.get_cmdline_user_args()[0]
 	var render_log := RenderLog.new()
@@ -779,15 +785,15 @@ func _run() -> void:
 	viewport.disable_3d = true
 	root.add_child(viewport)
 	viewport.add_child(stage)
-	var screen := Sprite2D.new()
-	screen.centered = false
-	screen.texture = viewport.get_texture()
-	root.add_child(screen)
-
-	await _building_sheet()
-	await _portraits()
-	await _boards()
-	_atlas_edges()
+	if renders:
+		var screen := Sprite2D.new()
+		screen.centered = false
+		screen.texture = viewport.get_texture()
+		root.add_child(screen)
+		await _building_sheet()
+		await _portraits()
+		await _boards()
+		_atlas_edges()
 	check(not stage._font.allow_system_fallback,"bundled font only")
 	for code in "封锁中即时灵·× +0123456789.s".to_utf32_buffer().to_int32_array():
 		check(stage._font.has_char(code),"stage glyph U+%04X" % code)
@@ -806,6 +812,17 @@ func _run() -> void:
 				check(stage.pick_lane(s) == (lane if x > 0 else -1),"lane")
 		for p in [Vector2(-1,245),Vector2(500,350),Vector2(1001,455),Vector2(500,50),Vector2(500,650)]:
 			check(stage.pick_lane(stage.world_to_screen(p)) == -1,"outside")
+		if not renders:
+			for third in [false,true]:
+				var b := _city_fixture(third)
+				var before := b.state_hash()
+				stage.set_camera_x(stage.min_camera_x())
+				stage.bind(b)
+				_check_slots(b.d.city)
+				stage.set_camera_x(stage.max_camera_x())
+				stage.tick_visual(0.5,true)
+				check(before==b.state_hash(),"camera and paused visuals preserve simulation")
+			continue
 		await _citadel()
 		await _reference()
 		await _mid()
@@ -819,5 +836,5 @@ func _run() -> void:
 		await _gate_stack()
 	OS.remove_logger(render_log)
 	check(render_log.problems == 0,"no errors or warnings in any rendered scene")
-	print("ARMY_STAGE checks=%d failures=%d" % [checks,failures])
+	print("ARMY_STAGE checks=%d failures=%d rendered=%s" % [checks,failures,renders])
 	quit(1 if failures else 0)

@@ -350,7 +350,10 @@ func _paint() -> void:
 	var time := _fx.clock
 	var left := -_field.position.x/_zoom
 	var visible_area := Rect2(left,0,_width,720)
-	if not _state.is_empty() and _state.wave.wave_type == "boss_hunt":
+	var theme: String = _state.get("wave",{}).get("theme","")
+	if theme in Landscape.AIR:
+		Landscape.atmosphere(c,visible_area,theme,time)
+	elif not _state.is_empty() and _state.wave.wave_type == "boss_hunt":
 		var moon := Vector2(_width/2-384,124)
 		_wash(c,Rect2(left,0,_width,263),Color("850d284d"),Color("cf173000"))
 		_glow(c,moon,Vector2(340,260),Color("ff142998"))
@@ -359,7 +362,7 @@ func _paint() -> void:
 				Vector2(640,96),Color("db29424d"))
 	for i in 7:
 		var mist := Vector2(left+_width*(i+0.5)/7+sin(time*0.27+i*6)*42,309+6*sin(time+i))
-		_glow(c,mist,Vector2(392,69),Color("76bfd363"))
+		_glow(c,mist,Vector2(392,69),Landscape.AIR[theme][1] if theme in Landscape.AIR else Color("76bfd363"))
 	var fireflies := []
 	for j in 22:
 		var x := 122.0+fposmod(j*50.5+time*5,670)

@@ -1,11 +1,48 @@
 extends RefCounted
 ## All scenery is painted once per resize on a retained canvas. The seed is local
 ## to the artwork so decorations neither drift on pause nor affect battle rolls.
+const Ink = preload("res://army/view/army_ink.gd")
 const SKY := preload("res://art/valley.svg")
 const GLOW := preload("res://art/halo.svg")
 const C = preload("res://army/data/config.gd")
+const AIR := {
+	"wolf_gorge":[Color("082e5590"),Color("5bd6f18e")],
+	"spider_nest":[Color("092c22bb"),Color("76c95cb0")],
+	"iron_fortress":[Color("351e29b5"),Color("c3644382")],
+	"bone_crypt":[Color("122052bd"),Color("5a9cff9c")],
+	"monarch_tomb":[Color("650921b2"),Color("eb455583")],
+}
 var c: Node2D
 var rng := RandomNumberGenerator.new()
+
+
+# Keep the baked field intact. Use a single gradient then a batch of halo sprites.
+static func atmosphere(canvas: Node2D, screen: Rect2, theme: String, time: float) -> void:
+	var tint: Color = AIR[theme][0]
+	var mist: Color = AIR[theme][1]
+	var a := screen.position
+	var b := a+Vector2(screen.size.x,0)
+	canvas.draw_primitive([a,b,b+Vector2(0,470),a+Vector2(0,470)],
+		[tint,tint,Color(tint,0),Color(tint,0)],[])
+	var moon := Vector2(screen.size.x/2-384,124)
+	if theme == "monarch_tomb":
+		Ink.circle(canvas,moon,45,Color("cf233cec"),true,-1,true)
+		Ink.arc(canvas,moon,45,0,TAU,64,Color("ff9674"),1.4,true)
+	# Sparks drift up over the ridgeline, wisps float along the river.
+	if theme in ["iron_fortress","bone_crypt"]:
+		var fire := theme == "iron_fortress"
+		var count := 44 if fire else 15
+		for i in count:
+			var t := fposmod(i*0.413+time*0.27,1)
+			var x := a.x+fposmod(i*239.8+sin(time+i)*19,screen.size.x)
+			var y := 212-t*134 if fire else 320+sin(i+time*2)*13
+			var size := Vector2(6,15) if fire else Vector2(33,49)
+			var glow := Color("ff8736") if fire else Color("55baff")
+			canvas.draw_texture_rect(GLOW,Rect2(Vector2(x,y)-size/2,size),false,Color(glow,sin(t*PI)))
+	canvas.draw_texture_rect(GLOW,Rect2(moon-Vector2(181,144),Vector2(362,288)),false,mist)
+	for i in 7:
+		var p := Vector2(a.x+screen.size.x*(i+0.5)/7+sin(time*0.27+i)*47,136+sin(i*3.54)*23)
+		canvas.draw_texture_rect(GLOW,Rect2(p-Vector2(242,62),Vector2(484,124)),false,mist)
 
 
 func paint(canvas: Node2D, projection: Transform2D, width: float) -> void:

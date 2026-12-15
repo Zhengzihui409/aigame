@@ -96,7 +96,7 @@ func advance(seconds: float) -> void:
 func run() -> void:
 	out = OS.get_environment("ARMY_UI_OUT")
 	if out == "":
-		out = ProjectSettings.globalize_path("res://../build/verify-v07-ui")
+		out = ProjectSettings.globalize_path("res://../build/verify-v08-ui")
 	DirAccess.make_dir_recursive_absolute(out)
 	for width in [1280, 1600]:
 		screen = width
@@ -105,14 +105,22 @@ func run() -> void:
 		await frame()
 		await exercise()
 		u.free()
-		for prefix in [Store.PREFIX,Main.Profile.PREFIX]:
-			for suffix in ["", ".bak", ".bad", ".tmp"]:
-				var path: String = prefix + slot + ".save" + suffix
-				if FileAccess.file_exists(path):
-					DirAccess.remove_absolute(path)
+		slot += "_chapter"
+		await chapter()
+		u.free()
+		for test_slot in [slot,slot.trim_suffix("_chapter")]:
+			cleanup(test_slot)
 	await create_timer(1.1).timeout
 	print("ARMY_UI checks=", checks, " failures=", failures, " rendered=", renders)
 	quit(int(failures > 0))
+
+
+func cleanup(test_slot: String) -> void:
+	for prefix in [Store.PREFIX,Main.Profile.PREFIX]:
+		for suffix in ["", ".bak", ".bad", ".tmp"]:
+			var path: String = prefix + test_slot + ".save" + suffix
+			if FileAccess.file_exists(path):
+				DirAccess.remove_absolute(path)
 
 
 func exercise() -> void:
@@ -134,6 +142,7 @@ func exercise() -> void:
 	await click("close")
 	await click("close")
 	await click("depart",true)
+	await click("embark",true)
 	check(u.phase == Main.PREP and u.width == screen and not u.in_hub, "direct prep from gate")
 	check(not u.SANS.allow_system_fallback and not u.SERIF.allow_system_fallback,"local fonts")
 	await click("page/forge",true)
@@ -198,6 +207,7 @@ func exercise() -> void:
 	await click("restart")
 	var seed_before: int = u.run.d.run_seed
 	await click("new")
+	await click("embark")
 	check(u.run.d.run_seed != seed_before,"new seed")
 	await four_camps()
 	await controls()
@@ -312,6 +322,7 @@ func archer_journey() -> void:
 	await mount()
 	check(u.profile.d.selected_starter=="archer_vanguard","starter selection persisted")
 	await click("depart")
+	await click("embark")
 	check(u.run.d.run_seed != 1214 and u.run.d.run_id!=id and u.prep == City.initial_state("archer_vanguard"),
 		"horizontal start without legacy assets")
 	await click("menu")
@@ -363,6 +374,7 @@ func four_camps() -> void:
 	await click("pause")
 	await click("restart")
 	await click("new")
+	await click("embark")
 
 
 func controls() -> void:
@@ -446,6 +458,7 @@ func controls() -> void:
 	await click("pause")
 	await click("restart")
 	await click("new")
+	await click("embark")
 	await click("start")
 	await click("lane/0")
 	await click("transfer")
@@ -468,6 +481,7 @@ func controls() -> void:
 	check(u.hud.menu and u.battle.paused, "duplicate back keeps menu")
 	await click("restart")
 	await click("new")
+	await click("embark")
 
 
 func campaign() -> void:
@@ -599,6 +613,7 @@ func campaign() -> void:
 	await click("wave/4")
 	await click("close")
 	await click("again")
+	await click("embark")
 	check(u.run.d.run_seed!=1214,"again randomizes")
 	check(u.prep.gold==20 and u.prep.cards.size()==2 and u.run.d.history.is_empty(),"fresh campaign")
 
@@ -906,6 +921,191 @@ func recovery() -> void:
 	await click("remain/"+id+"/revive")
 	await click("accept")
 	check(not u.prep.morgue and u.prep.cards.size()==3,"stored revival")
+
+
+func _map_step(id: String, step: int) -> void:
+	var before := u.run.snapshot()
+	var options := u.run.available_next_nodes()
+	check(u.phase == Campaign.MAP and u.unfinished and not u.stage.visible and u.recycle_time == 0,"quiet junction")
+	check(Store.load_run(slot).snapshot.phase == Campaign.MAP and not u.sync_pending,"saved before choice")
+	check(not u.profile.d.runs and not u.regions.has("migrate"),"no early settlement or default move")
+	for key in u.run.d.chapter_map.nodes:
+		check(("node/"+key in u.regions) == (key in options),"only accessible "+key)
+	for option in options:
+		await click("node/"+option,true)
+		check(u.route.preview.node.id == option and u.run.snapshot()==before,"pure preview "+option)
+		check(u.route.waves[option].size()==2,"both objectives")
+	if step == 1:
+		await click("node/n1a")
+		check(u.route.preview.migration.repair==24 and u.prep.gate_hp==720,"real repair preview")
+		await shot("v08-branch-map")
+		await click("menu")
+		await click("close")
+		await click("home")
+		check(u.unfinished and not u.profile.d.runs,"map at home")
+		await click("restart")
+		await click("new")
+		await click("close")
+		check(u.run.snapshot()==before and u.in_hub,"browsing does not overwrite")
+		u.free()
+		await mount()
+		await click("continue",true)
+		# The saved envelope also carries the two presentation preferences.
+		before.muted = u.sound.muted
+		before.prep_page = "scout"
+		check(u.phase==Campaign.MAP and u.run.available_next_nodes()==options and u.run.snapshot()==before,
+			"cold map route, assets and receipt")
+	await click("node/"+id,true)
+	if step == 2:
+		await shot("v08-branch-trail")
+	var gate: int = u.route.preview.migration.gate_after
+	if step==3:
+		u.profile_slot = "unwritable-test"
+	await click("migrate",true)
+	if step==3:
+		check(u.sync_pending and "save_again" in u.regions and "migrate" not in u.regions,"retry only the interrupted write")
+		var moved := u.run.snapshot()
+		u.profile_slot = slot
+		await click("save_again")
+		check(not u.sync_pending and moved==u.run.snapshot(),"write retry never moves or repairs twice")
+	var arrived := u.run.snapshot()
+	var saved: Dictionary = Store.load_run(slot).snapshot
+	check(u.migration_left > 0 and u.regions.size()==1 and "skip_migration" in u.regions and not u.sync_pending,"isolated travel")
+	check(saved.phase==Main.PREP and saved.current_node==id and saved.city.gate_hp==gate,"save before animation")
+	var city: Dictionary = before.city.duplicate(true)
+	city.phase = "prep"
+	city.gate_hp = gate
+	check(city==u.prep and saved.city==city and saved.history==before.history,"whole city, rewards and gate")
+	if step==1:
+		u._process(0.60)
+		await shot("v08-migration")
+		await click("skip_migration",true)
+	elif step==2:
+		u.free()
+		await mount()
+		await click("continue")
+	else:
+		u._process(1.1)
+		await frame()
+	check(u.run.snapshot()==arrived and u.phase==Main.PREP and u.run.d.stage_wave==1 and
+		u.workshop.page=="scout" and not u.migration_left and "start" in u.regions,"skip, cold arrival or timeout")
+
+
+func chapter() -> void:
+	await mount()
+	await click("depart",true)
+	check(u.phase == Main.WORLD and not u.has_run,"world before seed")
+	await shot("v08-world-map")
+	for id in Campaign.Chapters.WORLD_CHAPTERS:
+		if id == "fog_valley":
+			continue
+		await click("chapter/"+id,true)
+		check(not u.has_run and not u.regions.has("embark") and u.world.selected==id,"teaser only "+id)
+	await shot("v08-world-locked")
+	await click("chapter/fog_valley")
+	u.profile.d.unlocked_chapters.clear()
+	u.refresh()
+	await frame()
+	check("embark" not in u.regions,"chapter also requires profile unlock")
+	u.profile.d.unlocked_chapters.append("fog_valley")
+	u.refresh()
+	await click("embark",true)
+	check(u.run.d.chapter_id=="fog_valley" and u.run.d.mode==Campaign.CHAPTER and
+		u.run.d.starter_id==u.profile.d.selected_starter and u.run.d.stage_wave==1,"embark")
+	# Fixed mirror and card rolls, live combat and only player actions from here.
+	u.run.start(1214,"default","fog_valley")
+	u.transition()
+	var branch := ["n1b","n2b","n3"] if screen==1280 else ["n1a","n2a","n3"]
+	await click("page/city")
+	await click("plot/0")
+	await click("build/mine")
+	await click("page/scout")
+	for i in range(1,9):
+		var wave: Dictionary = u.run.d.wave
+		check(wave.wave_index==i and wave.stage_wave==(i-1)%2+1,"chapter wave "+str(i))
+		if i in [6,8]:
+			await shot("v08-scout-"+str(i))
+		await click("start",true)
+		if i in [3,5,6,8]:
+			await advance(15)
+			var tag: String = {"spider_nest":"spider","wolf_gorge":"wolf","bone_crypt":"crypt",
+				"monarch_tomb":"tomb","iron_fortress":"fortress"}[wave.theme]
+			await shot("v08-theme-"+tag+("-2" if i==6 else ""))
+			if i==3:
+				await click("pause")
+				await click("resume")
+		await advance(130)
+		print("V08 UI ",screen," ",wave.stage_wave_key," ",u.phase," gate=",u.prep.gate_hp," gold=",u.prep.gold)
+		check(u.phase==(Campaign.CAMPAIGN_WIN if i==8 else Campaign.REWARD),"chapter result "+str(i))
+		if u.phase==Campaign.CAMPAIGN_LOSS:
+			return
+		await click("skip")
+		if i==8:
+			break
+		var rw: Dictionary = u.run.d.reward
+		var card := "c%d"%u.prep.next_id
+		await click("pick/"+("archer" if i==1 else rw.choices[0]))
+		await click("claim")
+		if i==1:
+			await click("remain/"+rw.remains[0].id+"/extract")
+			await click("accept")
+		await click("next")
+		if u.reward.modal=="skip":
+			await click("finish")
+		if i%2==0:
+			var step := floori(i/2.0)
+			await _map_step(branch[step-1],step)
+		await click("page/city")
+		if i==1:
+			await click("upgrade/barrack_0")
+			await click("page/forge")
+			await click("select/s1")
+			await click("select/"+card)
+			await click("fuse")
+			await click("lane/0")
+		elif i<=3:
+			await click("plot/%d"%(i-1))
+			await click("build/barrack")
+			await click("page/forge")
+			await click("camp/%d"%i)
+			await click("assign/"+card)
+			if i==2:
+				await click("lane/0")
+				await click("lane/2")
+		else:
+			await click("upgrade/barrack_%d"%((i-3)%4))
+		await click("page/scout")
+	var report: Dictionary = u.run.d.report
+	var expected := ["n0"]+branch
+	check(report.stages_cleared=="4/4" and report.route==expected and report.waves.size()==8,"whole route")
+	check(u.profile.d.runs.size()==1 and u.profile.d.runs[0].route==expected,"single chapter record")
+	await shot("v08-recap-route")
+	for i in 8:
+		await click("wave/%d"%i)
+		await click("close")
+	await click("home")
+	await click("monument")
+	await shot("v08-monument-route")
+	await click("recap")
+	var old: String = u.run.d.run_id
+	await click("retry")
+	check(u.run.d.chapter_id=="fog_valley" and u.run.d.run_id!=old and u.run.d.run_seed==1214,"chapter retry")
+	await click("menu")
+	await click("home")
+	await click("monument")
+	await click("replay/0")
+	await click("new")
+	check(u.run.d.chapter_id=="fog_valley" and u.run.d.run_seed==1214 and
+		u.run.d.visited_nodes==["n0"] and u.profile.d.runs.size()==1,"chapter replay from monument")
+	# Seven drafts and multiple revivals can exceed the old two-row picker.
+	for i in 15:
+		var key := "extra%d"%i
+		u.prep.cards[key] = Units.card(key,"wolf")
+	await click("camp/1")
+	await click("picker/14")
+	check("assign/extra14" in u.regions and not u.regions.has("assign/s1"),"late expedition picker")
+	await click("picker/0")
+	await click("close")
 
 
 func protect_saves() -> void:

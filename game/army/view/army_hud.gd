@@ -365,12 +365,12 @@ func _top(u, v: Dictionary, w: float) -> void:
 	u.draw_rect(Rect2(0,70,w,4),Color("423329"))
 	Ink.line(u, Vector2(0,70),Vector2(w,70),BRONZE,1.5)
 	var secs := floori(v.tick * C.STEP)
-	u.label(v.wave.name if v.window_open else "尾段清场", 76, 20, 19, RIM, true)
-	u.label("第%d波  %02d:%02d" % [v.wave.wave_index, floori(secs / 60.0), secs % 60], 76, 48)
-	_bar(u, 156, 171, "城门", v.city.gate_hp, C.GATE_HP, FLAME)
+	u.label(u.wave_position(v.wave), 129, 20, 18, RIM, true)
+	u.label("%s   %02d:%02d" % [v.wave.name if v.window_open else "尾段清场",floori(secs/60.0),secs%60],129,48)
+	_bar(u, 263, 148, "城门", v.city.gate_hp, C.GATE_HP, FLAME)
 	_bar(u, w - 455, 167, "要塞" if v.wave.wave_type=="timed_siege" else "敌大营", v.camp_hp, v.wave.camp_hp, CRIMSON)
 	var skull := Vector2(w - 492,36)
-	_coin(u, Vector2(363,23), v.city.gold)
+	_coin(u, Vector2(444,23), v.city.gold)
 	u.glow(skull, 86, Color(CRIMSON,0.36))
 	Ink.circle(u, skull,25,BLACK)
 	Ink.arc(u, skull,25,0,TAU,36,BRONZE,2,true)
@@ -391,15 +391,15 @@ func _top(u, v: Dictionary, w: float) -> void:
 		if boss:
 			var warning: bool = boss.slam_tick-v.tick<=C.SLAM_WARNING
 			var tint := CRIMSON.lightened(0.34+sin(v.tick)*0.27) if warning else Color("c23348")
-			_bar(u,w/2-216,312,"无冕骨王",boss.hp,boss.initial_max_hp,tint)
+			_bar(u,w/2-161,265,"无冕骨王",boss.hp,boss.initial_max_hp,tint)
 			if warning:
-				u.label("重击",w/2-64,21,18,tint)
+				u.label("重击",w/2-43,21,18,tint)
 		else:
 			for row in v.wave.plan:
 				if row.kind=="boss_monarch":
-					u.label("骨王 %ds 降临 · "%ceili((row.due_tick-v.tick)*C.STEP)+u.LANES[row.lane],w/2-49,36,25,u.RED,true)
+					u.label("骨王 %ds 降临 · "%ceili((row.due_tick-v.tick)*C.STEP)+u.LANES[row.lane],w/2-28,36,24,u.RED,true)
 	else:
-		_fronts(u, v, 425, skull.x - 37)
+		_fronts(u, v, 509, skull.x - 37)
 	for i in 4:
 		var key: String = ["speed","pause","mute","help"][i]
 		var r := Rect2(w - 257 + i * 63, 10, 56, 51)
@@ -671,7 +671,7 @@ func _legend(u) -> void:
 				_mark(u, p + Vector2(17, 0), Battle.HOLD, CYAN, 0.78)
 		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
 		u.label(rows[i][1], x - 165, p.y, 18, u.CREAM, false, true)
-	u.label("第4波   75秒破要塞      第5波   斩杀骨王，红闪预警重击", x, 491, 19, u.RED)
+	u.label("攻城须限时破垒   ·   斩王须击杀骨王，红闪预警重击", x, 491, 19, u.RED)
 	u.label("菱形为增援费，蓝条为自动出兵进度",x,519,18,u.MUTED)
 	u.label("左划入城（0.25× 可建/升/调产）· 右划或点告警回防",x,550,18,u.ICE)
 	for i in 4:

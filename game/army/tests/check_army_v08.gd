@@ -356,6 +356,11 @@ func _route(route: Array) -> void:
 	p = _profile_copy(p)
 	var frozen := p.d.duplicate(true)
 	var again := p.settle_campaign(c.d)
+	check(p.chapter_clears(FOG)==1,"chapter victories persist exactly once")
+	var archived := Profile.new()
+	archived.d = p.d.duplicate(true)
+	archived.d.runs.clear()
+	check(archived.chapter_clears(FOG)==1,"clears survive monument eviction")
 	check(again.already_settled and again.record == record and not p.sync_campaign_progress(c.d).changed and p.d == frozen,
 		"settlement idempotent after cold start")
 	wins += 1

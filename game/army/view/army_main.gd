@@ -8,6 +8,8 @@ const Store = preload("res://army/sim/army_store.gd")
 const Profile = preload("res://army/sim/army_profile.gd")
 const Hub = preload("res://army/view/army_hub_ui.gd")
 const Starters = preload("res://army/data/starters.gd")
+const WorldUI = preload("res://army/view/army_world_ui.gd")
+const MapUI = preload("res://army/view/army_map_ui.gd")
 const PrepUI = preload("res://army/view/army_prep_ui.gd")
 const BattleCity = preload("res://army/view/army_battle_city_ui.gd")
 const Hud = preload("res://army/view/army_hud.gd")
@@ -35,6 +37,10 @@ const LANES := ["上路", "下路"]
 const BATTLE := Campaign.BATTLE
 const PREP := Campaign.PREP
 const HUB := "HUB"
+const WORLD := "WORLD"
+var world: WorldUI
+var route := MapUI.new()
+var migration_left := 0.0
 var profile := Profile.new()
 var profile_slot := "profile"
 var hub := Hub.new()
@@ -49,9 +55,9 @@ var battle: Battle:
 var prep: Dictionary:
 	get: return run.d.city
 var phase: String:
-	get: return HUB if in_hub else run.d.phase
+	get: return WORLD if world else (HUB if in_hub else run.d.phase)
 var unfinished: bool:
-	get: return has_run and run.d.phase in [PREP, BATTLE, Campaign.REWARD]
+	get: return has_run and run.d.phase in [PREP, BATTLE, Campaign.REWARD, Campaign.MAP]
 var confirm_reset := false
 var reward := RewardUI.new()
 var styles := {}
@@ -130,6 +136,10 @@ func _trace(action: String) -> void:
 				run.d.run_seed, run.d.starter_id, run.d.wave_index, prep.gate_hp, prep.gold, prep.mana,
 				prep.barracks.map(func(b): return b.card_id), prep.cards.size(), prep.materials.size(),
 				profile.d.creations.size(), profile.d.stats.total_runs, profile.d.medals, profile.d.unlocked_starters])
+			if run.d.mode == Campaign.CHAPTER:
+				print("ARMY_ROUTE phase=%s visited=%s step=%s next=%s plots=%s migration=%s" % [
+					run.d.phase, run.d.visited_nodes, run.d.wave.stage_wave_key, run.available_next_nodes(),
+					prep.plots, run.d.last_migration])
 			if run.d.phase == Campaign.REWARD:
 				print("ARMY_DRAFT choices=%s remains=%d picked=%s" % [
 					run.d.reward.choices, run.d.reward.remains.size(), run.d.reward.picked])
@@ -179,6 +189,20 @@ func checkpoint() -> bool:
 	return not sync_pending
 
 
+func wave_position(wave: Dictionary) -> String:
+	if wave.get("node_id","classic") == "classic":
+		return "第 %d/%d 波" % [wave.wave_index, Campaign.Waves.NAMES.size()]
+	return "第 %d/%d 关 · %s · 波 %d/%d" % [
+		wave.stage_index, wave.total_stages, wave.node_name, wave.stage_wave, wave.stage_waves]
+
+
+func route_text(record: Dictionary) -> String:
+	var names := PackedStringArray()
+	for id in record.route:
+		names.append(Campaign.Chapters.FOG_NODES[id].name)
+	return " → ".join(names)
+
+
 func _depart(record := {}) -> void:
 	if archive_error:
 		tell(archive_error)
@@ -186,9 +210,15 @@ func _depart(record := {}) -> void:
 	if sync_pending and not checkpoint():
 		return
 	if record:
-		run.start(record.seed, record.starter_id)
-	else:
-		run.start(Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter)
+		if not run.start(record.seed, record.starter_id, record.chapter_id):
+			return
+	elif world == null:
+		world = WorldUI.new()
+		return
+	elif not world.can_depart(self, world.selected) or not run.start(
+			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley"):
+		return
+	world = null
 	in_hub = false
 	has_run = true
 	hub = Hub.new()
@@ -200,6 +230,7 @@ func _home() -> void:
 		return
 	workshop.modal = ""
 	reward.modal = ""
+	route.menu = false
 	city.close()
 	hub = Hub.new()
 	in_hub = true
@@ -209,6 +240,9 @@ func _home() -> void:
 func transition() -> void:
 	_cancel_press()
 	city.close()
+	route = MapUI.new()
+	migration_left = 0
+	recycle_time = 0
 	if phase == BATTLE:
 		stage.set_camera_x(_limit(false))
 	elif bound_battle:
@@ -223,7 +257,7 @@ func transition() -> void:
 	if phase == BATTLE:
 		next_sample_ms = Time.get_ticks_msec() + 1000
 		sound.play("start")
-	elif phase != PREP:
+	elif phase in [Campaign.REWARD, Campaign.CAMPAIGN_WIN, Campaign.CAMPAIGN_LOSS]:
 		var won := phase != Campaign.CAMPAIGN_LOSS
 		recycle_time = RECYCLE_SECONDS if won else 0.0
 		sound.play("win" if won else "lose")
@@ -294,6 +328,15 @@ func back() -> void:
 	if confirm_reset:
 		confirm_reset = false
 		replay = {}
+	elif world:
+		world = null
+	elif migration_left > 0:
+		migration_left = 0
+	elif phase == Campaign.MAP:
+		if route.menu:
+			route.menu = false
+		else:
+			_home()
 	elif in_hub:
 		if not hub.back():
 			get_tree().quit()
@@ -340,6 +383,16 @@ func _process(delta: float) -> void:
 		message_time -= delta
 		if message_time <= 0:
 			queue_redraw()
+	if migration_left > 0:
+		migration_left = maxf(0, migration_left - delta)
+		if migration_left == 0:
+			_cancel_press()
+			regions.clear()
+		queue_redraw()
+		return
+	if phase == Campaign.MAP and not route.menu and not confirm_reset:
+		route.pulse += delta
+		queue_redraw()
 	if phase != BATTLE:
 		return
 	if is_in_city():
@@ -489,12 +542,44 @@ func _input(e: InputEvent) -> void:
 		queue_redraw()
 
 
+func _choose_route(action: String) -> void:
+	if action == "menu":
+		route.menu = true
+	elif action == "close":
+		route.menu = false
+	elif action.begins_with("node/"):
+		route.select(self, action.get_slice("/",1))
+	elif action == "migrate" and route.preview:
+		if sync_pending and not checkpoint():
+			return
+		var choice := run.choose_node(route.preview.node.id)
+		if choice.ok:
+			# transition journals the new PREP before the skippable visual.
+			transition()
+			migration_left = MapUI.SECONDS
+			sound.play("start")
+		else:
+			tell(choice.reason)
+
+
 func activate(action: String, pos: Vector2) -> void:
 	if regions.is_empty():
 		return
 	if action != "ground":
 		sound.play("click")
-	if recycle_time > 0:
+	if action == "save_again":
+		if checkpoint():
+			message_time = 0
+	elif migration_left > 0:
+		migration_left = 0
+	elif world:
+		if action == "embark":
+			_depart()
+		elif action == "close":
+			world = null
+		elif action.begins_with("chapter/"):
+			world.selected = action.get_slice("/",1)
+	elif recycle_time > 0:
 		recycle_time = 0
 	elif confirm_reset:
 		if action == "new":
@@ -510,7 +595,7 @@ func activate(action: String, pos: Vector2) -> void:
 	elif action in ["again","depart"]:
 		_depart()
 	elif action == "retry":
-		_depart({"seed":run.d.run_seed, "starter_id":run.d.starter_id})
+		_depart({"seed":run.d.run_seed, "starter_id":run.d.starter_id, "chapter_id":run.d.chapter_id})
 	elif action.begins_with("replay/"):
 		var record: Dictionary = profile.d.runs[int(action.get_slice("/",1))]
 		if unfinished:
@@ -532,6 +617,8 @@ func activate(action: String, pos: Vector2) -> void:
 					tell("静音设置未保存")
 	elif in_hub:
 		hub.act(self, action)
+	elif phase == Campaign.MAP:
+		_choose_route(action)
 	elif phase == PREP:
 		if action == "start" and prep.barracks.all(func(b): return b.card_id == ""):
 			workshop.modal = "empty"
@@ -552,7 +639,7 @@ func activate(action: String, pos: Vector2) -> void:
 		if changed or battle.paused:
 			save_run()
 	elif reward.act(self, action):
-		if phase == PREP:
+		if phase in [PREP, Campaign.MAP]:
 			transition()
 		else:
 			checkpoint()
@@ -574,17 +661,27 @@ func _draw() -> void:
 		label("灵魂回收 · 入账 %d 灵" % view.summary.recycle.received, width / 2 - 75, 653, 22, ICE, true)
 		button("skip", Rect2(width / 2 + 70, 630, 135, 46), "继续")
 		return
-	if not in_hub and phase != BATTLE:
+	if not in_hub and phase not in [BATTLE, WORLD, Campaign.MAP] and migration_left <= 0:
 		draw_texture_rect(VALLEY, Rect2(0, 0, width, 720), false)
 		draw_rect(Rect2(0, 0, width, 720), Color("060c1abc"))
-	if in_hub:
+	if world:
+		world.draw(self)
+	elif migration_left > 0:
+		route.migration(self, 1.0 - migration_left / MapUI.SECONDS)
+	elif in_hub:
 		hub.draw(self)
+	elif phase == Campaign.MAP:
+		route.draw(self)
 	elif phase == PREP:
 		workshop.draw(self)
 	elif phase == BATTLE:
 		hud.draw(self)
 	else:
 		reward.draw(self)
+	if sync_pending and (phase == Campaign.MAP or (phase == PREP and run.d.last_migration)) and not archive_error:
+		dialog(448, 214)
+		label("远征进度未保存",width/2,321,24,RED,true)
+		button("save_again",Rect2(width/2-126,375,252,58),"重试保存","gold",22)
 	if confirm_reset:
 		dialog(590, 266)
 		label("重开将覆盖本局进度", width/2, 297, 28, RED, true)

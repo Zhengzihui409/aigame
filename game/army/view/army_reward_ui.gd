@@ -154,7 +154,8 @@ func draw(u) -> void:
 
 func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 	u.draw_rect(Rect2(0,0,u.width,100),Color("080f1bf2"))
-	u.label("第%d波 · "%h.wave_index+RESULTS[h.result],x-462,50,29,u.GOLD,true)
+	u.label(u.wave_position(h),x-469,26,20,u.CREAM,true)
+	u.label(RESULTS[h.result],x-469,66,27,u.GOLD,true)
 	u.label("+%d金"%h.gold_income,x-237,50,25,u.GOLD)
 	u.button("ledger",Rect2(x-157,23,157,54),"回灵 +%d  ?"%h.recycle.received,"ice",20)
 	u.label("门伤 %d    首损 %s    击杀 %d"%[h.gate_damage_by_lane[0]+h.gate_damage_by_lane[1],_first(h),h.kills],x+243,49,20)
@@ -198,38 +199,44 @@ func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 		u.button("claim",Rect2(x-406,598,453,65),"免费招募","gold" if selected else "off",23)
 	else:
 		u.label("已跳过" if r.picked=="skip" else "获得 "+Units.DEFS[r.picked].name,x-261,630,24,u.ICE,true)
-	u.button("next",Rect2(x+106,598,504,65),"下一波整备","green" if r.picked and not r.remains else "",23)
+	var junction: bool = u.run.d.mode == Campaign.CHAPTER and h.stage_wave == h.stage_waves
+	u.button("next",Rect2(x+106,598,504,65),"选择路线" if junction else "下一波整备","green" if r.picked and not r.remains else "",23)
 
 
 func _recap(u,x: float,d: Dictionary) -> void:
 	var won: bool = d.phase == Campaign.CAMPAIGN_WIN
 	var tint: Color = u.GOLD if won else u.RED
-	u.sigil(Vector2(x-129,66),44,tint)
-	u.hud._mark(u,Vector2(x-129,66),"HOLD" if won else "skull",tint,1.48)
-	u.label("雾谷通关" if won else RESULTS[d.waves.back().result],x+32,62,42,tint,true)
-	u.label("通关 %d / 5      耗时 %.1fs      击杀 %d      城门 %d / %d"%[d.waves.size()-int(not won),d.total_ticks*C.STEP,d.kills,d.city.gate_hp,C.GATE_HP],x,139,22)
-	u.panel(Rect2(x-607,177,702,289),u.PANEL,u.EDGE,true)
-	u.label("战线",x-526,214,21,u.GOLD,true)
-	u.label("首损",x-348,214,19,u.MUTED)
-	u.label("门伤   上 / 下",x-192,214,19,u.MUTED)
-	u.label("首要威胁",x-23,214,19,u.MUTED)
+	var chapter: bool = d.mode == Campaign.CHAPTER
+	u.sigil(Vector2(x-548,67),39,tint)
+	u.hud._mark(u,Vector2(x-548,67),"HOLD" if won else "skull",tint,1.25)
+	u.label("雾谷通关" if won else RESULTS[d.waves.back().result],x-383,63,39,tint,true)
+	var progress: String = d.stages_cleared+(" 关" if chapter else " 波")
+	u.label("通过 %s     耗时 %.1fs     击杀 %d     城门 %d / %d"%[progress,d.total_ticks*C.STEP,d.kills,d.city.gate_hp,C.GATE_HP],x+161,44 if chapter else 63,22)
+	if chapter:
+		u.label(u.route_text(d),x+161,91,23,u.GOLD,true)
+	u.panel(Rect2(x-607,132,702,365),u.PANEL,u.EDGE,true)
+	u.label("战线",x-526,159,21,u.GOLD,true)
+	u.label("首损",x-348,159,19,u.MUTED)
+	u.label("门伤   上 / 下",x-192,159,19,u.MUTED)
+	u.label("首要威胁",x-23,159,19,u.MUTED)
 	for i in d.waves.size():
 		var r: Dictionary = d.waves[i]
-		var y: float = 254+i*44
+		var y: float = 196+i*39
 		var a: Dictionary = r.gate_damage_by_kind
 		var top := ""
 		for k in a:
 			if a[k]>a.get(top,0):
 				top = k
-		u.regions["wave/%d"%i] = Rect2(x-589,y-20,661,41)
-		u.label("%d   %s"%[i+1,r.name],x-514,y,19,u.CREAM,true)
+		u.regions["wave/%d"%i] = Rect2(x-589,y-19,661,39)
+		var number: String = "%d-%d"%[r.stage_index,r.stage_wave] if chapter else str(i+1)
+		u.label("%s   %s"%[number,r.name],x-514,y,19,u.CREAM,true)
 		u.label(_first(r),x-348,y,18,u.MUTED)
 		u.label("%d / %d"%r.gate_damage_by_lane,x-192,y,19,u.RED if top else u.MUTED)
 		u.label("%s %d"%[Units.DEFS[top].name,a[top]] if top else "无",x-23,y,18,u.RED if top else u.MUTED)
-	u.panel(Rect2(x+113,177,494,289),u.PANEL,u.EDGE,true)
+	u.panel(Rect2(x+113,132,494,365),u.PANEL,u.EDGE,true)
 	for i in 2:
 		var key: String = ["organ_triggers","organ_amounts"][i]
-		u.button("rank/"+key,Rect2(x+139+i*226,195,216,43),["触发次数","收益点数"][i],"ice" if rank_by==key else "")
+		u.button("rank/"+key,Rect2(x+139+i*226,153,216,43),["触发次数","收益点数"][i],"ice" if rank_by==key else "")
 	var stats: Dictionary = d[rank_by]
 	var ids := stats.keys()
 	ids.sort_custom(func(a,b): return stats[a]>stats[b])
@@ -238,7 +245,7 @@ func _recap(u,x: float,d: Dictionary) -> void:
 	for i in ids.size():
 		var id: String = ids[i]
 		var cx: float = x+145+floori(i/5.0)*226
-		var y: float = 268+(i%5)*40
+		var y: float = 232+(i%5)*54
 		u._draw_organ_badge(u,id,Rect2(cx,y-17,34,34))
 		u.label(Organs.DEFS[id].name,cx+88,y)
 		u.label(str(stats[id]),cx+173,y,19,u.ICE)
@@ -247,8 +254,8 @@ func _recap(u,x: float,d: Dictionary) -> void:
 		var c: Dictionary = d.lineup[i].card
 		var cx: float = x+step*(i-(d.lineup.size()-1)*0.5)
 		if c:
-			u.face(c,cx-77,535,83)
-			u.label(c.name,cx+44,511,19,u.CREAM,true)
+			u.face(c,cx-77,546,73)
+			u.label(c.name,cx+44,519,19,u.CREAM,true)
 			for j in c.organs.size():
 				u._draw_organ_badge(u,c.organs[j],Rect2(cx-23+(j%5)*28,532+floori(j/5.0)*29,28,28))
 		else:

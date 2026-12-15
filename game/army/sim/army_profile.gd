@@ -197,6 +197,18 @@ static func _summary(run: Dictionary, record: Dictionary, already_settled: bool)
 	return receipt
 
 
+func chapter_clears(id: String) -> int:
+	# Schema 1 predates chapters. Only the monument is capped at thirty runs.
+	var counts = d.stats.get("chapter_wins",{})
+	if counts is Dictionary and counts.get(id) is int:
+		return counts[id]
+	var total := 0
+	for record in d.runs:
+		if record.get("chapter_id","")==id and record.outcome=="win":
+			total += 1
+	return total
+
+
 func settle_campaign(run_data: Dictionary) -> Dictionary:
 	var id: String = run_data.get("run_id", "")
 	if id.is_empty() or run_data.get("phase") not in [Campaign.CAMPAIGN_WIN, Campaign.CAMPAIGN_LOSS]:
@@ -219,6 +231,10 @@ func settle_campaign(run_data: Dictionary) -> Dictionary:
 	var stats: Dictionary = d.stats
 	stats.total_runs += 1
 	stats.wins += int(record.outcome == "win")
+	if record.mode == Campaign.CHAPTER and record.outcome == "win":
+		if not stats.get("chapter_wins") is Dictionary:
+			stats.chapter_wins = {}
+		stats.chapter_wins[record.chapter_id] = chapter_clears(record.chapter_id) + 1
 	stats.losses += int(record.outcome == "loss")
 	stats.best_wave = maxi(stats.best_wave, record.waves_cleared)
 	stats.total_kills += record.kills

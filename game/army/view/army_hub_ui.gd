@@ -208,7 +208,12 @@ func _gate(u,x: float) -> void:
 	u.hud._plate(u,Rect2(x-110,405,220,47),Color("251918"),u.GOLD,18)
 	u.label("远 征 之 门",x,428,22,u.GOLD,true)
 	if active:
-		u.label("第 %d / 5 波   ·   "%d.wave_index+s.name,x,470,20,u.CREAM,true)
+		var location: String = u.wave_position(d.wave)
+		if d.phase == u.Campaign.MAP:
+			location = "%s · 已完成 %d/%d 关 · 选路" % [d.wave.node_name,d.stage_index,d.wave.total_stages]
+		elif d.mode == u.Campaign.CLASSIC:
+			location += "  ·  "+s.name
+		u.label(location,x,470,20,u.CREAM,true)
 		u.label("城门 %d    %d 金    %d 灵"%[u.prep.gate_hp,u.prep.gold,u.prep.mana],x,499,18,u.ICE)
 		u.button("restart",Rect2(x-118,602,236,52),"开始新局","",20)
 	else:
@@ -221,7 +226,7 @@ func _gate(u,x: float) -> void:
 	u.glow(r.get_center(),238,Color("ffbe4a4d"))
 	for side in [-1,1]:
 		u.hud._gem(u,Vector2(x+side*132,544),8,u.GOLD)
-	u.label("继续征程" if active else "出征雾谷",x,543,27,u.CREAM,true)
+	u.label("继续征程" if active else "出征",x,543,27,u.CREAM,true)
 	if u.archive_error:
 		u.regions.erase(key)
 		u.regions.erase("restart")
@@ -334,7 +339,7 @@ func _info(u,x: float,c: Dictionary) -> void:
 func _monument(u,x: float) -> void:
 	var d: Dictionary = u.profile.d
 	u.label("纪 念 碑",x-497,72,29,u.GOLD,true)
-	u.label("胜 %d    败 %d    最远 %d / 5"%[d.stats.wins,d.stats.losses,d.stats.best_wave],x-214,74,20,u.CREAM)
+	u.label("胜 %d    败 %d    最远通过 %d 波"%[d.stats.wins,d.stats.losses,d.stats.best_wave],x-214,74,20,u.CREAM)
 	u.label("探索勋章    %d / 6"%d.medals.size(),x+330,73,23,u.GOLD,true)
 	_rule(u,x-203,111,368,BRASS)
 	_rule(u,x+383,111,192,BRASS)
@@ -354,14 +359,17 @@ func _monument(u,x: float) -> void:
 		u.hud._mark(u,medal,"HOLD" if won else "skull",tone,1.12)
 		u.label("胜" if won else "败",x-534,y+106,23,tone,true)
 		u.label(Starters.DEF[r.starter_id].name,x-412,y+32,20,u.CREAM,true)
-		u.label("通过 %d/5     %.1fs     击杀 %d     门血 %d"%[r.waves_cleared,r.total_ticks*C.STEP,r.kills,r.gate_hp],x-148,y+32,18,u.MUTED)
+		var progress: String = r.stages_cleared+(" 关" if r.route else " 波")
+		u.label("%s    %.1fs    击杀 %d    门血 %d"%[progress,r.total_ticks*C.STEP,r.kills,r.gate_hp],x-144,y+32,18,u.MUTED)
+		if r.route:
+			u.label(u.route_text(r),x-275,y+61,18,u.GOLD)
 		if not r.lineup:
 			u.label("空营",x-441,y+92,20,u.MUTED)
 		for j in r.lineup.size():
 			var card: Dictionary = r.lineup[j]
-			var p := Vector2(x-439+j*84,y+91)
+			var p := Vector2(x-439+j*76,y+104)
 			u.glow(p,95,Color(FROST,0.18))
-			Actors.draw_portrait(u,card.kind,card.organs,Rect2(p-Vector2(39,39),Vector2(78,78)))
+			Actors.draw_portrait(u,card.kind,card.organs,Rect2(p-Vector2(35,32),Vector2(70,64)))
 		u.label("种子 %d"%r.seed,x+39,y+72,18,u.MUTED)
 		u.button("replay/%d"%i,Rect2(x-65,y+91,209,43),"同种子再战","ice",19)
 		if u.has_run and not u.unfinished and r.run_id == u.run.d.run_id:
