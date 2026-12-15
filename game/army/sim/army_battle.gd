@@ -476,7 +476,10 @@ func _dispatch() -> void:
 	for row in d.wave.plan:
 		if row.actual_tick < 0 and not row.cancelled and row.due_tick <= d.tick:
 			row.actual_tick = d.tick
-			_batch(U.stats(row.kind), row.lane, C.BARRACKS_X, "enemy", row.count, row.id)
+			var enemy := U.stats(row.kind)
+			if row.kind == "enemy_spider" and d.wave.get("theme") == "spider_nest":
+				enemy.organs = ["web_silk","venom_sac"]
+			_batch(enemy, row.lane, C.BARRACKS_X, "enemy", row.count, row.id)
 
 
 func _suppress(lane: int) -> void:
@@ -562,7 +565,8 @@ func _effects(u: Dictionary, damage: Dictionary) -> void:
 	if u.poison_next == d.tick and d.tick <= u.poison_until:
 		u.poison_next += C.TICK_HZ
 		damage[u.uid] = damage.get(u.uid, 0) + C.POISON_DAMAGE
-		_trigger("venom_sac", C.POISON_DAMAGE)
+		if u.enemy: # 造物战报只统计我方施毒
+			_trigger("venom_sac", C.POISON_DAMAGE)
 		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":C.POISON_DAMAGE})
 	if not u.is_boss:
 		return
@@ -590,7 +594,8 @@ func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
 	if "web_silk" in u.organs and not u.web_used:
 		var web: Dictionary = O.DEFS.web_silk
 		u.web_used = true
-		_trigger("web_silk")
+		if not u.enemy:
+			_trigger("web_silk")
 		target.root_until = maxi(target.root_until, d.tick + web.root)
 		target.slow_until = target.root_until + web.slow
 		_emit("web_root", {"uid": u.uid, "target": target.uid, "until": target.root_until})

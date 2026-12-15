@@ -30,6 +30,7 @@ const GUARD_RADIUS := 175.0 # 像素，驻守迎敌距离
 const MELEE := 32.0 # 像素，贴身距离
 const SUPPRESS_LIMIT := 12 * TICK_HZ # 步/路
 const GATE_HP := 800 # 点
+const MIGRATION_REPAIR_RATIO := 0.30 # 迁城免费修复已损门血的比例，向上取整
 const CAMP_HP := 1100 # 点
 const POST_HP := 160 # 点，摧毁守备后通过
 const MANA_CAP := 60 # 点

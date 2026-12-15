@@ -116,7 +116,9 @@ func record_creation(card_resolved: Dictionary, run_id: String, run_seed: int, w
 
 func _sync_enemies(meta: Dictionary, progress: Dictionary) -> void:
 	for wave in meta.seen_waves:
-		if wave in progress.seen_waves:
+		# V0.7 的整数游标只与经典波号等价，不能吞掉新章节同号的第一波。
+		var key: String = "classic:%d" % wave if wave is int else wave
+		if key in progress.seen_waves or (key.begins_with("classic:") and key.get_slice(":", 1).to_int() in progress.seen_waves):
 			continue
 		var counts: Dictionary = meta.enemy_waves[wave]
 		for kind in counts.seen:
@@ -126,7 +128,7 @@ func _sync_enemies(meta: Dictionary, progress: Dictionary) -> void:
 			var enemy: Dictionary = d.discoveries.enemies[kind]
 			enemy.seen += counts.seen[kind]
 			enemy.kills += counts.kills.get(kind, 0)
-		progress.seen_waves.append(wave)
+		progress.seen_waves.append(key)
 
 
 func _unlock(receipt: Dictionary, condition: String) -> void:
@@ -176,6 +178,7 @@ static func _record(run: Dictionary, receipt: Dictionary) -> Dictionary:
 		"outcome":"win" if win else "loss", "waves_cleared":run.history.size() - int(not win),
 		"total_ticks":run.report.total_ticks, "kills":run.report.kills, "gate_hp":run.city.gate_hp,
 		"lineup":[]}
+	record.merge(Campaign.route_summary(run))
 	for row in run.report.lineup:
 		if not row.card.is_empty():
 			record.lineup.append({"lane":row.lane, "kind":row.card.kind, "name":row.card.name,
@@ -268,4 +271,9 @@ func load_profile(slot := "profile") -> Dictionary:
 	var result := Storage.load_profile(slot, initial_data())
 	if result.ok:
 		d = result.data
+		# 历史战绩没有路线。补齐展示字段，不推断新解锁或追回旧收益。
+		for record in d.runs:
+			if not record.has("mode"):
+				record.merge({"mode":Campaign.CLASSIC, "chapter_id":"", "route":[],
+					"stages_cleared":"%d/%d" % [record.waves_cleared, Campaign.Waves.NAMES.size()]})
 	return result

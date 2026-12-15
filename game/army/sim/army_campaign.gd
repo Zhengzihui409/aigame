@@ -5,12 +5,16 @@ const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Starters = preload("res://army/data/starters.gd")
 const Waves = preload("res://army/data/waves.gd")
+const Chapters = preload("res://army/data/chapters.gd")
 const City = preload("res://army/sim/army_city.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const PREP := "PREP"
 const BATTLE := "BATTLE"
 const REWARD := "REWARD"
+const MAP := "MAP"
+const CLASSIC := "classic_5"
+const CHAPTER := "chapter"
 const CAMPAIGN_WIN := "CAMPAIGN_WIN"
 const CAMPAIGN_LOSS := "CAMPAIGN_LOSS"
 const VERSION := 2
@@ -28,8 +32,12 @@ static func pick_random_seed(exclude_seed: int = -1) -> int:
 	return value
 
 
-func _init(run_seed: int = C.DEFAULT_SEED, starter_id := "default") -> void:
-	start(run_seed, starter_id)
+func _init(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "") -> void:
+	start(run_seed, starter_id, chapter_id)
+
+
+static func start_chapter(chapter_id: String, run_seed: int = C.DEFAULT_SEED, starter_id := "default") -> RefCounted:
+	return new(run_seed, starter_id, chapter_id) if Chapters.playable(chapter_id) else null
 
 
 static func _empty_log() -> Dictionary:
@@ -37,7 +45,22 @@ static func _empty_log() -> Dictionary:
 		"archer_fused_cleared":false, "in_battle_built_barrack":false, "profile_receipt":{}}
 
 
-func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default") -> void:
+static func _wave_for(state: Dictionary) -> Dictionary:
+	if state.mode == CHAPTER:
+		return Waves.chapter_wave(state.chapter_id, state.current_node, state.stage_wave, state.run_seed)
+	var wave := Waves.fog_wave(state.wave_index, state.run_seed)
+	wave.merge(Waves.stage_info("classic", state.wave_index))
+	return wave
+
+
+static func _classic_position(wave_index: int) -> Dictionary:
+	return {"mode":CLASSIC, "chapter_id":"", "chapter_map":{}, "current_node":"classic",
+		"visited_nodes":[], "stage_index":1, "stage_wave":wave_index, "last_migration":{}}
+
+
+func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "") -> bool:
+	if chapter_id != "" and not Chapters.playable(chapter_id):
+		return false
 	battle = null
 	if not Starters.DEF.has(starter_id):
 		starter_id = "default"
@@ -45,8 +68,17 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default") -> void:
 	var run_id := "r_" + Crypto.new().generate_random_bytes(16).hex_encode()
 	d = {"schema_version":VERSION, "phase":PREP, "run_seed":run_seed, "wave_index":1,
 		"run_id":run_id, "starter_id":starter_id, "meta_log":_empty_log(),
-		"wave":Waves.fog_wave(1, run_seed), "city":City.initial_state(starter_id), "reward":{},
+		"city":City.initial_state(starter_id), "reward":{},
 		"history":[], "report":{}}
+	if chapter_id == "":
+		d.merge(_classic_position(1))
+	else:
+		var chapter_map := Chapters.generate_map(chapter_id, run_seed)
+		d.merge({"mode":CHAPTER, "chapter_id":chapter_id, "chapter_map":chapter_map,
+			"current_node":chapter_map.start_node, "visited_nodes":[chapter_map.start_node],
+			"stage_index":1, "stage_wave":1, "last_migration":{}})
+	d.wave = _wave_for(d)
+	return true
 
 
 func confirm_fusion(base_id: String, mat_id: String, discard_conflicts := false) -> Dictionary:
@@ -71,7 +103,7 @@ func record_forge_result(fuse_result: Dictionary) -> void:
 
 
 func start_battle() -> bool:
-	if d.phase != PREP:
+	if d.get("phase") != PREP:
 		return false
 	battle = Battle.new(d.city, d.wave)
 	d.city = battle.d.city
@@ -82,7 +114,10 @@ func start_battle() -> bool:
 # 各波各用途单独派生，不依赖全局随机状态和玩家处理遗骸的顺序。
 func _stream(domain: String) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([d.run_seed, d.wave_index, domain])
+	if d.mode == CHAPTER:
+		rng.seed = Chapters.wave_seed(d.run_seed, d.current_node, d.stage_wave, domain)
+	else:
+		rng.seed = hash([d.run_seed, d.wave_index, domain])
 	return rng
 
 
@@ -122,7 +157,8 @@ static func _add_counts(total: Dictionary, counts: Dictionary) -> void:
 
 
 static func _log_wave(meta: Dictionary, report: Dictionary, seen: Dictionary) -> void:
-	var wave: int = report.wave_index
+	# 经典战局保留 V0.7 整数索引。章节只按节点与关内波号记账。
+	var wave = report.wave_index if report.get("node_id", "classic") == "classic" else report.stage_wave_key
 	if wave in meta.seen_waves:
 		return
 	var kills := {}
@@ -167,6 +203,7 @@ func commit_battle_result() -> bool:
 	if d.phase != BATTLE or battle.d.result == "" or d.history.size() != d.wave_index - 1:
 		return false
 	var r := battle.battle_summary()
+	r.merge(Waves.stage_info(d.current_node, d.wave_index if d.mode == CLASSIC else d.stage_wave))
 	_record_battle(r)
 	d.city = battle.d.city.duplicate(true)
 	battle = null
@@ -178,8 +215,9 @@ func commit_battle_result() -> bool:
 		b.erase("cycle_ticks")
 	r.gold_income = 0
 	d.history.append(r)
-	if r.result in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT] or d.wave_index == Waves.NAMES.size():
-		d.phase = CAMPAIGN_LOSS if r.result in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT] else CAMPAIGN_WIN
+	var lost: bool = r.result in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT]
+	if lost or _last_wave(d):
+		d.phase = CAMPAIGN_LOSS if lost else CAMPAIGN_WIN
 		d.report = campaign_summary()
 	else:
 		r.gold_income = d.city.income
@@ -188,6 +226,12 @@ func commit_battle_result() -> bool:
 		d.phase = REWARD
 		d.city.phase = "reward"
 	return true
+
+
+static func _last_wave(state: Dictionary) -> bool:
+	if state.mode == CLASSIC:
+		return state.wave_index == Waves.NAMES.size()
+	return state.chapter_map.nodes[state.current_node].is_boss_node and state.stage_wave == state.wave.stage_waves
 
 
 func _add_card(kind: String) -> String:
@@ -255,18 +299,76 @@ func finish_reward(skip_remaining := false) -> bool:
 			confirm_remains(item.id, "abandon")
 	if d.reward.picked == "" or not d.reward.remains.is_empty():
 		return false
+	d.history.back().reward_receipt = {"picked":d.reward.picked, "receipts":d.reward.receipts.duplicate(true)}
 	d.reward = {}
+	if d.mode == CHAPTER and d.stage_wave == d.wave.stage_waves:
+		d.phase = MAP
+		d.city.phase = "map"
+	else:
+		d.stage_wave += 1
+		_advance_wave()
+	return true
+
+
+func _advance_wave() -> void:
 	d.wave_index += 1
-	d.wave = Waves.fog_wave(d.wave_index, d.run_seed)
+	d.wave = _wave_for(d)
 	d.phase = PREP
 	d.city.phase = "prep"
-	return true
+
+
+func available_next_nodes() -> Array:
+	if d.get("phase") != MAP:
+		return []
+	return d.chapter_map.nodes[d.current_node].next.duplicate()
+
+
+static func _migration_repair(hp: int) -> int:
+	return ceili((C.GATE_HP - hp) * C.MIGRATION_REPAIR_RATIO)
+
+
+func preview_node(node_id: String) -> Dictionary:
+	if node_id not in available_next_nodes():
+		return {"ok":false, "reason":"关卡不可达"}
+	var city: Dictionary = d.city
+	var repair := _migration_repair(city.gate_hp)
+	var migration := {"from_node":d.current_node, "to_node":node_id, "gate_before":city.gate_hp,
+		"repair":repair, "gate_after":city.gate_hp + repair, "gold":city.gold, "mana":city.mana}
+	return {"ok":true, "reason":"", "node":d.chapter_map.nodes[node_id].duplicate(true), "migration":migration}
+
+
+func choose_node(node_id: String) -> Dictionary:
+	var choice := preview_node(node_id)
+	if not choice.ok:
+		return choice
+	# 原城随行，所有消费和回收在本关结清。迁城只改变门血和位置。
+	d.last_migration = choice.migration.duplicate()
+	d.city.gate_hp = d.last_migration.gate_after
+	d.current_node = node_id
+	d.visited_nodes.append(node_id)
+	d.stage_index += 1
+	d.stage_wave = 1
+	_advance_wave()
+	return choice
+
+
+static func route_summary(state: Dictionary) -> Dictionary:
+	var chapter: bool = state.get("mode", CLASSIC) == CHAPTER
+	var cleared := 0
+	for row in state.history:
+		if row.result.begins_with("VICTORY") and (not chapter or row.stage_wave == row.stage_waves):
+			cleared += 1
+	var total: int = state.chapter_map.total_stages if chapter else Waves.NAMES.size()
+	return {"chapter_id":state.get("chapter_id",""), "mode":state.get("mode", CLASSIC),
+		"route":state.get("visited_nodes", []).duplicate(),
+		"stages_cleared":"%d/%d" % [cleared, total]}
 
 
 func campaign_summary() -> Dictionary:
 	var summary := {"phase":d.phase, "run_seed":d.run_seed, "waves":d.history.duplicate(true),
 		"total_ticks":0, "kills":0, "organ_triggers":{}, "organ_amounts":{},
 		"city":d.city.duplicate(true), "lineup":[]}
+	summary.merge(route_summary(d))
 	for r in d.history:
 		summary.total_ticks += r.tick
 		summary.kills += r.kills
@@ -310,10 +412,6 @@ static func _valid_enemy_counts(counts: Variant) -> bool:
 
 
 static func _restore_meta(next: Dictionary) -> bool:
-	if not next.has("run_id"):
-		var tick: int = next.battle.battle.tick if next.phase == BATTLE else 0
-		var identity := [next.run_seed, next.phase, next.wave_index, tick, next.history, next.city]
-		next.run_id = "legacy_" + JSON.stringify(identity).sha256_text()
 	if not next.run_id is String or next.run_id.is_empty():
 		return false
 	if not Starters.DEF.has(next.get_or_add("starter_id", "default")):
@@ -346,11 +444,17 @@ static func _restore_meta(next: Dictionary) -> bool:
 		ids.append(card.id)
 	var seen := {}
 	var kills := {}
-	if meta.enemy_waves.size() != meta.seen_waves.size():
+	if meta.enemy_waves.size() != meta.seen_waves.size() or meta.seen_waves.size() != next.history.size():
 		return false
-	for wave in meta.seen_waves:
+	for i in meta.seen_waves.size():
+		var wave = meta.seen_waves[i]
+		if wave is int:
+			if next.mode != CLASSIC or wave != i + 1:
+				return false
+		elif not wave is String or wave != next.history[i].stage_wave_key:
+			return false
 		var counts = meta.enemy_waves.get(wave)
-		if not wave is int or wave < 1 or wave > next.wave_index or not counts is Dictionary \
+		if not counts is Dictionary \
 				or not _valid_enemy_counts(counts.get("seen")) or not _valid_enemy_counts(counts.get("kills")):
 			return false
 		for kind in counts.kills:
@@ -361,49 +465,175 @@ static func _restore_meta(next: Dictionary) -> bool:
 	return seen == meta.enemy_seen and kills == meta.enemy_kills
 
 
+# 先在副本上核对路线与阶段。读档不会经过领奖或迁城逻辑。
+static func _restore_position(state: Dictionary) -> bool:
+	if not state.get("mode", CLASSIC) is String:
+		return false
+	if state.get("mode", CLASSIC) == CLASSIC:
+		if state.wave_index > Waves.NAMES.size() or state.phase == MAP:
+			return false
+		var expected := _classic_position(state.wave_index)
+		if not state.has("mode"):
+			state.merge(expected)
+			state.wave.merge(Waves.stage_info("classic", state.wave_index))
+		for field in expected:
+			if state.get(field) != expected[field]:
+				return false
+	elif state.mode == CHAPTER:
+		if not state.has_all(["run_id","starter_id","meta_log","current_node","chapter_map"]) \
+				or not state.get("chapter_id") is String or not Chapters.playable(state.chapter_id) \
+				or not state.get("visited_nodes") is Array or not state.get("stage_index") is int \
+				or not state.get("stage_wave") is int or not state.get("last_migration") is Dictionary:
+			return false
+		var map := Chapters.generate_map(state.chapter_id, state.run_seed)
+		if not state.chapter_map is Dictionary or state.chapter_map != map or state.stage_index != state.visited_nodes.size() \
+				or state.stage_index < 1 or state.stage_index > map.total_stages \
+				or not state.current_node is String or not state.visited_nodes.back() is String \
+				or state.current_node != state.visited_nodes.back():
+			return false
+		var allowed := [map.start_node]
+		for id in state.visited_nodes:
+			if id not in allowed:
+				return false
+			allowed = map.nodes[id].next
+		if state.phase == MAP and (allowed.is_empty() or state.stage_wave != map.nodes[state.current_node].wave_count):
+			return false
+		var migration: Dictionary = state.last_migration
+		if state.stage_index == 1:
+			if not migration.is_empty():
+				return false
+		elif migration.get("from_node") != state.visited_nodes[-2] or migration.get("to_node") != state.current_node \
+				or not migration.get("gate_before") is int or migration.gate_before < 1 or migration.gate_before > C.GATE_HP \
+				or migration.get("repair") != _migration_repair(migration.gate_before) \
+				or migration.get("gate_after") != migration.gate_before + migration.repair \
+				or not migration.get("gold") is int or not migration.get("mana") is int:
+			return false
+	else:
+		return false
+	var wave := _wave_for(state)
+	if wave.is_empty() or state.wave != wave or wave.wave_index != state.wave_index:
+		return false
+	if state.phase == REWARD and _last_wave(state):
+		return false
+	return state.phase != CAMPAIGN_WIN or _last_wave(state)
+
+
+static func _restore_history(state: Dictionary, legacy: bool) -> bool:
+	for i in state.history.size():
+		var row = state.history[i]
+		if not row is Dictionary or not row.get("wave_index") is int or row.wave_index != i + 1 or not row.get("result") is String:
+			return false
+		var node := "classic"
+		var number: int = i + 1
+		if state.mode == CHAPTER:
+			node = state.visited_nodes[floori(float(i) / Chapters.WAVES_PER_STAGE)]
+			number = i % Chapters.WAVES_PER_STAGE + 1
+			var claimed: bool = i + 1 < state.wave_index or state.phase == MAP
+			if row.has("reward_receipt") != claimed:
+				return false
+		var info := Waves.stage_info(node, number)
+		if legacy:
+			row.merge(info)
+		for field in info:
+			if typeof(row.get(field)) != typeof(info[field]) or row[field] != info[field]:
+				return false
+		if state.phase == CAMPAIGN_LOSS and i + 1 == state.wave_index:
+			if row.result not in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT]:
+				return false
+		elif row.result not in [Battle.VICTORY_DEFEND, Battle.VICTORY_BREACH, Battle.VICTORY_BOSS, Battle.VICTORY_SIEGE]:
+			return false
+	if state.phase in [CAMPAIGN_WIN, CAMPAIGN_LOSS]:
+		if legacy:
+			state.report.waves = state.history.duplicate(true)
+			state.report.merge(route_summary(state))
+		if state.report.get("waves") != state.history:
+			return false
+		var summary := route_summary(state)
+		for field in summary:
+			if state.report.get(field) != summary[field]:
+				return false
+	return true
+
+
+static func _valid_reward(state: Dictionary) -> bool:
+	var reward: Dictionary = state.reward
+	if state.phase != REWARD:
+		return reward.is_empty()
+	if not reward.get("choices") is Array or reward.choices.size() != C.CHOICES \
+			or not reward.get("remains") is Array or not reward.get("receipts") is Array \
+			or (reward.get("picked") not in ["","skip"] and reward.get("picked") not in reward.choices):
+		return false
+	for kind in reward.choices:
+		if kind not in Units.PLAYABLE or reward.choices.count(kind) != 1:
+			return false
+	var used := []
+	for receipt in reward.receipts:
+		if not receipt is Dictionary or not receipt.get("id") is String or receipt.id in used:
+			return false
+		used.append(receipt.id)
+	for item in reward.remains:
+		if not City.valid_remains(item) or item.wave_index != state.wave_index or item.id in used:
+			return false
+		used.append(item.id)
+	return used.size() <= C.REMAINS_MAX
+
+
 func restore(data: Dictionary) -> bool:
 	if data.get("schema_version") != VERSION or not data.has_all(["phase","run_seed","wave_index",
 			"wave","city","reward","history","report"]):
 		return false
-	if data.phase not in [PREP, BATTLE, REWARD, CAMPAIGN_WIN, CAMPAIGN_LOSS]:
+	if data.phase not in [PREP, BATTLE, REWARD, MAP, CAMPAIGN_WIN, CAMPAIGN_LOSS]:
 		return false
-	if not data.wave_index is int or data.wave_index < 1 or data.wave_index > Waves.NAMES.size():
-		return false
-	if not data.run_seed is int or not data.wave is Dictionary or data.wave != Waves.fog_wave(data.wave_index, data.run_seed):
+	if not data.wave_index is int or data.wave_index < 1 or not data.run_seed is int or not data.wave is Dictionary:
 		return false
 	if not data.history is Array or data.history.size() != data.wave_index - int(data.phase in [PREP,BATTLE]):
 		return false
 	if not data.city is Dictionary or not City.valid(data.city):
 		return false
-	if data.phase == REWARD and data.wave_index == Waves.NAMES.size():
+	if data.phase != BATTLE and data.city.phase != {PREP:"prep", REWARD:"reward", MAP:"map"}.get(data.phase, "end"):
 		return false
-	if data.phase == CAMPAIGN_WIN and data.wave_index != Waves.NAMES.size():
+	if not data.reward is Dictionary or not data.report is Dictionary or not _valid_reward(data):
 		return false
-	if data.phase != BATTLE and data.city.phase != {PREP:"prep", REWARD:"reward"}.get(data.phase, "end"):
-		return false
-	if not data.reward is Dictionary or not data.report is Dictionary:
-		return false
-	if data.phase == REWARD and not data.reward.has_all(["choices","picked","remains","receipts"]):
-		return false
-	if data.phase == REWARD:
-		if not data.reward.remains is Array or not data.reward.choices is Array or data.reward.choices.size() != C.CHOICES:
-			return false
-		for item in data.reward.remains:
-			if not City.valid_remains(item):
-				return false
 	var next := data.duplicate(true)
+	if not _restore_position(next):
+		return false
 	City.normalize_slots(next.city)
 	var restored: Battle
 	if data.phase == BATTLE:
 		restored = Battle.new()
 		if not data.get("battle") is Dictionary or not restored.restore(data.battle):
 			return false
-		if restored.d.city != next.city or restored.d.wave.wave_index != data.wave_index:
+		if not data.has("mode"):
+			restored.d.wave.merge(Waves.stage_info("classic", data.wave_index))
+		if restored.d.city != next.city or not _matches_scout(restored.d.wave, next.wave):
 			return false
 		next.city = restored.d.city
-	if not _restore_meta(next):
+	if not next.has("run_id"):
+		# 用旧档原始战报计算身份，避免补充位置字段后旧局再次结算。
+		var tick: int = restored.d.tick if restored else 0
+		var identity := [next.run_seed, next.phase, next.wave_index, tick, next.history, next.city]
+		next.run_id = "legacy_" + JSON.stringify(identity).sha256_text()
+	if not _restore_history(next, not data.has("mode")) or not _restore_meta(next):
 		return false
 	d = next
 	d.erase("battle")
 	battle = restored
+	return true
+
+
+static func _matches_scout(active: Dictionary, scout: Dictionary) -> bool:
+	# 同一全章波号也可能来自不同岔路。只允许执行时间与取消状态偏离侦察表。
+	if active.plan.size() != scout.plan.size():
+		return false
+	for field in scout:
+		if field != "plan" and active.get(field) != scout[field]:
+			return false
+	for i in scout.plan.size():
+		var batch = active.plan[i]
+		if not batch is Dictionary or not batch.get("due_tick") is int or not batch.get("actual_tick") is int \
+				or not batch.get("cancelled") is bool:
+			return false
+		for field in ["id","kind","lane","count","plan_tick"]:
+			if batch.get(field) != scout.plan[i][field]:
+				return false
 	return true
