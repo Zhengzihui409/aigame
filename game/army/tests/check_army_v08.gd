@@ -10,6 +10,7 @@ const Campaign = preload("res://army/sim/army_campaign.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const Profile = preload("res://army/sim/army_profile.gd")
 const Store = preload("res://army/sim/army_store.gd")
+const Legacy = preload("res://army/tests/v08_fixture.gd")
 const FOG := "fog_valley"
 const SEED := 1214
 const A := ["n0","n1a","n2a","n3"]
@@ -199,7 +200,8 @@ func _migrate(c: Campaign, target: String) -> Campaign:
 
 
 func _migration() -> void:
-	var c: Campaign = Campaign.start_chapter(FOG, SEED)
+	var c := Campaign.new()
+	check(c.restore(Legacy.chapter(SEED)), "V0.8 fixed migration fixture")
 	check(City.confirm_build(c.d.city, 0, "mine").ok and City.confirm_build(c.d.city, 2, "morgue").ok, "mine and morgue")
 	_play(c)
 	var recruit := c.choose_unit("archer")
@@ -228,9 +230,10 @@ func _migration() -> void:
 		city.gate_hp == 744 and city.mana == city.mana_cap, "entire working city and capped mana")
 	print("MIGRATION ", c.d.last_migration, " plots=", city.plots, " cards=", city.cards.keys(),
 		" materials=", city.materials.size(), " stored=", city.morgue.size())
-	var same_seed := Campaign.new(SEED, "default", FOG)
+	var same_seed := Campaign.new()
+	check(same_seed.restore(Legacy.chapter(SEED)), "fresh V0.8")
 	check(same_seed.d.run_id != c.d.run_id and same_seed.d.chapter_map == c.d.chapter_map and
-		same_seed.d.city == City.initial_state() and same_seed.d.last_migration.is_empty(), "fresh replay")
+		same_seed.d.city == City.initial_state("default", "warden_classic") and same_seed.d.last_migration.is_empty(), "fresh replay")
 
 
 func _loss(c: Campaign, timeout: bool) -> void:
@@ -256,7 +259,8 @@ func _loss(c: Campaign, timeout: bool) -> void:
 
 
 func _route(route: Array) -> void:
-	var c := Campaign.new(SEED, "default", FOG)
+	var c := Campaign.new()
+	check(c.restore(Legacy.chapter(SEED)), "V0.8 fixed loot and pressure fixture")
 	var p := Profile.new()
 	var keys := []
 	var pools := {}

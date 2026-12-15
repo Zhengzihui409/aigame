@@ -5,6 +5,8 @@ const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 
 const City = preload("res://army/sim/army_city.gd")
+const Lords = preload("res://army/data/lords.gd")
+const Relics = preload("res://army/data/relics.gd")
 
 
 static func initial_state() -> Dictionary:
@@ -52,11 +54,11 @@ static func preview_fusion(state: Dictionary, base_id: String, mat_id: String) -
 	var interval_pct := 100
 	if base_slot >= 0:
 		interval_pct = state.buildings[state.barracks[base_slot].instance_id].interval_pct
-	var before := Units.resolve_card(state.cards[base_id], state.mana_cap, interval_pct)
+	var before := City.resolve_card(state, state.cards[base_id], interval_pct)
 	var lost := {}
 	var incoming := {}
 	if state.cards.has(mat_id):
-		lost = Units.resolve_card(state.cards[mat_id], state.mana_cap)
+		lost = City.resolve_card(state, state.cards[mat_id])
 		incoming = lost.sources
 	elif state.materials.has(mat_id):
 		var part: Dictionary = state.materials[mat_id]
@@ -75,7 +77,7 @@ static func preview_fusion(state: Dictionary, base_id: String, mat_id: String) -
 			product.grafts[organ] = incoming[organ]
 	if conflicts.size() == incoming.size():
 		return _reject("重复器官")
-	var after := Units.resolve_card(product, state.mana_cap, interval_pct)
+	var after := City.resolve_card(state, product, interval_pct)
 	return {"ok": true, "reason": "", "conflicts": conflicts, "lost": lost,
 		"empty_slot": slot_of(state, mat_id), "base_slot": base_slot,
 		"before": before, "after": after, "product": product}
@@ -105,12 +107,17 @@ static func preview_detach(state: Dictionary, id: String, organ: String) -> Dict
 	var product: Dictionary = state.cards[id].duplicate(true)
 	if organ == Units.DEFS[product.kind].native or not product.grafts.has(organ):
 		return _reject("只能拆卸移植器官")
-	if state.mana < C.REMOVE_COST:
-		return _reject("灵力不足")
+	var price := maxi(1, C.REMOVE_COST - Lords.traits(state.lord_id).get("detach_discount", 0))
+	var discount := Relics.discount(state, "stitch_needle", price)
+	var cost := price - discount
+	if state.mana < cost:
+		return {"ok":false, "reason":"灵力不足", "cost":cost, "discount":discount}
 	var part := {"organ": organ, "source": product.grafts[organ]}
 	product.grafts.erase(organ)
-	return {"ok": true, "reason": "", "cost": C.REMOVE_COST, "product": product,
-		"after": Units.resolve_card(product, state.mana_cap), "part": part, "id": "m%d" % state.next_id}
+	var slot := slot_of(state, id)
+	var pct: int = 100 if slot < 0 else state.buildings[state.barracks[slot].instance_id].interval_pct
+	return {"ok":true, "reason":"", "cost":cost, "discount":discount, "product":product,
+		"after":City.resolve_card(state, product, pct), "part":part, "id":"m%d" % state.next_id}
 
 
 static func detach(state: Dictionary, id: String, organ: String) -> Dictionary:
@@ -119,5 +126,6 @@ static func detach(state: Dictionary, id: String, organ: String) -> Dictionary:
 		state.cards[id] = p.product.duplicate(true)
 		state.materials[p.id] = p.part.duplicate()
 		state.mana -= p.cost
+		Relics.spend_discount(state, "stitch_needle", p.discount)
 		state.next_id += 1
 	return p

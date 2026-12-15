@@ -4,21 +4,26 @@ const Buildings = preload("res://army/data/buildings.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Starters = preload("res://army/data/starters.gd")
+const Lords = preload("res://army/data/lords.gd")
+const Relics = preload("res://army/data/relics.gd")
 
 
-static func initial_state(starter_id := "default") -> Dictionary:
+static func initial_state(starter_id := "default", lord_id := Lords.DEFAULT, chapter := false) -> Dictionary:
 	var kinds: Array = Starters.DEF.get(starter_id, Starters.DEF.default).units
+	var traits := Lords.traits(lord_id)
 	var plots := []
 	plots.resize(C.PLOTS)
 	plots.fill("")
 	var s := {"phase":"prep", "next_id":3, "mana":C.START_MANA, "mana_cap":C.MANA_CAP,
-		"gold":C.START_GOLD, "gate_hp":C.GATE_HP, "materials":{}, "morgue":[], "plots":plots,
-		"unlocked_pool":{"units":Units.PLAYABLE.duplicate(), "organs":Organs.DEFS.keys(),
+		"lord_id":lord_id, "gold":C.START_GOLD + traits.get("start_gold", 0),
+		"gate_hp":C.GATE_HP, "materials":{}, "morgue":[], "plots":plots,
+		"unlocked_pool":{"units":(Units.PLAYABLE if chapter else Units.CLASSIC).duplicate(),
+			"organs":Organs.DEFS.keys() if chapter else Organs.CLASSIC.duplicate(),
 			"buildings":Buildings.FREE.duplicate()}, "blueprints":[],
 		"cards":{},
 		"buildings":{}, "barracks":[]}
 	for kind in ["hall","workshop"]:
-		s.buildings[kind] = Buildings.building(kind, kind)
+		s.buildings[kind] = _building(s, kind, kind)
 	for i in 2:
 		var id := "barrack_%d" % i
 		var card_id := "%s%d" % ["p" if kinds[i] == "spider" else kinds[i][0], i + 1]
@@ -35,14 +40,29 @@ static func _slot(id: String, card_id := "", lane := 0) -> Dictionary:
 
 # 在已校验的副本上补齐旧 schema 2 的营位字段，保留调用方原档。
 static func normalize_slots(s: Dictionary) -> void:
+	s.get_or_add("lord_id", Lords.LEGACY)
 	for b in s.barracks:
 		b.get_or_add("pending_card_id", "")
+	for item in s.morgue:
+		item.get_or_add("stored_wave", item.wave_index)
+
+
+static func _building(s: Dictionary, id: String, kind: String, plot := -1, level := 1) -> Dictionary:
+	var result := Buildings.building(id, kind, plot, level)
+	if kind == "hall":
+		result.income += Lords.traits(s.lord_id).get("hall_income", 0)
+	return result
+
+
+static func resolve_card(s: Dictionary, card: Dictionary, interval_pct := 100) -> Dictionary:
+	return Units.resolve_card(card, s.mana_cap, interval_pct, s.lord_id)
 
 
 static func _refresh(s: Dictionary) -> void:
 	s.income = 0
-	s.mana_cap = C.MANA_CAP
-	s.regen_pct = 100
+	var traits := Lords.traits(s.lord_id)
+	s.mana_cap = C.MANA_CAP + traits.get("cap", 0)
+	s.regen_pct = 100 + traits.get("regen_pct", 0)
 	s.morgue_capacity = 0
 	for b in s.buildings.values():
 		s.income += b.get("income", 0)
@@ -94,8 +114,11 @@ static func preview_upgrade(s: Dictionary, id: String) -> Dictionary:
 	var b: Dictionary = s.buildings[id]
 	if b.next_grades.is_empty():
 		return _reject("已满级")
-	var after := Buildings.building(id, b.kind, b.plot_index, b.next_grades[0])
-	return _quote(s, after.cost, {"before":b.duplicate(true), "after":after})
+	var after := _building(s, id, b.kind, b.plot_index, b.next_grades[0])
+	var discount := 0
+	if b.plot_index >= 0 and b.kind in Buildings.FREE and s.get("roguelike", {}).get("previous_vacant", false):
+		discount = Relics.discount(s, "blank_deed", after.cost)
+	return _quote(s, after.cost - discount, {"before":b.duplicate(true), "after":after, "discount":discount})
 
 
 static func confirm_upgrade(s: Dictionary, id: String) -> Dictionary:
@@ -103,15 +126,17 @@ static func confirm_upgrade(s: Dictionary, id: String) -> Dictionary:
 	if p.ok:
 		s.gold = p.gold_after
 		s.buildings[id] = p.after.duplicate(true)
+		Relics.spend_discount(s, "blank_deed", p.discount)
 		_refresh(s)
 	return p
 
 
 static func preview_repair(s: Dictionary) -> Dictionary:
-	var hp := mini(C.REPAIR_HP, C.GATE_HP - s.gate_hp)
+	var full: int = C.REPAIR_HP + Lords.traits(s.lord_id).get("repair_bonus", 0)
+	var hp := mini(full, C.GATE_HP - s.gate_hp)
 	if hp <= 0:
 		return _reject("城门完好")
-	return _quote(s, ceili(float(hp * C.REPAIR_PRICE) / C.REPAIR_HP),
+	return _quote(s, ceili(float(hp * C.REPAIR_PRICE) / full),
 		{"repair":hp, "gate_after":s.gate_hp + hp})
 
 
@@ -125,11 +150,17 @@ static func confirm_repair(s: Dictionary) -> Dictionary:
 
 static func valid_remains(item: Variant) -> bool:
 	return item is Dictionary and item.has_all(["id","uid","kind","revive_kind","pool","roll","wave_index"]) \
+		and item.wave_index is int and item.wave_index >= 1 and item.get("stored_wave", item.wave_index) == item.wave_index \
 		and Units.REMAINS.has(item.kind) and item.revive_kind in Units.PLAYABLE and item.pool is Array \
 		and item.roll is int and item.roll >= 0 and item.roll < item.pool.size() and Organs.DEFS.has(item.pool[item.roll])
 
 
 static func valid(s: Dictionary) -> bool:
+	if not s.has("lord_id"):
+		s = s.duplicate(true)
+		s.lord_id = Lords.LEGACY
+	if s.lord_id != Lords.LEGACY and not Lords.DEFS.has(s.lord_id):
+		return false
 	var initial := initial_state()
 	if not s.has_all(initial.keys()):
 		return false
@@ -146,7 +177,7 @@ static func valid(s: Dictionary) -> bool:
 			return false
 		if id != b.instance_id or not b.level is int or not b.plot_index is int or not Buildings.NAMES.has(b.kind):
 			return false
-		if Buildings.grade(b.kind,b.level).is_empty() or b != Buildings.building(id,b.kind,b.plot_index,b.level):
+		if Buildings.grade(b.kind,b.level).is_empty() or b != _building(s,id,b.kind,b.plot_index,b.level):
 			return false
 	for i in s.plots.size():
 		var id = s.plots[i]

@@ -3,6 +3,7 @@ extends RefCounted
 const Starters = preload("res://army/data/starters.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
+const Lords = preload("res://army/data/lords.gd")
 const PREFIX := "user://army-meta-profile-"
 const MAX_BYTES := 16 * 1024 * 1024
 const DIGEST_BYTES := 32
@@ -26,7 +27,7 @@ static func _same_fields(value: Variant, shape: Dictionary) -> bool:
 
 static func _valid_receipt(receipt: Variant) -> bool:
 	return _same_fields(receipt, {"new_units":[], "new_organs":[], "new_enemies":[],
-		"new_creations":[], "new_unlocks":[], "new_medals":[]})
+		"new_creations":[], "new_unlocks":[], "new_medals":[]}) and receipt.get("new_lords", []) is Array
 
 
 static func _valid(data: Dictionary, schema: Dictionary) -> bool:
@@ -35,6 +36,8 @@ static func _valid(data: Dictionary, schema: Dictionary) -> bool:
 		return false
 	if "default" not in data.unlocked_starters or data.selected_starter not in data.unlocked_starters \
 			or not Starters.DEF.has_all(data.unlocked_starters) or not Starters.MEDALS.has_all(data.medals):
+		return false
+	if not Lords.DEFS.has_all(data.unlocked_lords) or data.selected_lord not in data.unlocked_lords:
 		return false
 	for kind in data.discoveries.units:
 		if kind not in Units.PLAYABLE:
@@ -95,6 +98,11 @@ static func _read(path: String, schema: Dictionary) -> Dictionary:
 		return _failure("corrupt")
 	if data.schema_version != schema.schema_version:
 		return _failure("incompatible")
+	# schema 1 早期预留了空数组，部分老档完全没有领主字段。
+	data.get_or_add("selected_lord", Lords.DEFAULT)
+	var lords = data.get_or_add("unlocked_lords", [])
+	if lords is Array and Lords.DEFAULT not in lords:
+		lords.push_front(Lords.DEFAULT)
 	if not _valid(data, schema):
 		return _failure("corrupt")
 	return {"ok":true, "reason":"", "data":data, "recovered":false}

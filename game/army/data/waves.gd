@@ -1,6 +1,7 @@
 extends RefCounted
 const C = preload("res://army/data/config.gd")
 const Chapters = preload("res://army/data/chapters.gd")
+const Units = preload("res://army/data/units.gd")
 const NAMES := ["雾口初遇", "暗径织袭", "声东击西", "限期破垒", "无冕骨王"]
 const SCOUT := [
 	"两路骨兵齐出，上路重甲，下路弓手与后续狼群。",
@@ -11,7 +12,7 @@ const SCOUT := [
 ]
 
 
-# 章节专用。每批按秒、路号、兵种、只数配置。镜像两路时同时更新侦察文字与首领路线。
+# V0.8 出兵表仅供旧远征复原。新局沿用节点名、任务与营血。
 const CHAPTER_WAVES := {
 	"n0:1":{"name":"哨站残兵", "camp_hp":800, "scout":"两路骨兵先行，重甲随后。",
 		"rows":[[0,0,"bone_guard",3], [0,1,"bone_guard",3], [9,0,"armored",1], [12,1,"bone_guard",3],
@@ -110,7 +111,8 @@ static func stage_info(node_id: String, stage_wave: int) -> Dictionary:
 		"stage_waves":NAMES.size() if classic else Chapters.WAVES_PER_STAGE}
 
 
-static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: int, run_seed: int) -> Dictionary:
+static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: int, run_seed: int,
+		legacy := false) -> Dictionary:
 	if not Chapters.playable(chapter_id) or not Chapters.FOG_NODES.has(node_id) \
 			or stage_wave_index < 1 or stage_wave_index > Chapters.WAVES_PER_STAGE:
 		return {}
@@ -126,6 +128,9 @@ static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: 
 		"objective":{"timed_siege":"destroy_fortress", "boss_hunt":"kill_monarch"}.get(kind, "defend_or_breach"),
 		"time_limit":limit, "time_limit_ticks":limit, "scout":spec.scout, "camp_hp":spec.camp_hp,
 		"plan":[], "enemy_count":0})
+	if not legacy:
+		_generate(wave, rng, flip, run_seed)
+		return wave
 	for row in spec.rows:
 		var tick: int = row[0] * C.TICK_HZ
 		var lane: int = row[1] ^ flip
@@ -136,3 +141,105 @@ static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: 
 			"plan_tick":tick, "due_tick":tick, "actual_tick":-1, "cancelled":false})
 		wave.enemy_count += row[3]
 	return wave
+
+
+# 兵种单价和每关两波预算。首领单独预留，绝不会因随机花费挤掉目标。
+const THREAT := {"bone_guard":2, "wolf":3, "archer":3, "enemy_spider":4, "armored":6,
+	"enemy_brute":11, "enemy_mage":5, "enemy_wraith":4, "boss_monarch":48}
+const THEMES := {
+	"n0":{"budget":[48,66], "templates":["bone_tide","iron_wall","feint_strike"],
+		"weights":{"bone_guard":6,"armored":2,"archer":2}},
+	"n1a":{"budget":[78,100], "templates":["wolf_rush","feint_strike"],
+		"weights":{"wolf":6,"archer":2,"enemy_wraith":3}},
+	"n1b":{"budget":[76,96], "templates":["bone_tide","feint_strike"],
+		"weights":{"enemy_spider":5,"bone_guard":5,"enemy_mage":2}},
+	"n2a":{"budget":[128,158], "templates":["iron_wall","feint_strike"],
+		"weights":{"armored":6,"enemy_brute":3,"enemy_mage":3}},
+	"n2b":{"budget":[142,172], "templates":["bone_tide","feint_strike"],
+		"weights":{"bone_guard":9,"enemy_brute":3,"enemy_mage":2,"enemy_wraith":2}},
+	"n3":{"budget":[166,186], "templates":["iron_wall","feint_strike"],
+		"weights":{"armored":5,"enemy_brute":3,"archer":3,"bone_guard":3}},
+}
+# 批次基准秒数、两路节奏和兵种偏好。镜像整张表，首批后再加小幅时间变化。
+const TEMPLATES := {
+	"bone_tide":{"name":"骸骨洪流", "times":[0,0,5,10,15,20,24,29,34,39,44,49,55],
+		"lanes":[0,1], "favor":["bone_guard"]},
+	"wolf_rush":{"name":"狼群奔袭", "times":[0,0,3,5,14,17,20,31,34,38,48,51,55],
+		"lanes":[0,1,0,0,1,1], "favor":["wolf","enemy_wraith"]},
+	"iron_wall":{"name":"钢铁壁垒", "times":[0,0,4,7,15,20,24,30,36,40,47,51,56],
+		"lanes":[0,1,0,1], "favor":["armored","enemy_brute"]},
+	"feint_strike":{"name":"声东击西", "times":[0,4,9,14,19,26,29,32,35,40,46,51,56],
+		"lanes":[0,0,0,0,0,1,1,1,0,1,1,0,1], "favor":["wolf","enemy_wraith","enemy_spider"]},
+}
+
+
+static func _pick_enemy(rng: RandomNumberGenerator, weights: Dictionary, favored: Array, points: int) -> String:
+	var pool := []
+	for kind in weights:
+		if THREAT[kind] <= points:
+			for i in weights[kind] * (2 if kind in favored else 1):
+				pool.append(kind)
+	return "" if pool.is_empty() else pool[rng.randi_range(0, pool.size() - 1)]
+
+
+static func _generate(wave: Dictionary, rng: RandomNumberGenerator, flip: int, run_seed: int) -> void:
+	var theme: Dictionary = THEMES[wave.node_id]
+	var options: Array = theme.templates.duplicate()
+	if wave.stage_wave == 2:
+		var previous := RandomNumberGenerator.new()
+		previous.seed = Chapters.wave_seed(run_seed, wave.node_id, 1, "enemy")
+		previous.randi_range(0, 1)
+		options.remove_at(previous.randi_range(0, options.size() - 1))
+	wave.template_id = options[rng.randi_range(0, options.size() - 1)]
+	var template: Dictionary = TEMPLATES[wave.template_id]
+	wave.template_name = template.name
+	wave.threat_budget = theme.budget[wave.stage_wave - 1]
+	var left: int = wave.threat_budget
+	var rows := []
+	if wave.wave_type == "boss_hunt":
+		wave.boss_lane = flip
+		rows.append([12,flip,"boss_monarch",1])
+		left -= THREAT.boss_monarch
+	var count := mini(template.times.size(), floori(left / 6.0))
+	var weights: Dictionary = theme.weights
+	var opening := [weights.keys()[0], weights.keys()[1]]
+	match wave.template_id:
+		"iron_wall": opening = ["armored", "armored", "archer" if weights.has("archer") else "enemy_mage"]
+		"bone_tide": opening = ["bone_guard", "bone_guard", weights.keys()[0] if wave.node_id == "n1b" else weights.keys()[1]]
+		"wolf_rush": opening = ["wolf", "archer", "enemy_wraith"]
+	var minimum: int = THREAT[weights.keys()[0]]
+	for kind in weights:
+		minimum = mini(minimum, THREAT[kind])
+	var last := [-1,-1]
+	for i in count:
+		var lane: int = template.lanes[i % template.lanes.size()] ^ flip
+		var second: int = template.times[i]
+		if second > 0:
+			second += rng.randi_range(-1,1)
+			if wave.wave_type == "timed_siege":
+				second = roundi(second * 1.2)
+			second = maxi(last[lane] + 1, second)
+			if wave.boss_lane == lane and second == 12:
+				second += 1
+		last[lane] = second
+		var available := left - (count - i - 1) * minimum
+		var kind: String = opening[i] if i < opening.size() else _pick_enemy(rng, weights, template.favor, available)
+		var price: int = THREAT[kind]
+		var share := float(left) / (count - i)
+		var batch := clampi(roundi(share * rng.randf_range(0.8,1.2) / price), 1, floori(float(available) / price))
+		rows.append([second,lane,kind,batch])
+		left -= batch * price
+	rows.sort_custom(func(a, b): return a[0] < b[0])
+	wave.threat_spent = wave.threat_budget - left
+	for row in rows:
+		var tick: int = row[0] * C.TICK_HZ
+		wave.plan.append({"id":wave.plan.size(), "lane":row[1], "kind":row[2], "count":row[3],
+			"plan_tick":tick, "due_tick":tick, "actual_tick":-1, "cancelled":false})
+		wave.enemy_count += row[3]
+	var lead := "%s路%s先行" % [["上","下"][flip], Units.DEFS[rows[0][2]].name]
+	if wave.wave_type == "boss_hunt":
+		wave.scout = wave.scout % ["上","下"][wave.boss_lane]
+	elif wave.wave_type == "normal":
+		wave.scout = "%s，%s。" % [wave.template_name, lead]
+		if wave.template_id == "feint_strike":
+			wave.scout += "%s路第%d秒突袭。" % [["下","上"][flip], rows[5][0]]

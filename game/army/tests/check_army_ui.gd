@@ -323,7 +323,8 @@ func archer_journey() -> void:
 	check(u.profile.d.selected_starter=="archer_vanguard","starter selection persisted")
 	await click("depart")
 	await click("embark")
-	check(u.run.d.run_seed != 1214 and u.run.d.run_id!=id and u.prep == City.initial_state("archer_vanguard"),
+	var fresh := Campaign.new(u.run.d.run_seed,"archer_vanguard","fog_valley")
+	check(u.run.d.run_seed != 1214 and u.run.d.run_id!=id and u.prep == fresh.d.city,
 		"horizontal start without legacy assets")
 	await click("menu")
 	await click("home")
@@ -1013,7 +1014,7 @@ func chapter() -> void:
 	check(u.run.d.chapter_id=="fog_valley" and u.run.d.mode==Campaign.CHAPTER and
 		u.run.d.starter_id==u.profile.d.selected_starter and u.run.d.stage_wave==1,"embark")
 	# Fixed mirror and card rolls, live combat and only player actions from here.
-	u.run.start(1214,"default","fog_valley")
+	check(u.run.restore(preload("res://army/tests/v08_fixture.gd").chapter(1214)), "V0.8 fixed chapter fixture")
 	u.transition()
 	var branch := ["n1b","n2b","n3"] if screen==1280 else ["n1a","n2a","n3"]
 	await click("page/city")

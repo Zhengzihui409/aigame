@@ -4,6 +4,7 @@ const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Starters = preload("res://army/data/starters.gd")
+const Lords = preload("res://army/data/lords.gd")
 const Campaign = preload("res://army/sim/army_campaign.gd")
 const Storage = preload("res://army/sim/army_profile_store.gd")
 const SCHEMA_VERSION := 1
@@ -19,7 +20,7 @@ var data: Dictionary:
 static func initial_data() -> Dictionary:
 	return {"schema_version":SCHEMA_VERSION, "selected_starter":"default",
 		"unlocked_starters":["default"], "unlocked_chapters":["fog_valley"],
-		"unlocked_lords":[], "unlocked_blueprints":[],
+		"unlocked_lords":[Lords.DEFAULT], "selected_lord":Lords.DEFAULT, "unlocked_blueprints":[],
 		"discoveries":{"units":["skeleton","spider"], "organs":["bone_marrow","web_silk"], "enemies":{}},
 		"creations":{}, "medals":[], "runs":[], "settled_runs":[],
 		"stats":{"total_runs":0, "wins":0, "losses":0, "best_wave":0, "total_kills":0, "total_creations":0},
@@ -35,6 +36,13 @@ func select_starter(starter_id: String) -> bool:
 
 func has_starter_choice() -> bool:
 	return d.unlocked_starters.size() > 1
+
+
+func select_lord(lord_id: String) -> bool:
+	if lord_id not in d.unlocked_lords or not Lords.DEFS.has(lord_id):
+		return false
+	d.selected_lord = lord_id
+	return true
 
 
 static func creation_key(kind: String, grafts_or_organs: Variant) -> String:
@@ -55,7 +63,7 @@ static func creation_key(kind: String, grafts_or_organs: Variant) -> String:
 
 static func _receipt() -> Dictionary:
 	return {"new_units":[], "new_organs":[], "new_enemies":[],
-		"new_creations":[], "new_unlocks":[], "new_medals":[]}
+		"new_creations":[], "new_unlocks":[], "new_lords":[], "new_medals":[]}
 
 
 # 去重游标与发现本身同档保存。即使两次落盘之间中断，也不信任战局里的旧回执。
@@ -111,6 +119,8 @@ func record_creation(card_resolved: Dictionary, run_id: String, run_seed: int, w
 		_grant(d.medals, receipt.new_medals, "archer_fusion")
 	if d.creations.size() >= 3:
 		_grant(d.medals, receipt.new_medals, "collector_3")
+	if d.creations.size() >= Lords.DEFS.stitcher.creations:
+		_grant(d.unlocked_lords, receipt.new_lords, "stitcher")
 	return true
 
 
@@ -174,7 +184,7 @@ func sync_campaign_progress(run_data: Dictionary) -> Dictionary:
 
 static func _record(run: Dictionary, receipt: Dictionary) -> Dictionary:
 	var win: bool = run.phase == Campaign.CAMPAIGN_WIN
-	var record := {"run_id":run.run_id, "seed":run.run_seed, "starter_id":run.starter_id,
+	var record := {"run_id":run.run_id, "seed":run.run_seed, "starter_id":run.starter_id, "lord_id":run.lord_id,
 		"outcome":"win" if win else "loss", "waves_cleared":run.history.size() - int(not win),
 		"total_ticks":run.report.total_ticks, "kills":run.report.kills, "gate_hp":run.city.gate_hp,
 		"lineup":[]}
@@ -224,6 +234,7 @@ func settle_campaign(run_data: Dictionary) -> Dictionary:
 	var receipt: Dictionary = _progress(id).receipt
 	if run_data.phase == Campaign.CAMPAIGN_WIN:
 		_unlock(receipt, "fog_clear")
+		_grant(d.unlocked_lords, receipt.new_lords, "harbinger")
 		_grant(d.medals, receipt.new_medals, "fog_clear")
 		if run_data.city.gate_hp == C.GATE_HP:
 			_grant(d.medals, receipt.new_medals, "flawless_gate")
@@ -267,7 +278,7 @@ func codex_summary() -> Dictionary:
 				if id in Units.REMAINS[enemy][1]:
 					entry.sources.append(enemy)
 		view.organs.append(entry)
-	for kind in Units.REMAINS.keys() + ["boss_monarch"]:
+	for kind in Units.ENEMIES:
 		var entry := {"kind":kind, "discovered":d.discoveries.enemies.has(kind)}
 		if entry.discovered:
 			entry.merge(Units.stats(kind))
@@ -287,8 +298,18 @@ func load_profile(slot := "profile") -> Dictionary:
 	var result := Storage.load_profile(slot, initial_data())
 	if result.ok:
 		d = result.data
+		if d.creations.size() >= Lords.DEFS.stitcher.creations and "stitcher" not in d.unlocked_lords:
+			d.unlocked_lords.append("stitcher")
+		if d.stats.wins > 0 and "harbinger" not in d.unlocked_lords:
+			d.unlocked_lords.append("harbinger")
+		for progress in d.pending.values():
+			progress.receipt.get_or_add("new_lords", [])
+		for receipt in d.earlier_findings.values():
+			receipt.get_or_add("new_lords", [])
 		# 历史战绩没有路线。补齐展示字段，不推断新解锁或追回旧收益。
 		for record in d.runs:
+			record.get_or_add("lord_id", Lords.DEFAULT)
+			record.get_or_add("new_lords", [])
 			if not record.has("mode"):
 				record.merge({"mode":Campaign.CLASSIC, "chapter_id":"", "route":[],
 					"stages_cleared":"%d/%d" % [record.waves_cleared, Campaign.Waves.NAMES.size()]})

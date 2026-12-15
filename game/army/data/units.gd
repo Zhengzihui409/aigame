@@ -1,6 +1,7 @@
 extends RefCounted
 const C = preload("res://army/data/config.gd")
 const Organs = preload("res://army/data/organs.gd")
+const Lords = preload("res://army/data/lords.gd")
 const DEFS := {
 	"skeleton": {"name": "骷髅", "batch": 2, "native": "bone_marrow", "capacity": C.CAPACITY},
 	"spider": {"name": "蜘蛛", "batch": 1, "native": "web_silk", "capacity": C.CAPACITY},
@@ -12,10 +13,18 @@ const DEFS := {
 	"bat": {"name": "夜蝠", "batch": 2, "native": "bat_wing", "capacity": 1},
 	"iron_guard": {"name": "重甲骨卫", "batch": 1, "native": "iron_plate", "capacity": 2},
 	"brute": {"name": "巨骨魔像", "batch": 1, "native": "giant_heart", "capacity": 2},
+	"necromancer": {"name":"死灵术士", "batch":1, "native":"soul_siphon", "capacity":2},
+	"wraith": {"name":"幽冥怨灵", "batch":2, "native":"frost_touch", "capacity":1},
+	"enemy_mage": {"name":"敌亡灵法师", "abilities":["soul_siphon"]},
+	"enemy_wraith": {"name":"敌寒霜怨灵", "abilities":["frost_touch"]},
 	"enemy_spider": {"name": "敌织蛛"}, "enemy_brute": {"name": "敌重骨巨兵"},
 	"boss_monarch": {"name": "无冕骨王"},
 }
-const PLAYABLE := ["skeleton", "spider", "wolf", "bat", "iron_guard", "archer", "brute"]
+const CLASSIC := ["skeleton", "spider", "wolf", "bat", "iron_guard", "archer", "brute"]
+const PLAYABLE := CLASSIC + ["necromancer", "wraith"]
+const ENEMIES := ["bone_guard", "armored", "wolf", "archer", "enemy_spider", "enemy_brute",
+	"boss_monarch", "enemy_mage", "enemy_wraith"]
+const FOG_COMMON := ["bone_guard", "armored", "wolf", "archer", "enemy_spider", "enemy_mage", "enemy_wraith"]
 const REMAINS := {
 	"bone_guard": ["skeleton", ["bone_marrow", "thorn_shell"]],
 	"armored": ["iron_guard", ["iron_plate", "thorn_shell"]],
@@ -23,6 +32,8 @@ const REMAINS := {
 	"archer": ["archer", ["keen_eye", "bat_wing"]],
 	"enemy_spider": ["spider", ["web_silk", "venom_sac"]],
 	"enemy_brute": ["brute", ["giant_heart", "leech_fang"]],
+	"enemy_mage": ["necromancer", ["soul_siphon", "volatile_core"]],
+	"enemy_wraith": ["wraith", ["frost_touch", "volatile_core"]],
 }
 
 
@@ -31,7 +42,7 @@ static func stats(kind: String) -> Dictionary:
 	return {"kind": kind, "name": DEFS[kind].name, "batch": DEFS[kind].get("batch", 1),
 		"is_boss": kind == "boss_monarch", "hp": s[0], "damage": s[1], "cooldown": s[2], "speed": s[3], "reach": s[4],
 		"stable_ticks": s[5] * C.TICK_HZ, "decay_rate_per_sec": s[6],
-		"is_summoned_minion": DEFS[kind].get("minion", false), "organs": [],
+		"is_summoned_minion": DEFS[kind].get("minion", false), "organs": DEFS[kind].get("abilities", []).duplicate(),
 		"cost": 0, "interval_ticks": 0, "id": ""}
 
 
@@ -43,7 +54,8 @@ static func scaled_interval_ticks(base_ticks: int, interval_pct: int) -> int:
 	return ceili(base_ticks * interval_pct / 100.0)
 
 
-static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP, interval_pct: int = 100) -> Dictionary:
+static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP, interval_pct: int = 100,
+		lord_id := "warden") -> Dictionary:
 	var d := stats(source.kind)
 	var base: Dictionary = DEFS[source.kind]
 	if C.FRIENDLY_DECAY.has(d.kind):
@@ -60,7 +72,8 @@ static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP, interva
 	var base_interval := ceili(C.BASE_PERIOD * (100 + C.LOAD_TIME * d.overload) / 100.0)
 	d.interval_ticks = scaled_interval_ticks(base_interval, interval_pct)
 	d.interval_sec = d.interval_ticks * C.STEP
-	d.cost = ceili(C.BASE_COST * (100 + C.LOAD_COST * d.overload) / 100.0)
+	var load_cost: int = Lords.traits(lord_id).get("load_cost", C.LOAD_COST)
+	d.cost = ceili(C.BASE_COST * (100 + load_cost * d.overload) / 100.0)
 	d.over_mana_cap = d.cost > mana_cap
 	if "bat_wing" in d.organs:
 		d.speed *= Organs.DEFS.bat_wing.speed

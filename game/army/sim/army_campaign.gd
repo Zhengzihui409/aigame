@@ -9,6 +9,9 @@ const Chapters = preload("res://army/data/chapters.gd")
 const City = preload("res://army/sim/army_city.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
+const Lords = preload("res://army/data/lords.gd")
+const Relics = preload("res://army/data/relics.gd")
+const Rogue = preload("res://army/sim/army_roguelike.gd")
 const PREP := "PREP"
 const BATTLE := "BATTLE"
 const REWARD := "REWARD"
@@ -32,12 +35,14 @@ static func pick_random_seed(exclude_seed: int = -1) -> int:
 	return value
 
 
-func _init(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "") -> void:
-	start(run_seed, starter_id, chapter_id)
+func _init(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null) -> void:
+	start(run_seed, starter_id, chapter_id, lord_id, enable_roguelike)
 
 
-static func start_chapter(chapter_id: String, run_seed: int = C.DEFAULT_SEED, starter_id := "default") -> RefCounted:
-	return new(run_seed, starter_id, chapter_id) if Chapters.playable(chapter_id) else null
+static func start_chapter(chapter_id: String, run_seed: int = C.DEFAULT_SEED, starter_id := "default",
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null) -> RefCounted:
+	return new(run_seed, starter_id, chapter_id, lord_id, enable_roguelike) if Chapters.playable(chapter_id) else null
 
 
 static func _empty_log() -> Dictionary:
@@ -47,7 +52,8 @@ static func _empty_log() -> Dictionary:
 
 static func _wave_for(state: Dictionary) -> Dictionary:
 	if state.mode == CHAPTER:
-		return Waves.chapter_wave(state.chapter_id, state.current_node, state.stage_wave, state.run_seed)
+		return Waves.chapter_wave(state.chapter_id, state.current_node, state.stage_wave, state.run_seed,
+			state.rules_version == 8)
 	var wave := Waves.fog_wave(state.wave_index, state.run_seed)
 	wave.merge(Waves.stage_info("classic", state.wave_index))
 	return wave
@@ -58,8 +64,11 @@ static func _classic_position(wave_index: int) -> Dictionary:
 		"visited_nodes":[], "stage_index":1, "stage_wave":wave_index, "last_migration":{}}
 
 
-func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "") -> bool:
+func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null) -> bool:
 	if chapter_id != "" and not Chapters.playable(chapter_id):
+		return false
+	if not Lords.DEFS.has(lord_id) or (enable_roguelike != null and not enable_roguelike is bool):
 		return false
 	battle = null
 	if not Starters.DEF.has(starter_id):
@@ -68,7 +77,8 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 	var run_id := "r_" + Crypto.new().generate_random_bytes(16).hex_encode()
 	d = {"schema_version":VERSION, "phase":PREP, "run_seed":run_seed, "wave_index":1,
 		"run_id":run_id, "starter_id":starter_id, "meta_log":_empty_log(),
-		"city":City.initial_state(starter_id), "reward":{},
+		"rules_version":9, "lord_id":lord_id,
+		"city":City.initial_state(starter_id, lord_id, chapter_id != ""), "reward":{},
 		"history":[], "report":{}}
 	if chapter_id == "":
 		d.merge(_classic_position(1))
@@ -77,8 +87,29 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 		d.merge({"mode":CHAPTER, "chapter_id":chapter_id, "chapter_map":chapter_map,
 			"current_node":chapter_map.start_node, "visited_nodes":[chapter_map.start_node],
 			"stage_index":1, "stage_wave":1, "last_migration":{}})
+	Rogue.bind(d, Rogue.initial(d.mode == CHAPTER if enable_roguelike == null else enable_roguelike))
 	d.wave = _wave_for(d)
 	return true
+
+
+func extra_choice() -> Dictionary:
+	return Rogue.public_choice(d.roguelike.choice) if d.phase == PREP else Rogue.empty_choice()
+
+
+func choose_relic(relic_id: String) -> Dictionary:
+	return Rogue.choose_relic(d, relic_id)
+
+
+func preview_event(option_id: String, target_id := "") -> Dictionary:
+	return Rogue.preview_event(d, option_id, target_id)
+
+
+func resolve_event(option_id: String, target_id := "") -> Dictionary:
+	return Rogue.resolve_event(d, option_id, target_id)
+
+
+func preview_opening() -> Dictionary:
+	return Rogue.preview_opening(d.city, d.wave) if d.phase == PREP else {}
 
 
 func confirm_fusion(base_id: String, mat_id: String, discard_conflicts := false) -> Dictionary:
@@ -107,6 +138,7 @@ func start_battle() -> bool:
 		return false
 	battle = Battle.new(d.city, d.wave)
 	d.city = battle.d.city
+	Rogue.bind(d, battle.d.roguelike)
 	d.phase = BATTLE
 	return true
 
@@ -206,6 +238,7 @@ func commit_battle_result() -> bool:
 	r.merge(Waves.stage_info(d.current_node, d.wave_index if d.mode == CLASSIC else d.stage_wave))
 	_record_battle(r)
 	d.city = battle.d.city.duplicate(true)
+	Rogue.bind(d, d.city.get("roguelike", d.roguelike))
 	battle = null
 	for b in d.city.barracks:
 		if b.pending_card_id != "":
@@ -213,15 +246,15 @@ func commit_battle_result() -> bool:
 			b.pending_card_id = ""
 		b.next_tick = 0
 		b.erase("cycle_ticks")
-	r.gold_income = 0
-	d.history.append(r)
 	var lost: bool = r.result in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT]
+	var income: int = 0 if lost or _last_wave(d) else d.city.income
+	r.gold_income = Rogue.settle(d, r, not lost, income)
+	d.city.gold += r.gold_income
+	d.history.append(r)
 	if lost or _last_wave(d):
 		d.phase = CAMPAIGN_LOSS if lost else CAMPAIGN_WIN
 		d.report = campaign_summary()
 	else:
-		r.gold_income = d.city.income
-		d.city.gold += r.gold_income
 		d.reward = _lock_reward(r.defeated)
 		d.phase = REWARD
 		d.city.phase = "reward"
@@ -258,9 +291,13 @@ func preview_remains(id: String, action: String) -> Dictionary:
 		if action == "store" and (d.phase == PREP or d.city.morgue.size() >= d.city.morgue_capacity):
 			return {"ok":false, "reason":"无法寄存"}
 		var cost: int = {"revive":C.REVIVE, "extract":C.EXTRACT}.get(action, 0)
+		var discount := 0
+		if action == "revive" and d.phase == PREP and item.get("stored_wave", item.wave_index) < d.wave_index - 1:
+			discount = Relics.discount(d.city, "vigil_candle", cost, C.EXTRACT + 1)
+			cost -= discount
 		var ok: bool = d.city.mana >= cost
 		return {"ok":ok, "reason":"" if ok else "灵力不足", "id":id, "action":action,
-			"cost":cost, "gold_gain":C.ABANDON if action == "abandon" else 0,
+			"cost":cost, "discount":discount, "gold_gain":C.ABANDON if action == "abandon" else 0,
 			"revive_kind":item.revive_kind, "pool":item.pool.duplicate()}
 	return {"ok":false, "reason":"遗骸不存在"}
 
@@ -277,12 +314,14 @@ func confirm_remains(id: String, action: String) -> Dictionary:
 	match action:
 		"revive":
 			p.card_id = _add_card(item.revive_kind)
+			Relics.spend_discount(d.city, "vigil_candle", p.discount)
 		"extract":
 			p.material_id = "m%d" % d.city.next_id
 			d.city.next_id += 1
 			p.organ = item.pool[item.roll]
 			d.city.materials[p.material_id] = {"organ":p.organ, "source":id}
 		"store":
+			item.stored_wave = d.wave_index
 			d.city.morgue.append(item)
 	if d.phase == REWARD:
 		d.reward.receipts.append(p.duplicate(true))
@@ -315,6 +354,7 @@ func _advance_wave() -> void:
 	d.wave = _wave_for(d)
 	d.phase = PREP
 	d.city.phase = "prep"
+	Rogue.prepare(d, _stream("relic"), _stream("event"))
 
 
 func available_next_nodes() -> Array:
@@ -323,18 +363,22 @@ func available_next_nodes() -> Array:
 	return d.chapter_map.nodes[d.current_node].next.duplicate()
 
 
-static func _migration_repair(hp: int) -> int:
-	return ceili((C.GATE_HP - hp) * C.MIGRATION_REPAIR_RATIO)
+static func _migration_repair(hp: int, lord_id: String) -> int:
+	return ceili((C.GATE_HP - hp) * Lords.traits(lord_id).get("migration_ratio", C.MIGRATION_REPAIR_RATIO))
 
 
 func preview_node(node_id: String) -> Dictionary:
 	if node_id not in available_next_nodes():
 		return {"ok":false, "reason":"关卡不可达"}
 	var city: Dictionary = d.city
-	var repair := _migration_repair(city.gate_hp)
+	var repair := _migration_repair(city.gate_hp, d.lord_id)
 	var migration := {"from_node":d.current_node, "to_node":node_id, "gate_before":city.gate_hp,
 		"repair":repair, "gate_after":city.gate_hp + repair, "gold":city.gold, "mana":city.mana}
-	return {"ok":true, "reason":"", "node":d.chapter_map.nodes[node_id].duplicate(true), "migration":migration}
+	var node: Dictionary = d.chapter_map.nodes[node_id]
+	var waves := []
+	for index in range(1, node.wave_count + 1):
+		waves.append(Waves.chapter_wave(d.chapter_id, node_id, index, d.run_seed, d.rules_version == 8))
+	return {"ok":true, "reason":"", "node":node.duplicate(true), "migration":migration, "waves":waves}
 
 
 func choose_node(node_id: String) -> Dictionary:
@@ -365,7 +409,7 @@ static func route_summary(state: Dictionary) -> Dictionary:
 
 
 func campaign_summary() -> Dictionary:
-	var summary := {"phase":d.phase, "run_seed":d.run_seed, "waves":d.history.duplicate(true),
+	var summary := {"phase":d.phase, "run_seed":d.run_seed, "lord_id":d.lord_id, "waves":d.history.duplicate(true),
 		"total_ticks":0, "kills":0, "organ_triggers":{}, "organ_amounts":{},
 		"city":d.city.duplicate(true), "lineup":[]}
 	summary.merge(route_summary(d))
@@ -376,7 +420,7 @@ func campaign_summary() -> Dictionary:
 			for key in r[field]:
 				summary[field][key] = summary[field].get(key, 0) + r[field][key]
 	for b in d.city.barracks:
-		var card := {} if b.card_id == "" else Units.resolve_card(d.city.cards[b.card_id], d.city.mana_cap)
+		var card := {} if b.card_id == "" else City.resolve_card(d.city, d.city.cards[b.card_id])
 		summary.lineup.append({"instance_id":b.instance_id, "lane":b.lane, "card":card})
 	return summary
 
@@ -390,6 +434,7 @@ func snapshot() -> Dictionary:
 
 func ui_state() -> Dictionary:
 	var view := d.duplicate(true)
+	Rogue.redact(view)
 	for item in view.city.morgue:
 		item.erase("roll")
 	for item in view.reward.get("remains", []):
@@ -504,7 +549,7 @@ static func _restore_position(state: Dictionary) -> bool:
 				return false
 		elif migration.get("from_node") != state.visited_nodes[-2] or migration.get("to_node") != state.current_node \
 				or not migration.get("gate_before") is int or migration.gate_before < 1 or migration.gate_before > C.GATE_HP \
-				or migration.get("repair") != _migration_repair(migration.gate_before) \
+				or migration.get("repair") != _migration_repair(migration.gate_before, state.lord_id) \
 				or migration.get("gate_after") != migration.gate_before + migration.repair \
 				or not migration.get("gold") is int or not migration.get("mana") is int:
 			return false
@@ -595,9 +640,16 @@ func restore(data: Dictionary) -> bool:
 	if not data.reward is Dictionary or not data.report is Dictionary or not _valid_reward(data):
 		return false
 	var next := data.duplicate(true)
-	if not _restore_position(next):
-		return false
 	City.normalize_slots(next.city)
+	# 旧远征从原波表和内容池继续，避免下一次开战、地图迁移或补发选择时改写旧结果。
+	next.get_or_add("rules_version", 8)
+	next.get_or_add("lord_id", next.city.lord_id)
+	next.get_or_add("roguelike", Rogue.initial(false))
+	if next.rules_version not in [8,9] or next.lord_id != next.city.lord_id or not _restore_position(next):
+		return false
+	if not Rogue.valid(next):
+		return false
+	Rogue.bind(next, next.roguelike)
 	var restored: Battle
 	if data.phase == BATTLE:
 		restored = Battle.new()
@@ -605,13 +657,17 @@ func restore(data: Dictionary) -> bool:
 			return false
 		if not data.has("mode"):
 			restored.d.wave.merge(Waves.stage_info("classic", data.wave_index))
-		if restored.d.city != next.city or not _matches_scout(restored.d.wave, next.wave):
+		if restored.d.city != next.city or restored.d.roguelike != next.roguelike or not _matches_scout(restored.d.wave, next.wave):
 			return false
 		next.city = restored.d.city
+		Rogue.bind(next, restored.d.roguelike)
 	if not next.has("run_id"):
 		# 用旧档原始战报计算身份，避免补充位置字段后旧局再次结算。
 		var tick: int = restored.d.tick if restored else 0
-		var identity := [next.run_seed, next.phase, next.wave_index, tick, next.history, next.city]
+		var original_city: Dictionary = data.city.duplicate(true)
+		for b in original_city.barracks:
+			b.get_or_add("pending_card_id", "")
+		var identity := [next.run_seed, next.phase, next.wave_index, tick, next.history, original_city]
 		next.run_id = "legacy_" + JSON.stringify(identity).sha256_text()
 	if not _restore_history(next, not data.has("mode")) or not _restore_meta(next):
 		return false

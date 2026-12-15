@@ -140,7 +140,7 @@ func _lost_creation() -> void:
 		profile.d.stats.losses == 1 and profile.d.stats.wins == 0 and profile.d.stats.total_creations == 1 and
 		profile.d.creations[key].created_count == 1, "loss and creation survive restart")
 	var view := profile.codex_summary()
-	check(view.units.size() == 7 and view.organs.size() == 10 and view.enemies.size() == 7, "whole codex")
+	check(view.units.size() == 9 and view.organs.size() == 13 and view.enemies.size() == 9, "whole codex")
 	var archer: Dictionary = view.units.filter(func(u): return u.kind == "archer")[0]
 	var guard: Dictionary = view.enemies.filter(func(u): return u.kind == "bone_guard")[0]
 	var boss: Dictionary = view.enemies.back()
@@ -269,7 +269,7 @@ func _fog_clear() -> void:
 	for enemy in profile.d.discoveries.enemies.values():
 		total += enemy.kills
 	check(total == profile.d.stats.total_kills and profile.d.discoveries.enemies.boss_monarch == {"seen":1,"kills":1}
-		and profile.codex_summary().enemies.back().pool.is_empty(), "boss included once without remains")
+		and profile.codex_summary().enemies[Units.ENEMIES.find("boss_monarch")].pool.is_empty(), "boss included once without remains")
 	check(profile.select_starter("wolf_pack"), "select wolves")
 	var wolf := Campaign.new(1214, profile.d.selected_starter)
 	check(City.valid(wolf.d.city) and wolf.d.city.cards.w1.kind == "wolf" and wolf.d.city.cards.p2.kind == "spider"

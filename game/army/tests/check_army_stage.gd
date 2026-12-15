@@ -331,7 +331,7 @@ func _board(c: Control, organs: bool) -> void:
 			if organs:
 				Actors.draw_portrait(c,["skeleton","brute","wolf","spider","bat"][i],GRAFTS[i],cell.grow(-12))
 			elif row == 0:
-				var kind: String = (U.PLAYABLE+["bone_thrall"])[i]
+				var kind: String = (U.CLASSIC+["bone_thrall"])[i]
 				Actors.draw_portrait(c,kind,[],cell.grow(-54 if kind == "bone_thrall" else -10))
 			else:
 				var kind: String = ["bone_guard","armored","archer","wolf","enemy_spider","enemy_brute","boss_monarch"][i]
@@ -340,12 +340,13 @@ func _board(c: Control, organs: bool) -> void:
 
 func _paint_fusions(c: Control) -> void:
 	c.draw_rect(Rect2(0,0,1600,720),Color.BLACK)
-	for row in U.PLAYABLE.size():
+	# 这张 720 高的旧图集固定验证原七行，不随模拟器兵种池扩展。
+	for row in U.CLASSIC.size():
 		for col in Actors.PARTS.size():
 			var ids := []
 			for j in 5:
 				ids.append(Actors.PARTS[(col+j*3)%Actors.PARTS.size()])
-			Actors.draw_portrait(c,U.PLAYABLE[row],ids,Rect2(160*col+30,100*row+6,100,88))
+			Actors.draw_portrait(c,U.CLASSIC[row],ids,Rect2(160*col+30,100*row+6,100,88))
 
 
 func _check_fusions() -> void:
@@ -353,7 +354,7 @@ func _check_fusions() -> void:
 	viewport.add_child(c)
 	c.draw.connect(_paint_fusions.bind(c))
 	var frame := await _frame()
-	for row in U.PLAYABLE.size():
+	for row in U.CLASSIC.size():
 		for col in Actors.PARTS.size():
 			var cell := frame.get_region(Rect2i(160*col,100*row,160,100))
 			var inside := Rect2i(30,6,100,88)
@@ -362,7 +363,7 @@ func _check_fusions() -> void:
 			var blank := Image.create_empty(160,100,false,cell.get_format())
 			blank.fill(Color.BLACK)
 			check(cell.get_data() == blank.get_data() and visible.get_data() != blank.get_region(inside).get_data(),
-				"grafts inside portrait %s %d" % [U.PLAYABLE[row],col])
+				"grafts inside portrait %s %d" % [U.CLASSIC[row],col])
 	c.queue_free()
 
 
@@ -409,7 +410,7 @@ func _boards() -> void:
 		check(sheet.save_png(path) == OK,"atlas review")
 		cards.queue_free()
 	await _check_fusions()
-	for kind in U.PLAYABLE:
+	for kind in U.CLASSIC:
 		check(Actors._mounts(kind,[U.DEFS[kind].native]).is_empty(),"native in base "+kind)
 		check(Actors._mounts(kind,Actors.PARTS).size() == 9,"all grafts "+kind)
 	for kind in ["wolf","archer"]:

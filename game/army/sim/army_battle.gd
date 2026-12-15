@@ -6,6 +6,8 @@ const O = preload("res://army/data/organs.gd")
 const Waves = preload("res://army/data/waves.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const City = preload("res://army/sim/army_city.gd")
+const Relics = preload("res://army/data/relics.gd")
+const Rogue = preload("res://army/sim/army_roguelike.gd")
 const ATTACK := "ATTACK"
 const HOLD := "HOLD"
 const RETREAT := "RETREAT"
@@ -38,6 +40,7 @@ func _init(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 
 func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fog()) -> void:
 	var city := prep.duplicate(true)
+	City.normalize_slots(city)
 	city.phase = "battle"
 	for b in city.barracks:
 		b.next_tick = 0
@@ -50,6 +53,8 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 			"first_gate_hit_tick": -1, "gate_damage_by_lane": [0,0], "gate_damage_by_kind": {},
 			"organ_triggers": {}, "organ_amounts": {}, "defeated": [], "boss_dead": false,
 			"auto_batches": 0, "cancelled_enemies": 0, "withdrawn": 0, "recycle": {}}}
+	Rogue.bind(d, city.get("roguelike", Rogue.initial(false)))
+	Rogue.begin_battle(d)
 	for lane in 2:
 		d.lanes.append({"command": ATTACK, "hold_x": C.NEAR_END, "front_x": C.GATE_X,
 			"control_x": C.NEAR_END, "post_hp": C.POST_HP, "delay_ticks": 0, "count": 0})
@@ -63,7 +68,11 @@ func snapshot() -> Dictionary:
 
 func restore(data: Dictionary) -> bool:
 	var state = data.get("battle")
-	if not state is Dictionary or state.get("version") != VERSION or not state.has_all(d.keys()):
+	if not state is Dictionary or state.get("version") != VERSION:
+		return false
+	state = state.duplicate(true)
+	state.get_or_add("roguelike", Rogue.initial(false))
+	if not state.has_all(d.keys()):
 		return false
 	if not data.get("events") is Array or not data.get("paused") is bool:
 		return false
@@ -77,8 +86,14 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if not state.lanes is Array or state.lanes.size() != 2 or not state.units is Array:
 		return false
-	d = state.duplicate(true)
+	if not Rogue.valid(state):
+		return false
+	d = state
+	Rogue.bind(d, d.roguelike)
 	City.normalize_slots(d.city)
+	for u in d.units:
+		u.get_or_add("frost_until", 0)
+		u.get_or_add("siphon_hits", 0)
 	events = data.events.duplicate(true)
 	paused = true
 	return true
@@ -94,6 +109,9 @@ func state_hash() -> String:
 
 func battle_summary() -> Dictionary:
 	var r: Dictionary = d.report.duplicate(true)
+	if d.wave.has("template_id"):
+		r.template_id = d.wave.template_id
+		r.template_name = d.wave.template_name
 	r.merge({"wave_index":d.wave.wave_index, "name":d.wave.name, "wave_type":d.wave.wave_type,
 		"tick": d.tick, "result": d.result, "gate_hp": d.city.gate_hp,
 		"camp_hp": d.camp_hp, "mana": d.city.mana, "reserved": d.reserved,
@@ -103,6 +121,7 @@ func battle_summary() -> Dictionary:
 
 func ui_state() -> Dictionary:
 	var view := snapshot().battle as Dictionary
+	Rogue.redact(view)
 	view.erase("pending_events")
 	view.erase("inputs")
 	view.paused = paused
@@ -114,8 +133,8 @@ func ui_state() -> Dictionary:
 		view.lanes[lane].danger = _danger(lane)
 	for b in view.city.barracks:
 		# 旧 HUD 自行折算营级，卡片保留基础间隔，营位提供实际间隔。
-		b.card = {} if b.card_id == "" else U.resolve_card(view.city.cards[b.card_id], view.city.mana_cap)
-		b.pending_card = {} if b.pending_card_id == "" else U.resolve_card(view.city.cards[b.pending_card_id], view.city.mana_cap)
+		b.card = {} if b.card_id == "" else City.resolve_card(view.city, view.city.cards[b.card_id])
+		b.pending_card = {} if b.pending_card_id == "" else City.resolve_card(view.city, view.city.cards[b.pending_card_id])
 		var pct: int = view.city.buildings[b.instance_id].interval_pct
 		b.interval_ticks = U.scaled_interval_ticks(b.card.get("interval_ticks", 0), pct)
 		b.interval_sec = b.interval_ticks * C.STEP
@@ -220,7 +239,7 @@ func confirm_upgrade(instance_id: String) -> Dictionary:
 			# 连升时保留开工时的周期，避免已有进度倒退。
 			for b in d.city.barracks:
 				if b.instance_id == instance_id and b.card_id != "" and b.next_tick > d.tick and not b.has("cycle_ticks"):
-					b.cycle_ticks = U.resolve_card(d.city.cards[b.card_id], d.city.mana_cap, p.before.interval_pct).interval_ticks
+					b.cycle_ticks = City.resolve_card(d.city, d.city.cards[b.card_id], p.before.interval_pct).interval_ticks
 		_city_action("city_upgrade", {"instance_id":instance_id, "kind":p.after.kind, "level":p.after.level, "cost":p.cost})
 	return p
 
@@ -256,7 +275,7 @@ func barrack_interval_ticks(slot: int, card_id: String = "") -> int:
 	if not d.city.cards.has(id):
 		return 0
 	var pct: int = d.city.buildings[b.instance_id].interval_pct
-	return U.resolve_card(d.city.cards[id], d.city.mana_cap, pct).interval_ticks
+	return City.resolve_card(d.city, d.city.cards[id], pct).interval_ticks
 
 
 func set_barrack_lane(slot: int, lane: int) -> bool:
@@ -314,20 +333,26 @@ func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
 	if not _open():
 		return _reject("生产窗已关闭")
-	if Forge.slot_of(d.city, card_id) < 0:
+	var slot := Forge.slot_of(d.city, card_id)
+	if slot < 0:
 		return _reject("需要在营兵种")
 	if not _controlled(lane, x):
 		return _reject("落点不在本路控制区")
-	var card := U.resolve_card(d.city.cards[card_id], d.city.mana_cap)
+	var card := City.resolve_card(d.city, d.city.cards[card_id])
 	if card.over_mana_cap:
 		return _reject("超过灵力上限")
 	if card.cost > d.city.mana - d.reserved:
 		return _reject("可用灵力不足")
 	var channel := 0 if x <= C.NEAR_END else (C.MID_CHANNEL if x <= C.MID_END else C.FAR_CHANNEL)
+	var base_channel := channel
+	var lamp: bool = channel > 0 and lane != d.city.barracks[slot].lane \
+		and Relics.has_relic(d.city, "lantern_path") and not d.roguelike.battle_used.has("lantern_path")
+	if lamp:
+		channel = ceili(channel * Relics.DEFS.lantern_path.channel)
 	var walk: float = maxf(0.0, d.lanes[lane].front_x - x) / card.speed
 	return {"ok": true, "reason": "", "lane": lane, "x": x, "card_id": card_id,
 		"cost": card.cost, "channel_ticks": channel, "due_tick": d.tick + channel,
-		"eta_sec": channel * C.STEP + walk}
+		"eta_sec": channel * C.STEP + walk, "base_channel_ticks":base_channel, "lantern_path":lamp}
 
 
 func issue_summon(card_id: String, lane: int, x: float) -> Dictionary:
@@ -336,6 +361,8 @@ func issue_summon(card_id: String, lane: int, x: float) -> Dictionary:
 		p.seq = _record("summon_start", p.duplicate())
 		p.status = "pending"
 		d.reserved += p.cost
+		if p.lantern_path:
+			d.roguelike.battle_used.lantern_path = p.seq
 		d.orders.append(p.duplicate())
 	return p
 
@@ -372,6 +399,8 @@ func preview_transfer(from_lane: int, ratio_key: String) -> Dictionary:
 	if d.result != "" or from_lane not in [0, 1] or not RATIOS.has(ratio_key):
 		return _reject("调兵指令无效")
 	var candidates := []
+	var bell: bool = Relics.has_relic(d.city, "soul_bell") and not d.roguelike.battle_used.has("soul_bell")
+	var bridge_rate: float = Relics.DEFS.soul_bell.speed if bell else 1.0
 	var total := 0
 	for u in d.units:
 		if u.enemy or u.lane != from_lane:
@@ -382,7 +411,7 @@ func preview_transfer(from_lane: int, ratio_key: String) -> Dictionary:
 		var distance := absf(u.x - _bridge_x(u))
 		var vertical := absf(u.y - C.LANE_Y[1 - from_lane])
 		candidates.append({"uid": u.uid, "distance": distance,
-			"eta": (ceili(distance * C.TICK_HZ / u.speed) + ceili(vertical * C.TICK_HZ / u.speed)) * C.STEP})
+			"eta": (ceili(distance * C.TICK_HZ / u.speed) + ceili(vertical * C.TICK_HZ / (u.speed * bridge_rate))) * C.STEP})
 	if candidates.is_empty():
 		return {"ok":false, "reason":"暂无可调部队", "lane_total":total, "eligible_count":0, "blocked_count":total, "count":0}
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -395,18 +424,21 @@ func preview_transfer(from_lane: int, ratio_key: String) -> Dictionary:
 		eta = maxf(eta, candidates[i].eta)
 	return {"ok": true, "reason": "", "from_lane": from_lane, "to_lane": 1 - from_lane,
 		"lane_total":total, "eligible_count":candidates.size(), "blocked_count":total - candidates.size(),
-		"ratio_key": ratio_key, "uids": ids, "count": count, "left": total - count, "eta_sec": eta}
+		"ratio_key":ratio_key, "uids":ids, "count":count, "left":total-count, "eta_sec":eta, "soul_bell":bell}
 
 
 func issue_transfer(from_lane: int, ratio_key: String) -> Dictionary:
 	var p := preview_transfer(from_lane, ratio_key)
 	if p.ok:
 		p.seq = _record("transfer_start", p.duplicate(true))
+		if p.soul_bell:
+			d.roguelike.battle_used.soul_bell = {"seq":p.seq, "uids":p.uids.duplicate()}
 		for u in d.units:
 			if u.uid in p.uids:
 				u.to_lane = p.to_lane
 				u.bridge_x = _bridge_x(u)
 				u.transfer_seq = p.seq
+				_end_fog(u)
 		_update_lines()
 	return p
 
@@ -419,8 +451,16 @@ func pending_count() -> int:
 	return n
 
 
-func _produce(id: String, lane: int, x: float, source: String) -> int:
-	var card := U.resolve_card(d.city.cards[id], d.city.mana_cap)
+func _produce(id: String, lane: int, x: float, source: String, camp_id := "") -> int:
+	var card := City.resolve_card(d.city, d.city.cards[id])
+	var r: Dictionary = d.roguelike
+	if source == "auto" and r.pending.get("event_id") == "fog_lantern" and r.pending.due_wave == d.wave.wave_index:
+		var camps: Array = r.battle_used.get_or_add("fog_lantern", [])
+		if camp_id not in camps:
+			camps.append(camp_id)
+			var fog: Dictionary = Relics.EVENTS.fog_lantern
+			card.fog_speed = fog.light if lane == r.pending.lane else fog.dark
+			card.fog_until = d.tick + fog.ticks
 	_batch(card, lane, x, source, card.batch)
 	return card.interval_ticks
 
@@ -447,7 +487,7 @@ func _spawn(card: Dictionary, lane: int, x: float, enemy: bool, batch_id: int, p
 		"initial_max_hp": u.hp, "current_max_hp": u.hp, "stable_ticks_left": u.stable_ticks,
 		"age": 0, "ready_tick": d.tick, "root_until": 0, "slow_until": 0, "web_used": false,
 		"poison_until": -1, "poison_next": -1, "poison_source": -1, "slam_tick": d.tick + C.SLAM_PERIOD,
-		"engaged": false, "queue": 0})
+		"engaged": false, "queue": 0, "siphon_hits":0, "frost_until":0})
 	d.units.append(u)
 	_emit("spawn", {"uid": u.uid, "lane": lane, "x": x, "y": u.y, "kind": u.kind,
 		"enemy": enemy, "batch_id": batch_id, "parent_uid": parent, "is_boss":u.is_boss})
@@ -463,7 +503,7 @@ func _dispatch() -> void:
 		for slot in d.city.barracks.size():
 			var b: Dictionary = d.city.barracks[slot]
 			if b.card_id != "" and b.next_tick <= d.tick:
-				var base_ticks := _produce(b.card_id, b.lane, C.GATE_X, "auto")
+				var base_ticks := _produce(b.card_id, b.lane, C.GATE_X, "auto", b.instance_id)
 				if b.pending_card_id != "":
 					_emit("barrack_switch", {"slot":slot, "old_card_id":b.card_id, "card_id":b.pending_card_id})
 					b.card_id = b.pending_card_id
@@ -473,6 +513,7 @@ func _dispatch() -> void:
 					var pct: int = d.city.buildings[b.instance_id].interval_pct
 					b.next_tick = d.tick + U.scaled_interval_ticks(base_ticks, pct)
 				b.erase("cycle_ticks")
+				_drum_schedule(b)
 	for row in d.wave.plan:
 		if row.actual_tick < 0 and not row.cancelled and row.due_tick <= d.tick:
 			row.actual_tick = d.tick
@@ -480,6 +521,22 @@ func _dispatch() -> void:
 			if row.kind == "enemy_spider" and d.wave.get("theme") == "spider_nest":
 				enemy.organs = ["web_silk","venom_sac"]
 			_batch(enemy, row.lane, C.BARRACKS_X, "enemy", row.count, row.id)
+
+
+func _drum_schedule(b: Dictionary) -> void:
+	var r: Dictionary = d.roguelike
+	if r.opening.get("drum_id") != b.instance_id:
+		return
+	if d.tick == 0:
+		var advance := Rogue.drum_advance(b.next_tick, d.wave.time_limit_ticks)
+		if advance > 0:
+			r.battle_used.empty_coffin_drum = {"advance":advance, "second_tick":b.next_tick - advance}
+			b.next_tick -= advance
+			b.cycle_ticks = b.next_tick
+	elif r.battle_used.has("empty_coffin_drum") and d.tick == r.battle_used.empty_coffin_drum.second_tick:
+		# 第三批从原第二批时刻计算。即使中途升级或换产也不额外赚一个周期。
+		b.next_tick += r.battle_used.empty_coffin_drum.advance
+		b.cycle_ticks = b.next_tick - d.tick
 
 
 func _suppress(lane: int) -> void:
@@ -535,6 +592,8 @@ func _travel(u: Dictionary, stride: float) -> void:
 		u.x = move_toward(u.x, u.bridge_x, stride)
 		return
 	var y: float = C.LANE_Y[u.to_lane]
+	if u.transfer_seq > 0 and u.transfer_seq == d.roguelike.battle_used.get("soul_bell", {}).get("seq"):
+		stride *= Relics.DEFS.soul_bell.speed
 	u.y = move_toward(u.y, y, stride)
 	if u.y == y:
 		u.lane = u.to_lane
@@ -584,8 +643,35 @@ func _effects(u: Dictionary, damage: Dictionary) -> void:
 		_emit("boss_slam", area)
 
 
+func _cooldown(u: Dictionary) -> int:
+	return ceili(u.cooldown * O.DEFS.frost_touch.interval) if d.tick < u.frost_until else u.cooldown
+
+
+func _siphon(u: Dictionary) -> void:
+	var spec: Dictionary = O.DEFS.soul_siphon
+	u.siphon_hits += 1
+	if u.siphon_hits < spec.hits:
+		return
+	u.siphon_hits = 0
+	var best := {}
+	var origin := Vector2(u.x, u.y)
+	for ally in d.units:
+		if ally.enemy != u.enemy or ally.uid == u.uid or ally.lane != u.lane or ally.hp >= ally.current_max_hp:
+			continue
+		if origin.distance_squared_to(Vector2(ally.x, ally.y)) > spec.radius * spec.radius:
+			continue
+		if best.is_empty() or ally.hp * best.current_max_hp < best.hp * ally.current_max_hp:
+			best = ally
+	if best.is_empty():
+		return
+	var gain := heal(best.uid, spec.enemy_heal if u.enemy else spec.heal)
+	if not u.enemy:
+		_trigger("soul_siphon", gain)
+	_emit("siphon_heal", {"uid":u.uid, "target":best.uid, "amount":gain})
+
+
 func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
-	u.ready_tick = d.tick + u.cooldown
+	u.ready_tick = d.tick + _cooldown(u)
 	var amount: int = u.damage
 	var fang: Dictionary = O.DEFS.wolf_fang
 	if "wolf_fang" in u.organs and target.hp <= target.initial_max_hp * fang.threshold:
@@ -601,6 +687,13 @@ func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
 		_emit("web_root", {"uid": u.uid, "target": target.uid, "until": target.root_until})
 	var remaining := maxi(0, target.hp - damage.get(target.uid, 0))
 	amount = _hit(target, amount, damage)
+	if "soul_siphon" in u.organs:
+		_siphon(u)
+	if "frost_touch" in u.organs:
+		target.frost_until = d.tick + O.DEFS.frost_touch.ticks
+		if not u.enemy:
+			_trigger("frost_touch")
+		_emit("frost_apply", {"uid":u.uid, "target":target.uid, "until":target.frost_until})
 	if "venom_sac" in u.organs:
 		if target.poison_until < d.tick:
 			target.poison_next = d.tick + C.TICK_HZ
@@ -621,7 +714,7 @@ func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
 
 
 func _building_hit(u: Dictionary, building: String) -> void:
-	u.ready_tick = d.tick + u.cooldown
+	u.ready_tick = d.tick + _cooldown(u)
 	var amount: int = u.damage
 	match building:
 		"gate":
@@ -631,6 +724,8 @@ func _building_hit(u: Dictionary, building: String) -> void:
 			var r: Dictionary = d.report
 			if amount > 0 and r.first_gate_hit_tick < 0:
 				r.first_gate_hit_tick = d.tick
+				if d.roguelike.enabled:
+					d.roguelike.gate_damaged = true
 			r.gate_damage_by_lane[u.lane] += amount
 			r.gate_damage_by_kind[u.kind] = r.gate_damage_by_kind.get(u.kind, 0) + amount
 		"post":
@@ -639,6 +734,11 @@ func _building_hit(u: Dictionary, building: String) -> void:
 		"camp":
 			d.camp_hp = maxi(0, d.camp_hp - u.damage)
 	_emit(building + "_hit", {"uid": u.uid, "kind": u.kind, "amount": amount, "lane": u.lane})
+
+
+func _end_fog(u: Dictionary) -> void:
+	u.erase("fog_until")
+	u.erase("fog_speed")
 
 
 func _combat() -> Dictionary:
@@ -656,6 +756,10 @@ func _combat() -> Dictionary:
 		var in_range := false
 		if not target.is_empty():
 			in_range = Vector2(u.x, u.y).distance_squared_to(Vector2(target.x, target.y)) <= u.reach * u.reach
+			if in_range and target.has("fog_until"):
+				_end_fog(target)
+		if u.has("fog_until") and (in_range or d.tick >= u.fog_until):
+			_end_fog(u)
 		var building := "gate" if u.enemy else ("post" if line.post_hp > 0 else "camp")
 		var goal := C.GATE_X if u.enemy else (C.BARRACKS_X if building == "post" else C.CAMP_X)
 		var attack: bool = u.enemy or line.command == ATTACK
@@ -699,6 +803,10 @@ func _combat() -> Dictionary:
 			stride = 0
 		elif d.tick < u.slow_until:
 			stride *= O.DEFS.web_silk.speed
+		if d.tick < u.frost_until:
+			stride *= O.DEFS.frost_touch.speed
+		if d.tick < u.get("fog_until", 0):
+			stride *= u.fog_speed
 		if action[2] and d.tick >= u.ready_tick:
 			_strike(u, action[1], damage)
 		if u.to_lane >= 0:
@@ -744,7 +852,24 @@ func _credit_kill() -> void:
 		d.report.kill_mana += 1
 
 
+func _blast(u: Dictionary, damage: Dictionary) -> void:
+	var core: Dictionary = O.DEFS.volatile_core
+	var targets := []
+	var origin := Vector2(u.x, u.y)
+	for v in d.units:
+		if v.enemy and origin.distance_squared_to(Vector2(v.x, v.y)) <= core.radius * core.radius:
+			_hit(v, core.damage, damage)
+			targets.append(v.uid)
+	_trigger("volatile_core", core.damage * targets.size())
+	_emit("volatile_blast", {"uid":u.uid, "lane":u.lane, "x":u.x, "y":u.y,
+		"radius":core.radius, "amount":core.damage, "targets":targets})
+
+
 func _casualties(damage: Dictionary) -> void:
+	# 先判定本拍战斗致死，爆炸并入同一份伤害表。敌人排在爆炸者之前也只退场一次。
+	for u in d.units:
+		if not u.enemy and "volatile_core" in u.organs and damage.get(u.uid, 0) >= u.hp:
+			_blast(u, damage)
 	var alive := []
 	var split := []
 	for u in d.units:
