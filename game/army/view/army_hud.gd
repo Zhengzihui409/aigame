@@ -21,6 +21,8 @@ var summon := ""
 var menu := false
 var legend := false
 var was_paused := false
+var transfer_rect := Rect2()
+var pulse := 0.0
 
 
 func close_legend(battle: Battle) -> void:
@@ -35,7 +37,8 @@ func cancel() -> void:
 
 func overlay(u) -> Dictionary:
 	var data := {"show_world_bars": false, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
-		"hover_world": u.stage.screen_to_world(u.pointer)}
+		"selected_city_id": u.city.id, "selected_city_plot": u.city.plot,
+		"hover_world": u.stage.screen_to_world(u.pointer - u.stage.position)}
 	if mode == "transfer":
 		var key: String = u.hit(u.pointer)
 		if key.begins_with("ratio/"):
@@ -60,7 +63,12 @@ func act(u, key: String, pos: Vector2) -> void:
 			b.paused = true
 			legend = true
 			u.message_time = 0
-		"speed": u.speed = 3 - u.speed
+		"city_view": u.travel(true)
+		"front", "danger": u.travel(false)
+		"speed":
+			u.speed = 3 - u.speed
+			if u.is_in_city():
+				u.tell("回防 %d×" % u.speed)
 		"pause":
 			cancel()
 			u.message_time = 0
@@ -134,9 +142,11 @@ func act(u, key: String, pos: Vector2) -> void:
 func draw(u) -> void:
 	var v: Dictionary = u.view
 	var w: float = u.width
+	transfer_rect = Rect2()
 	_top(u, v, w)
-	for i in 2:
-		_badge(u, v, i)
+	if not u.is_in_city():
+		for i in 2:
+			_badge(u, v, i)
 	_tray(u, v, w)
 	if mode == "transfer":
 		_transfer(u)
@@ -144,10 +154,51 @@ func draw(u) -> void:
 		_guidance(u)
 	elif not menu and not legend and u.message_time <= 0 and u.finger < 0:
 		_hover(u, v)
+	u.city.draw(u)
+	_edges(u, v, w)
 	if menu:
 		_pause(u)
 	elif legend:
 		_legend(u)
+
+
+func _coin(u, p: Vector2, amount: int) -> void:
+	Ink.circle(u,p,11,RIM)
+	Ink.circle(u,p,9,Color("894827"))
+	u.diamond(p,7,u.GOLD)
+	u.diamond(p,3,BLACK)
+	u.label(str(amount),p.x,p.y+24,18,u.GOLD)
+
+
+func _edges(u, v: Dictionary, w: float) -> void:
+	if not u.is_in_city():
+		var r := Rect2(0,281,69,94)
+		u.regions.city_view = r
+		_plate(u,r,Color("07111be6"),RIM,12)
+		Ink.fill(u,[Vector2(7,307),Vector2(17,299),Vector2(17,315)],RIM)
+		u.label("城内",41,307,19,u.GOLD,true)
+		_coin(u,Vector2(34,332),v.city.gold)
+		return
+	var back := Rect2(w-102,300,102,55)
+	u.regions.front = back
+	_plate(u,back,Color("07111bf0"),CYAN,13)
+	u.label("战场",w-61,327,21,u.ICE,true)
+	Ink.fill(u,[Vector2(w-16,327),Vector2(w-28,318),Vector2(w-28,336)],CYAN)
+	for i in 2:
+		var d: Dictionary = v.lanes[i].danger
+		if not d.level:
+			continue
+		var y := 217 if not i else 438
+		var r := Rect2(w-124,y-28,124,56)
+		var critical: bool = d.level == 2
+		var tint := CRIMSON.lightened(0.22+0.22*sin(pulse*7)) if critical else Color("ffb545")
+		u.regions["danger/%d"%i] = r
+		u.glow(r.get_center(),160,Color(tint,0.52))
+		_plate(u,r,Color("471221") if critical else Color("372214"),tint)
+		u.diamond(Vector2(w-104,y),16,tint)
+		u.label("!",w-104,y,20,BLACK,true)
+		var text: String = ("上" if not i else "下") + (" 攻门" if critical else "  %d"%d.enemy_count)
+		u.label(text,w-49,y,20,tint.lightened(0.32),true)
 
 
 func _hover(u, v: Dictionary) -> void:
@@ -317,16 +368,13 @@ func _top(u, v: Dictionary, w: float) -> void:
 	u.label(v.wave.name if v.window_open else "尾段清场", 76, 20, 19, RIM, true)
 	u.label("第%d波  %02d:%02d" % [v.wave.wave_index, floori(secs / 60.0), secs % 60], 76, 48)
 	_bar(u, 156, 171, "城门", v.city.gate_hp, C.GATE_HP, FLAME)
-	_bar(u, w - 441, 171, "要塞" if v.wave.wave_type=="timed_siege" else "敌大营", v.camp_hp, v.wave.camp_hp, CRIMSON)
-	var fire := Vector2(363,36)
-	var skull := Vector2(w - 478,36)
-	for p in [fire, skull]:
-		var tint := FLAME if p == fire else CRIMSON
-		u.glow(p, 86, Color(tint,0.36))
-		Ink.circle(u, p,25,BLACK)
-		Ink.arc(u, p,25,0,TAU,36,BRONZE,2,true)
-		u.diamond(p + Vector2(0,25),4,RIM)
-	u.icon("soul", fire, 36)
+	_bar(u, w - 455, 167, "要塞" if v.wave.wave_type=="timed_siege" else "敌大营", v.camp_hp, v.wave.camp_hp, CRIMSON)
+	var skull := Vector2(w - 492,36)
+	_coin(u, Vector2(363,23), v.city.gold)
+	u.glow(skull, 86, Color(CRIMSON,0.36))
+	Ink.circle(u, skull,25,BLACK)
+	Ink.arc(u, skull,25,0,TAU,36,BRONZE,2,true)
+	u.diamond(skull + Vector2(0,25),4,RIM)
 	_mark(u, skull, "skull", CRIMSON, 0.95)
 	if v.wave.wave_type == "timed_siege":
 		var left: float = maxf(0,v.wave.time_limit_ticks-v.tick)*C.STEP
@@ -343,7 +391,7 @@ func _top(u, v: Dictionary, w: float) -> void:
 		if boss:
 			var warning: bool = boss.slam_tick-v.tick<=C.SLAM_WARNING
 			var tint := CRIMSON.lightened(0.34+sin(v.tick)*0.27) if warning else Color("c23348")
-			_bar(u,w/2-208,312,"无冕骨王",boss.hp,boss.initial_max_hp,tint)
+			_bar(u,w/2-216,312,"无冕骨王",boss.hp,boss.initial_max_hp,tint)
 			if warning:
 				u.label("重击",w/2-64,21,18,tint)
 		else:
@@ -351,16 +399,18 @@ func _top(u, v: Dictionary, w: float) -> void:
 				if row.kind=="boss_monarch":
 					u.label("骨王 %ds 降临 · "%ceili((row.due_tick-v.tick)*C.STEP)+u.LANES[row.lane],w/2-49,36,25,u.RED,true)
 	else:
-		_fronts(u, v, fire.x + 62, skull.x - 37)
+		_fronts(u, v, 425, skull.x - 37)
 	for i in 4:
 		var key: String = ["speed","pause","mute","help"][i]
 		var r := Rect2(w - 257 + i * 63, 10, 56, 51)
-		var active: bool = [u.speed == 2,v.paused,u.sound.muted,legend][i]
+		if i == 0:
+			r = r.grow_side(SIDE_LEFT, 19)
+		var active: bool = [u.speed == 2 or u.is_in_city(),v.paused,u.sound.muted,legend][i]
 		var tint: Color = CYAN if active else RIM
 		u.regions[key] = r
 		_plate(u, r, SLATE.lightened(0.09) if r.has_point(u.pointer) else SLATE, tint)
 		if i == 0:
-			u.label("%d×" % u.speed, r.get_center().x, 35, 22, tint)
+			u.label("0.25×" if u.is_in_city() else "%d×" % u.speed, r.get_center().x, 35, 21, tint)
 		elif i == 1:
 			_mark(u,r.get_center(),"menu" if v.paused else "pause",tint)
 		elif i == 3:
@@ -495,13 +545,11 @@ func _card(u, v: Dictionary, r: Rect2, i: int) -> void:
 		u.draw_rect(Rect2(x+4,653,r.size.x-8,30),BLACK)
 		u.label("超上限",r.get_center().x,668,18,u.RED)
 	var left := x + 15
-	var ticks: int = maxi(0,b.next_tick - v.tick)
-	var auto: bool = v.window_open and b.next_tick < v.wave.time_limit
+	var auto: bool = v.window_open and b.next_tick < v.wave.time_limit_ticks
 	var length := end - left - 14
 	u.draw_rect(Rect2(left,689,length,9),BLACK)
 	if auto:
-		var period := ceili(card.interval_ticks*v.city.buildings[b.instance_id].interval_pct/100.0)
-		var charge: float = length * clampf(1.0 - float(ticks) / period,0,1)
+		var charge: float = length * b.progress
 		u.draw_rect(Rect2(left,689,charge,9),CYAN.darkened(0.32))
 		u.draw_rect(Rect2(left,689,charge,3),CYAN)
 		u.draw_rect(Rect2(left+charge-1,687,2,13),u.ICE)
@@ -556,8 +604,9 @@ func _commands(u, v: Dictionary, x: float, width: float) -> void:
 
 
 func _transfer(u) -> void:
-	var x: float = u.width - 558
-	u.panel(Rect2(x, 240, 542, 329), u.PANEL, u.GOLD, true)
+	var x: float = u.width - (686 if u.is_in_city() else 558)
+	transfer_rect = Rect2(x, 240, 542, 329)
+	u.panel(transfer_rect, u.PANEL, u.GOLD, true)
 	u.label("%s → %s · 跨路调兵" % [u.LANES[lane], u.LANES[1-lane]], x+213, 276, 22, u.GOLD, true)
 	u.button("cancel", Rect2(x+430, 258, 92, 42), "取消")
 	var data: Dictionary = u.battle.preview_transfer(lane,"all")
@@ -623,12 +672,13 @@ func _legend(u) -> void:
 		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
 		u.label(rows[i][1], x - 165, p.y, 18, u.CREAM, false, true)
 	u.label("第4波   75秒破要塞      第5波   斩杀骨王，红闪预警重击", x, 491, 19, u.RED)
-	u.label("菱形为增援费，蓝条为自动出兵进度",x,523,18,u.MUTED)
+	u.label("菱形为增援费，蓝条为自动出兵进度",x,519,18,u.MUTED)
+	u.label("左划入城（0.25× 可建/升/调产）· 右划或点告警回防",x,550,18,u.ICE)
 	for i in 4:
 		var cx := x-280+i*160
-		_mark(u,Vector2(cx,553),[Battle.ATTACK,Battle.HOLD,"flag",Battle.RETREAT][i],RIM,0.69)
-		u.label(["进攻","驻守","插旗","撤退"][i],cx+53,553,18,u.CREAM)
-	u.button("dismiss", Rect2(x - 112, 575, 224, 50), "返回战场", "gold", 20)
+		_mark(u,Vector2(cx,578),[Battle.ATTACK,Battle.HOLD,"flag",Battle.RETREAT][i],RIM,0.69)
+		u.label(["进攻","驻守","插旗","撤退"][i],cx+53,578,18,u.CREAM)
+	u.button("dismiss", Rect2(x - 112, 597, 224, 43), "返回战场", "gold", 20)
 	u.regions["legend_panel"] = panel
 
 
