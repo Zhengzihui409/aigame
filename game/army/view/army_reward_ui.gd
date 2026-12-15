@@ -245,4 +245,6 @@ func _recap(u,x: float,d: Dictionary) -> void:
 				u._draw_organ_badge(u,c.organs[j],Rect2(cx-23+(j%5)*29,536+floori(j/5.0)*32,29,29))
 		else:
 			u.label("空营",cx,542,21,u.MUTED,true)
-	u.button("again",Rect2(x-190,625,380,65),"再来一局","gold",25)
+	u.label("种子 %d"%u.run.d.run_seed,x-377,657,20,u.MUTED)
+	u.button("retry",Rect2(x-198,625,244,65),"同种子重试","",21)
+	u.button("again",Rect2(x+67,625,330,65),"再来一局","gold",25)

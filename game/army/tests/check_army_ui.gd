@@ -2,6 +2,7 @@ extends SceneTree
 ## Run with a window for PNG evidence. Headless runs exercise the same input routes.
 const Campaign = preload("res://army/sim/army_campaign.gd")
 const Units = preload("res://army/data/units.gd")
+const Forge = preload("res://army/sim/army_forge.gd")
 const City = preload("res://army/sim/army_city.gd")
 const Main = preload("res://army/view/army_main.gd")
 const Scene = preload("res://army.tscn")
@@ -94,7 +95,7 @@ func advance(seconds: float) -> void:
 func run() -> void:
 	out = OS.get_environment("ARMY_UI_OUT")
 	if out == "":
-		out = ProjectSettings.globalize_path("res://../build/verify-v5-ui")
+		out = ProjectSettings.globalize_path("res://../build/verify-v06-ui")
 	DirAccess.make_dir_recursive_absolute(out)
 	for width in [1280, 1600]:
 		screen = width
@@ -175,9 +176,16 @@ func exercise() -> void:
 	await click("cancel")
 	check(u.battle.paused,"restart cancel")
 	await click("restart")
+	var seed_before: int = u.run.d.run_seed
 	await click("new")
+	check(u.run.d.run_seed != seed_before,"new seed")
 	await four_camps()
 	await controls()
+	await camera_replay()
+	await city_controls()
+	await rescue()
+	u.run.start(1214)
+	u.transition()
 	await campaign()
 	await loss()
 	await recovery()
@@ -414,10 +422,12 @@ func campaign() -> void:
 			await click("accept")
 		await click("next")
 	await shot("recap-win")
+	await shot("v06-recap-seeds")
 	await click("rank/organ_amounts")
 	await click("wave/4")
 	await click("close")
 	await click("again")
+	check(u.run.d.run_seed!=1214,"again randomizes")
 	check(u.prep.gold==20 and u.prep.cards.size()==2 and u.run.d.history.is_empty(),"fresh campaign")
 
 
@@ -434,10 +444,263 @@ func loss() -> void:
 	await click("camp/1")
 	await click("assign/")
 	await click("start")
+	check(u.phase==Main.PREP and u.workshop.modal=="empty","empty force confirm")
+	await shot("v06-empty-confirm")
+	await click("regroup")
+	check(u.workshop.page=="forge","regroup at workshop")
+	await click("page/scout")
+	await click("start")
+	await click("force_start")
+	await swipe(true)
+	for i in 1800:
+		if u.phase != Main.BATTLE or u.view.lanes[0].danger.level==2:
+			break
+		u._process(C.STEP*4)
+	await frame()
+	check(u.phase==Main.BATTLE and "danger/0" in u.regions,"upper critical alert")
+	await shot("v06-city-critical")
+	await click("danger/0")
 	await advance(130)
 	check(u.phase==Campaign.CAMPAIGN_LOSS and not u.recycle_time,"lost without recycling")
 	await shot("recap-loss")
-	await click("again")
+	var previous: int = u.run.d.run_seed
+	await click("retry")
+	check(u.run.d.run_seed==previous and u.phase==Main.PREP,"retry same seed")
+
+
+func touch_event(p: Vector2, down: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = 0
+	e.position = p
+	e.pressed = down
+	root.push_input(e,true)
+
+
+func drag(path: Array) -> void:
+	touch_event(path[0],true)
+	for i in range(1,path.size()):
+		var e := InputEventScreenDrag.new()
+		e.index = 0
+		e.position = path[i]
+		e.relative = path[i]-path[i-1]
+		root.push_input(e,true)
+	touch_event(path.back(),false)
+
+
+func swipe(left: bool) -> void:
+	var a := Vector2(42,151)
+	var b := Vector2(screen-42,151)
+	for i in 2:
+		drag([b,a] if left else [a,b])
+	check(u.is_in_city() == left and is_equal_approx(u._camera(),u._limit(left)),"swipe endpoint")
+	await frame()
+
+
+func city_point(key: String) -> Vector2:
+	# Locate the public picking target in either stage, without assuming the art layout.
+	for y in range(94,558,16):
+		for x in range(12,screen-10,16):
+			var item := u.pick_city_slot(Vector2(x,y))
+			if not item:
+				continue
+			var name: String = "plot/%d"%item.plot if item.type == "plot" else item.id
+			if key == name:
+				return item.screen_rect.get_center()
+	check(false,"visible city target "+key)
+	return Vector2.ZERO
+
+
+func inspect_city(key: String) -> void:
+	var p := city_point(key)
+	check(u.hit(p) == "ground","city unobstructed "+key)
+	await tap(p,true)
+	check(u.city.open() and (u.city.id == key or "plot/%d"%u.city.plot == key),"city selection "+key)
+	for edge in ["front","danger/0","danger/1","resume"]:
+		if edge in u.regions:
+			check(not u.city.bounds.intersects(u.regions[edge]),"panel clears "+edge)
+
+
+func camera_replay() -> void:
+	u.run.start(1214)
+	u.transition()
+	var still := B.new(u.prep,u.run.d.wave)
+	await click("start")
+	var moving := u.battle
+	check(still.state_hash()==moving.state_hash(),"same initial state")
+	for tick in 2400:
+		if u.phase != Main.BATTLE or still.d.result:
+			break
+		if tick%40 == 0:
+			await swipe(tick%80 == 0)
+		for n in (4 if u.is_in_city() else 1):
+			u._process(C.STEP)
+		still.step()
+		check(still.state_hash()==moving.state_hash(),"camera invariant step %d"%tick)
+	check(still.d.result.begins_with("VICTORY") and u.phase==Campaign.REWARD,"identical through settlement")
+	print("UI REPLAY ",screen," matched ticks=",still.d.tick," result=",still.d.result)
+	await click("skip")
+
+
+func city_controls() -> void:
+	u.run.start(1214)
+	u.transition()
+	u.prep.gold = 250
+	u.prep.gate_hp -= 14
+	await click("page/city")
+	await click("upgrade/barrack_0")
+	await click("page/forge")
+	await click("select/s1")
+	await click("select/p2")
+	var p := Forge.preview_fusion(u.prep,"s1","p2")
+	check(u.workshop.interval_text(p)=="5.3 → 6.6s" and is_equal_approx(u.workshop._resolved(u.prep,"s1").interval_sec,5.3),"level two exact periods")
+	await shot("v06-forge-cycle")
+	await click("cancel")
+	u.prep.cards.c3 = Units.card("c3","archer")
+	u.prep.next_id = 4
+	await click("page/scout")
+	await click("start")
+	await advance(3)
+	var digest := u.battle.state_hash()
+	for pos in [Vector2(500,16),Vector2(80,640),u.regions["command/HOLD"].get_center(),point(1,220)]:
+		drag([pos,pos-Vector2(78,0),pos])
+		check(u.hud.lane == -1 and digest==u.battle.state_hash(),"out and back no command")
+	await click("tab/0")
+	for key in ["flag","summon/s1"]:
+		await click(key)
+		var pos := point(0,180)
+		drag([pos,pos-Vector2(39,0),pos])
+		await tap(point(0,60),true)
+		await swipe(true)
+		await tap(city_point("hall"),true)
+		check(not u.city.open() and u.hud.mode != "" and u.view.reserved==0 and u.battle.state_hash()==digest,"drag and wall reject "+key)
+		await swipe(false)
+		await click("cancel")
+	await click("pause")
+	await click("observe")
+	await swipe(true)
+	await advance(2)
+	check(u.view.tick == 60 and digest==u.battle.state_hash(),"paused pan")
+	var plot := city_point("plot/0")
+	drag([plot,plot+Vector2(60,0),plot])
+	check(not u.city.open() and digest==u.battle.state_hash(),"no accidental building")
+	await inspect_city("plot/0")
+	var build: Vector2 = u.regions["city/build/mine"].get_center()
+	var camera := u._camera()
+	drag([build,build+Vector2(92,0),build])
+	check(camera==u._camera() and digest==u.battle.state_hash(),"card consumes drag, no cost")
+	touch_event(build,true)
+	u.interrupt()
+	touch_event(build,false)
+	await frame()
+	check(not u.city.open() and u.battle.paused and u.battle.state_hash()==digest,"interrupt cancels unconfirmed")
+	await click("observe")
+	await click("resume")
+	await click("speed")
+	check(u.speed==2,"set return speed")
+	await advance(4)
+	check(u.view.tick==80,"resume already in city 0.25x")
+	await inspect_city("hall")
+	await click("city/repair")
+	await click("city/upgrade")
+	check(u.view.city.gate_hp==C.GATE_HP and u.view.city.buildings.hall.level==2,"hall and repair")
+	u.back()
+	await frame()
+	await inspect_city("workshop")
+	check(not u.regions.has("city/upgrade") and not u.regions.has("fuse"),"forge locked")
+	await click("city/close")
+	for i in 3:
+		var kind: String = ["mine","altar","morgue"][i]
+		await inspect_city("plot/%d"%i)
+		await click("city/build/"+kind)
+		await click("city/upgrade")
+		check(u.view.city.buildings[u.view.city.plots[i]].level==2,"upgrade "+kind)
+		await click("city/close")
+	await inspect_city("barrack_0")
+	await click("city/pick/c3")
+	await click("city/assign")
+	check(u.view.city.barracks[0].pending_card_id=="c3","queue")
+	await shot("v06-city-barrack-queue")
+	await click("city/cancel")
+	check(u.view.city.barracks[0].pending_card_id=="" and "c3" in u.view.idle_cards,"cancel production")
+	await click("city/upgrade")
+	check(not u.regions.has("city/upgrade") and u.view.city.barracks[0].next_tick==106,"max grade, live cycle preserved")
+	await click("front")
+	await advance(0.3)
+	check(not u.is_in_city() and not u.city.open(),"back to front")
+	await click("city_view")
+	await advance(0.3)
+	check(u.is_in_city(),"city anchor")
+	await inspect_city("barrack_1")
+	await click("city/pick/c3")
+	await advance(320)
+	check(u.phase==Campaign.REWARD and not u.city.open() and u.prep.barracks[1].card_id=="p2","wave end discards preview")
+	u._process(0.3)
+	check(not u.is_in_city(),"wave end recenters")
+	await click("skip")
+
+
+func rescue() -> void:
+	u.run.start(1214)
+	u.transition()
+	for wave in [1,2]:
+		await click("start")
+		await advance(130)
+		await click("skip")
+		if wave==1:
+			await click("pick/archer")
+			await click("claim")
+		await click("next")
+		await click("finish")
+	await click("start")
+	await click("tab/1")
+	await click("command/HOLD")
+	await click("speed")
+	await advance(15.05)
+	var gold: int = u.view.city.gold
+	var archer: String = u.view.idle_cards[0]
+	check(u.view.tick==602 and u.view.city.cards[archer].kind=="archer","rescue setup")
+	await shot("v06-frontline-edge")
+	await swipe(true)
+	check(u.speed==2 and B.effective_speed(u.speed,u.is_in_city(),false)==0.25,"slow while keeping 2x")
+	await inspect_city("plot/1")
+	await shot("v06-third-camp-preview")
+	await click("city/build/barrack",true)
+	check(u.view.city.gold==gold-20 and u.city.id=="barrack_2" and u.view.city.barracks.size()==3,"pay once, new camp selected")
+	await click("city/lane")
+	await click("city/pick/"+archer)
+	await click("city/assign",true)
+	var slot3: Dictionary = u.view.city.barracks[2]
+	check(slot3.lane==1 and slot3.card_id==archer and slot3.next_tick==722,"assign lower, full first cycle")
+	var restored := Campaign.new()
+	check(restored.restore(Store.load_run(slot).snapshot) and restored.battle.state_hash()==u.battle.state_hash(),"saved immediately after assigning")
+	await advance(19.6)
+	check(u.view.tick==700 and u.view.lanes[1].danger.level==1 and u.view.lanes[1].danger.enemy_count==5,"lower alert")
+	check(u.view.city.barracks[2].remaining_ticks==22 and not u.city.bounds.intersects(u.regions["danger/1"]),"alert above inspector")
+	await shot("v06-city-barrack-assign")
+	await click("city/close")
+	await shot("v06-city-slow")
+	await inspect_city("plot/0")
+	await shot("v06-city-build-plot")
+	await click("city/close")
+	await inspect_city("barrack_2")
+	await click("danger/1",true)
+	await advance(0.3)
+	check(not u.city.open() and not u.is_in_city() and u.speed==2,"alert returns to 2x")
+	var tick: int = u.view.tick
+	await advance(0.15)
+	check(u.view.tick==tick+6,"front runs at 2x")
+	await advance(0.35)
+	for id in ["s1","p2",archer]:
+		var batches: Array = u.battle.d.batches.filter(func(row): return row.card_id==id and row.source=="auto")
+		check(not batches.is_empty() and batches.back().tick==(722 if id==archer else 720),"departure "+id)
+		if id==archer and batches:
+			check(batches.size()==1 and batches[0].lane==1 and batches[0].count==2 and batches[0].x==C.GATE_X,"two archers leave lower gate")
+	await shot("v06-lower-gate")
+	await advance(90)
+	check(u.phase==Campaign.REWARD and u.prep.plots[1]=="barrack_2" and u.prep.gold==gold-20+u.prep.income and
+		u.prep.barracks[2].card_id==archer and u.prep.barracks[2].lane==1,"third camp and cash inherited")
+	print("UI RESCUE ",screen," tick=",u.view.tick," gold=",gold," - 20 + ",u.prep.income," = ",u.prep.gold)
+	await click("skip")
 
 
 func recovery() -> void:

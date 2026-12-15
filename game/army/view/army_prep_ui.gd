@@ -37,7 +37,9 @@ func act(u, key: String) -> bool:
 	var s: Dictionary = u.prep
 	var id := key.get_slice("/",1)
 	match key.get_slice("/",0):
-		"workshop": page = "forge"
+		"workshop","regroup":
+			modal = ""
+			page = "forge"
 		"page":
 			page = id
 			city.back()
@@ -155,6 +157,12 @@ func draw(u) -> void:
 		_dialog(u,x)
 
 
+func _resolved(s: Dictionary,id: String) -> Dictionary:
+	var index := Forge.slot_of(s,id)
+	var pct: int = s.buildings[s.barracks[index].instance_id].interval_pct if index >= 0 else 100
+	return Units.resolve_card(s.cards[id],s.mana_cap,pct)
+
+
 func _lineup(u,x: float) -> void:
 	var s: Dictionary = u.prep
 	var count: int = s.barracks.size()
@@ -168,8 +176,9 @@ func _lineup(u,x: float) -> void:
 		u.hud._plate(u,r,u.INK,u.RED if lost else u.hud.BRONZE)
 		u.regions["camp/%d"%i] = Rect2(left,603,stride-77,93)
 		if b.card_id:
-			var c: Dictionary = Units.resolve_card(s.cards[b.card_id],s.mana_cap)
-			u.face(c,left+48,649,69)
+			var c := _resolved(s,b.card_id)
+			u.face(c,left+41,639,52)
+			u.label(("%.2f"%c.interval_sec).trim_suffix("0")+"s",left+41,680,18,u.ICE)
 			if lost:
 				u.draw_rect(Rect2(left+8,609,82,80),Color("260c1988"))
 			u.label(c.name if count <= 4 else Units.DEFS[c.kind].name,left+92,667,18,u.RED if lost else u.CREAM,false,true)
@@ -224,7 +233,7 @@ func _scout(u,x: float) -> void:
 func _forge(u,x: float) -> void:
 	var s: Dictionary = u.prep
 	var p := Forge.preview_fusion(s,base,mat)
-	var c: Dictionary = Units.resolve_card(s.cards[base],s.mana_cap) if base else {}
+	var c := _resolved(s,base) if base else {}
 	if p.ok:
 		c = p.after
 	_inventory(u,x-611)
@@ -308,6 +317,10 @@ func _inventory(u,left: float) -> void:
 		u.button("more/%d"%(offset+4),Rect2(left+209,526,80,43),">","" if offset+4<ids.size() else "off")
 
 
+func interval_text(p: Dictionary) -> String:
+	return "%s → %ss"%[("%.2f"%p.before.interval_sec).trim_suffix("0"),("%.2f"%p.after.interval_sec).trim_suffix("0")]
+
+
 func _changes(u,x: float,p: Dictionary,c: Dictionary) -> void:
 	u.label("缝魂工坊",x,188,26,u.GOLD,true)
 	if p.ok:
@@ -327,7 +340,8 @@ func _changes(u,x: float,p: Dictionary,c: Dictionary) -> void:
 			elif key == "cost":
 				unit = "灵"
 			u.label(names[key],x-92,y,18,u.MUTED)
-			u.label("%s → %s%s"%[str(a).trim_suffix(".0"),str(b).trim_suffix(".0"),unit],x+31,y,19,u.ICE)
+			var text := "%s → %s%s"%[str(a).trim_suffix(".0"),str(b).trim_suffix(".0"),unit]
+			u.label(interval_text(p) if key == "interval_sec" else text,x+31,y,19,u.ICE)
 			y += 25
 		if p.empty_slot >= 0:
 			u.label("%d号营将空"%(p.empty_slot+1),x,437,21,u.RED,true)
@@ -351,6 +365,13 @@ func _changes(u,x: float,p: Dictionary,c: Dictionary) -> void:
 
 func _dialog(u,x: float) -> void:
 	var s: Dictionary = u.prep
+	if modal == "empty":
+		u.dialog(600,250)
+		u.label("所有兵营均为空",x,297,29,u.RED,true)
+		u.label("无法出兵与召援",x,348,21,u.CREAM)
+		u.button("regroup",Rect2(x-251,393,235,58),"去编组","gold",22)
+		u.button("force_start",Rect2(x+16,393,235,58),"仍要出征","",21)
+		return
 	if modal == "menu":
 		u.menu()
 		return
@@ -359,7 +380,7 @@ func _dialog(u,x: float) -> void:
 			_part(u,x,s.materials[detail].organ)
 		else:
 			var p := Forge.preview_fusion(s,base,mat)
-			var c: Dictionary = Units.resolve_card(s.cards[detail]) if detail in s.cards else (p.after if p.ok else Units.resolve_card(s.cards[base]))
+			var c: Dictionary = _resolved(s,detail) if detail in s.cards else (p.after if p.ok else _resolved(s,base))
 			_details(u,x,c)
 		return
 	if modal in ["part","remove"]:

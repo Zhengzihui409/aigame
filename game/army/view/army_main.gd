@@ -6,6 +6,7 @@ const RewardUI = preload("res://army/view/army_reward_ui.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const Store = preload("res://army/sim/army_store.gd")
 const PrepUI = preload("res://army/view/army_prep_ui.gd")
+const BattleCity = preload("res://army/view/army_battle_city_ui.gd")
 const Hud = preload("res://army/view/army_hud.gd")
 const Sound = preload("res://army/view/army_sound.gd")
 const Stage = preload("res://army/view/army_stage.gd")
@@ -45,7 +46,16 @@ var view := {}
 var workshop := PrepUI.new()
 var hud := Hud.new()
 var sound := Sound.new()
-var stage := Stage.new()
+var stage = Stage.new()
+var city := BattleCity.new()
+const DRAG_THRESHOLD := 16.0
+const PAN_SECONDS := 0.22
+var drag_started := false
+var map_press := false
+var pan_elapsed := PAN_SECONDS
+var pan_from := 0.0
+var pan_to := 0.0
+var virtual_city := false
 var next_sample_ms := 0
 var bound_battle: Battle
 var width := 1280.0
@@ -81,7 +91,9 @@ func _ready() -> void:
 		hud.menu = phase == BATTLE
 		if saved.recovered:
 			tell("已恢复上次有效存档")
-	elif saved.reason != "missing":
+	elif saved.reason == "missing":
+		run.start(Campaign.pick_random_seed())
+	else:
 		tell("存档无法读取，已保留原档")
 	refresh()
 	_trace("ready")
@@ -95,7 +107,11 @@ func _trace(action: String) -> void:
 
 
 func _resize() -> void:
+	_cancel_press()
+	var ratio: float = stage.position.x / width
 	width = get_viewport_rect().size.x
+	if not stage.has_method("set_camera_x"):
+		_set_camera(-ratio * width)
 	stage.set_viewport_size(get_viewport_rect().size)
 	regions.clear()
 	queue_redraw()
@@ -111,6 +127,12 @@ func save_run() -> bool:
 
 
 func transition() -> void:
+	_cancel_press()
+	city.close()
+	if phase == BATTLE:
+		_set_camera(_limit(false))
+	elif bound_battle:
+		travel(false)
 	accumulator = 0
 	speed = 1
 	workshop = PrepUI.new()
@@ -146,9 +168,17 @@ func refresh(sync_stage := true) -> void:
 	queue_redraw()
 
 
-func interrupt() -> void:
+func _cancel_press() -> void:
 	finger = -1
 	pressed = ""
+	map_press = false
+	drag_started = false
+	pan_elapsed = PAN_SECONDS
+
+
+func interrupt() -> void:
+	_cancel_press()
+	city.close()
 	if phase == BATTLE:
 		battle.paused = true
 		hud.menu = true
@@ -175,6 +205,7 @@ func _notification(what: int) -> void:
 
 
 func back() -> void:
+	_cancel_press()
 	if confirm_reset:
 		confirm_reset = false
 	elif startup:
@@ -184,6 +215,8 @@ func back() -> void:
 			hud.close_legend(battle)
 		elif hud.menu:
 			hud.menu = false
+		elif city.open():
+			city.close()
 		elif hud.mode != "" or hud.lane >= 0:
 			hud.cancel()
 			hud.lane = -1
@@ -202,6 +235,12 @@ func back() -> void:
 
 
 func _process(delta: float) -> void:
+	if pan_elapsed < PAN_SECONDS:
+		pan_elapsed = minf(PAN_SECONDS, pan_elapsed + delta)
+		_set_camera(lerpf(pan_from, pan_to, smoothstep(0, PAN_SECONDS, pan_elapsed)))
+		if phase == BATTLE:
+			stage.set_overlay(hud.overlay(self))
+		queue_redraw()
 	if recycle_time > 0:
 		stage.tick_visual(delta, false)
 		recycle_time = maxf(0, recycle_time - delta)
@@ -214,13 +253,20 @@ func _process(delta: float) -> void:
 		message_time -= delta
 		if message_time <= 0:
 			queue_redraw()
-	if phase != BATTLE or battle.paused:
+	if phase != BATTLE:
+		return
+	if is_in_city():
+		hud.pulse += delta
+		if view.lanes[0].danger.level == 2 or view.lanes[1].danger.level == 2:
+			queue_redraw()
+	var eff := Battle.effective_speed(speed, is_in_city(), battle.paused or hud.legend or startup)
+	if eff == 0:
 		return
 	if OS.is_debug_build() and OS.has_feature("android") and Time.get_ticks_msec() >= next_sample_ms:
 		next_sample_ms = Time.get_ticks_msec() + 1000
 		print("ARMY_PERF tick=%d fps=%d draws=%d" % [view.tick, Engine.get_frames_per_second(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
-	accumulator += delta * speed
+	accumulator += delta * eff
 	var events := []
 	var stepped := false
 	while accumulator >= C.STEP:
@@ -241,21 +287,85 @@ func _process(delta: float) -> void:
 	if stepped:
 		sound.consume(events)
 		refresh(false)
-	stage.tick_visual(delta * speed, battle.paused)
+	stage.tick_visual(delta * eff, battle.paused)
+
+
+# Only the pre-citadel stage needs a translated placeholder.
+func _limit(left: bool) -> float:
+	if stage.has_method("set_camera_x"):
+		return stage.min_camera_x() if left else stage.max_camera_x()
+	return -width if left else 0.0
+
+
+func _camera() -> float:
+	return stage.camera_x() if stage.has_method("set_camera_x") else -stage.position.x
+
+
+func _set_camera(x: float) -> void:
+	if stage.has_method("set_camera_x"):
+		stage.set_camera_x(x)
+	else:
+		stage.position.x = clampf(-x, 0, width)
+		if stage.position.x > width * 0.42:
+			virtual_city = true
+		elif stage.position.x < width * 0.32:
+			virtual_city = false
+
+
+func is_in_city() -> bool:
+	return stage.in_city() if stage.has_method("set_camera_x") else virtual_city
+
+
+func travel(left: bool) -> void:
+	city.close()
+	pan_from = _camera()
+	pan_to = _limit(left)
+	pan_elapsed = 0
 
 
 func pick(pos: Vector2) -> int:
-	return stage.pick_lane(pos)
+	return -1 if world_x(pos) < C.DROP_MIN else stage.pick_lane(pos - stage.position)
 
 
 func world_x(pos: Vector2) -> float:
-	return stage.screen_to_world(pos).x
+	return stage.screen_to_world(pos - stage.position).x
+
+
+func pick_city_slot(pos: Vector2) -> Dictionary:
+	if stage.has_method("set_camera_x"):
+		return stage.pick_city_slot(pos)
+	if pos.x >= stage.position.x:
+		return {}
+	for item in city.placeholder_slots(self):
+		if item.screen_rect.has_point(pos):
+			return item
+	return {}
+
+
+func _ground(pos: Vector2) -> void:
+	if hud.menu or hud.legend:
+		hud.act(self, "ground", pos)
+		return
+	if hud.mode in ["summon", "flag"] and world_x(pos) < C.DROP_MIN:
+		return
+	if hud.mode == "":
+		var item := pick_city_slot(pos)
+		if item:
+			city.select(item)
+			return
+		if city.open():
+			city.close()
+			return
+	hud.act(self, "ground", pos)
 
 
 func hit(pos: Vector2) -> String:
 	for key in regions:
 		if regions[key].has_point(pos):
 			return key
+	if phase == BATTLE and not (hud.legend or hud.menu or startup or confirm_reset):
+		if pos.y < 74 or pos.y >= Hud.TRAY_Y or city.bounds.has_point(pos) or hud.transfer_rect.has_point(pos):
+			return "blocked"
 	return "ground"
 
 
@@ -266,10 +376,23 @@ func _input(e: InputEvent) -> void:
 			back()
 		return
 	if e is InputEventMouseMotion or e is InputEventScreenDrag:
-		if e is InputEventScreenDrag and e.index != finger:
+		if (e is InputEventScreenDrag and e.index != finger) or (e is InputEventMouseMotion and finger >= 0):
 			return
+		var last := pointer
 		pointer = e.position
-		if phase == BATTLE and hud.mode != "":
+		if finger != -1 and (drag_started or origin.distance_to(pointer) > DRAG_THRESHOLD):
+			if not drag_started:
+				last = origin
+			drag_started = true
+			if map_press:
+				city.close()
+				var dx := pointer.x - last.x
+				if stage.has_method("set_camera_x"):
+					stage.pan_camera_by_screen_dx(dx)
+				else:
+					_set_camera(_camera() + dx)
+				stage.set_overlay(hud.overlay(self))
+		elif phase == BATTLE and hud.mode != "":
 			stage.set_overlay(hud.overlay(self))
 		queue_redraw()
 		return
@@ -284,6 +407,10 @@ func _input(e: InputEvent) -> void:
 		origin = e.position
 		pointer = origin
 		pressed = hit(origin)
+		drag_started = false
+		map_press = phase == BATTLE and pressed == "ground" and not (startup or confirm_reset or hud.legend or hud.menu)
+		if map_press:
+			pan_elapsed = PAN_SECONDS
 		if phase == BATTLE and hud.mode != "":
 			stage.set_overlay(hud.overlay(self))
 		queue_redraw()
@@ -291,9 +418,11 @@ func _input(e: InputEvent) -> void:
 		finger = -1
 		pointer = e.position
 		var action := hit(pointer)
-		if not e.canceled and action == pressed and origin.distance_to(pointer) < 22:
+		if not e.canceled and not drag_started and action != "blocked" and action == pressed and origin.distance_to(pointer) <= DRAG_THRESHOLD:
 			activate(action, pointer)
 		pressed = ""
+		map_press = false
+		drag_started = false
 		queue_redraw()
 
 
@@ -307,15 +436,15 @@ func activate(action: String, pos: Vector2) -> void:
 	elif confirm_reset:
 		if action == "new":
 			startup = false
-			run.start()
+			run.start(Campaign.pick_random_seed(run.d.run_seed))
 			transition()
 		confirm_reset = false
 	elif action == "continue":
 		startup = false
 	elif action == "restart":
 		confirm_reset = true
-	elif action == "again":
-		run.start()
+	elif action in ["again", "retry"]:
+		run.start(run.d.run_seed if action == "retry" else Campaign.pick_random_seed(run.d.run_seed))
 		transition()
 	elif action == "exit":
 		if save_run():
@@ -324,13 +453,23 @@ func activate(action: String, pos: Vector2) -> void:
 		sound.toggle()
 		save_run()
 	elif phase == PREP:
-		if action == "start" and run.start_battle():
+		if action == "start" and prep.barracks.all(func(b): return b.card_id == ""):
+			workshop.modal = "empty"
+		elif (action == "start" or (action == "force_start" and workshop.modal == "empty")) and run.start_battle():
 			transition()
 		elif workshop.act(self, action):
 			save_run()
 	elif phase == BATTLE:
-		hud.act(self, action, pos)
-		if battle.paused:
+		var changed := false
+		if action == "ground":
+			_ground(pos)
+		elif action.begins_with("city/"):
+			changed = city.act(self, action)
+		else:
+			if action not in ["speed","mute","help","resume"]:
+				city.close()
+			hud.act(self, action, pos)
+		if changed or battle.paused:
 			save_run()
 	elif reward.act(self, action):
 		if phase == PREP:
@@ -350,6 +489,8 @@ func tell(s: String) -> void:
 
 func _draw() -> void:
 	regions.clear()
+	if stage.visible and not stage.has_method("set_camera_x") and stage.position.x > 0:
+		city.draw_placeholder(self)
 	if recycle_time > 0:
 		panel(Rect2(width / 2 - 230, 614, 460, 78), PANEL, GOLD, true)
 		label("灵魂回收 · 入账 %d 灵" % view.summary.recycle.received, width / 2 - 75, 653, 22, ICE, true)

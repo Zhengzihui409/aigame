@@ -113,7 +113,7 @@ func _building(u,x: float,y: float,w: float,id: String) -> void:
 		if id == slot.instance_id:
 			title = "%d号营"%(i+1)
 			if slot.card_id:
-				c = Units.resolve_card(s.cards[slot.card_id])
+				c = Units.resolve_card(s.cards[slot.card_id],s.mana_cap,b.interval_pct)
 	u.hud._plate(u,Rect2(x-w/2,y,w,205),Color("0e192aed"),u.hud.BRONZE,18)
 	u.glow(Vector2(x-88,y+57),162,Color("73cbea39"))
 	if c:
@@ -121,7 +121,8 @@ func _building(u,x: float,y: float,w: float,id: String) -> void:
 	else:
 		_crest(u,b.kind,Vector2(x-88,y+54))
 	u.label(title,x+34,y+38,23,u.GOLD,true)
-	u.label("Lv%d"%b.level,x+34,y+74,18,u.MUTED)
+	var period := "   "+("%.2f"%c.interval_sec).trim_suffix("0")+"s" if c else ""
+	u.label("Lv%d"%b.level+period,x+34,y+74,18,u.MUTED)
 	u.label(_effect(b,p.get("after",{})),x,y+115,19,u.ICE)
 	if b.kind == "workshop":
 		u.button("workshop",Rect2(x-128,y+145,256,45),"缝魂","ice")
