@@ -3,7 +3,6 @@ const Ink = preload("res://army/view/army_ink.gd")
 const C = preload("res://army/data/config.gd")
 const Campaign = preload("res://army/sim/army_campaign.gd")
 const RewardUI = preload("res://army/view/army_reward_ui.gd")
-const Organs = preload("res://army/data/organs.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const Store = preload("res://army/sim/army_store.gd")
 const PrepUI = preload("res://army/view/army_prep_ui.gd")
@@ -42,8 +41,6 @@ var startup := false
 var confirm_reset := false
 var reward := RewardUI.new()
 var styles := {}
-var side_portrait := Callable()
-var organ_icon := Callable()
 var view := {}
 var workshop := PrepUI.new()
 var hud := Hud.new()
@@ -69,15 +66,6 @@ var recycle_time := 0.0
 func _ready() -> void:
 	SANS.allow_system_fallback = false
 	SERIF.allow_system_fallback = false
-	var atlas: Script = Actors
-	for method in atlas.get_script_method_list():
-		if method.name == "draw_portrait":
-			if method.args.size() >= 5:
-				side_portrait = Callable(atlas,"draw_portrait")
-		if method.name == "draw_organ_icon":
-			organ_icon = Callable(atlas,"draw_organ_icon")
-	if not Actors.BOUNDS.has("boss_monarch"):
-		stage._actors = InterimActors.new()
 	add_child(sound)
 	add_child(stage)
 	stage.show_behind_parent = true
@@ -514,74 +502,9 @@ func _title() -> void:
 	button("restart",Rect2(x-178,572,356,56),"开始新局")
 
 
-# Removed from the render path automatically when the extended atlas is present.
-class InterimActors extends Actors:
-	var original := Actors.new()
-
-	func render(canvas: Node2D, unit: Dictionary, feet: Vector2, time: float, tick: int,
-			moving: bool, attack: float, hurt: float) -> void:
-		if BOUNDS.has(ALIAS.get(unit.kind,unit.kind)):
-			original.call("render",canvas,unit,feet,time,tick,moving,attack,hurt)
-			return
-		var size := 118 if unit.is_boss else (58 if unit.kind in ["bat","enemy_spider"] else 78)
-		var center := feet + Vector2(0,-size*0.5 + 2*sin(time*8+unit.uid))
-		silhouette(canvas,unit.kind,Rect2(center-Vector2.ONE*size/2,Vector2.ONE*size),unit.enemy)
-		canvas.draw_rect(Rect2(feet.x-24,feet.y-size,48,5),INK)
-		canvas.draw_rect(Rect2(feet.x-24,feet.y-size,48.0*unit.hp/unit.initial_max_hp,4),RED if unit.enemy else SOUL)
-
-	static func silhouette(canvas, kind: String, rect: Rect2, enemy: bool) -> void:
-		if kind in ["iron_guard","enemy_spider"]:
-			Actors.draw_portrait(canvas,"armored" if kind=="iron_guard" else "spider",[],rect)
-			var eye := rect.get_center()+rect.size*Vector2(-0.04,-0.23) if kind=="iron_guard" else rect.get_center()+rect.size*Vector2(0.18,0.04)
-			canvas.draw_texture_rect(HALO,Rect2(eye-rect.size*0.24,rect.size*0.48),false,RED if enemy else ICE)
-			return
-		var tint := RED if enemy else ICE
-		var p := rect.get_center()
-		var scale := minf(rect.size.x,rect.size.y)/100
-		canvas.draw_set_transform(p,0,Vector2.ONE*scale)
-		for side in [-1,1]:
-			var d := float(side)
-			var wing := [Vector2(0,-5),Vector2(26*d,-33),Vector2(49*d,-38),Vector2(42*d,5),
-				Vector2(29*d,1),Vector2(25*d,17),Vector2(12*d,10),Vector2(0,24)]
-			var arm := [Vector2(0,-22),Vector2(29*d,-26),Vector2(46*d,-10),Vector2(42*d,24),
-				Vector2(26*d,20),Vector2(18*d,3),Vector2(22*d,40),Vector2(6*d,40),Vector2(0,14)]
-			var shape := PackedVector2Array(wing if kind == "bat" else arm)
-			Ink.fill(canvas,shape,Color("273145") if kind != "iron_guard" else Color("4c5460"))
-			Ink.polyline(canvas,shape,tint.darkened(0.28),2,true)
-			if kind != "bat":
-				Ink.fill(canvas,[Vector2(24*d,-13),Vector2(34*d,-33),Vector2(47*d,-13),Vector2(43*d,0)],Color("667389"))
-				Ink.fill(canvas,[Vector2(27*d,6),Vector2(44*d,0),Vector2(43*d,19),Vector2(30*d,16)],Color("455264"))
-				for j in 3:
-					Ink.line(canvas,Vector2(d*4,5+j*6),Vector2(d*(20-j*2),2+j*5),BONE,3,true)
-			if kind == "boss_monarch":
-				Ink.fill(canvas,[Vector2(0,-48),Vector2(12*d,-31),Vector2(26*d,-45),Vector2(18*d,-18),Vector2(0,-18)],Color("d69542"))
-		Ink.fill(canvas,[Vector2(-18,-13),Vector2(-13,-26),Vector2(0,-30),Vector2(13,-26),Vector2(18,-13),Vector2(10,-4),Vector2(7,2),Vector2(-7,2),Vector2(-10,-4)],BONE)
-		for d in [-1,1]:
-			Ink.circle(canvas,Vector2(d*7,-12),6,INK)
-			Ink.circle(canvas,Vector2(d*7,-12),3,tint)
-			Ink.line(canvas,Vector2(d,-16),Vector2(d*15,-21),INK,3,true)
-		Ink.fill(canvas,[Vector2(0,9),Vector2(7,17),Vector2(0,29),Vector2(-7,17)],tint)
-		canvas.draw_set_transform(Vector2.ZERO)
-
-
 func _draw_portrait(canvas, kind: String, organs: Array, rect: Rect2, enemy := false) -> void:
-	if side_portrait.is_valid() and (kind in Actors.ROWS or Actors.BOUNDS.has(Actors.ALIAS.get(kind,kind))):
-		side_portrait.call(canvas,kind,organs,rect,enemy)
-	elif Actors.BOUNDS.has(Actors.ALIAS.get(kind, kind)):
-		Actors.draw_portrait(canvas, kind, organs, rect)
-	else:
-		InterimActors.silhouette(canvas,kind,rect,enemy)
+	Actors.draw_portrait(canvas, kind, organs, rect, enemy)
 
 
 func _draw_organ_badge(canvas, organ_id: String, rect: Rect2) -> void:
-	if organ_icon.is_valid():
-		organ_icon.call(canvas,organ_id,rect)
-		return
-	var i := Organs.DEFS.keys().find(organ_id)
-	var tint: Color = [CREAM,ICE,GOLD,Color("d5a9ff"),MUTED,ICE,RED,Color("9ade89"),RED,GOLD][i]
-	var p := rect.get_center()
-	var r := rect.size.x/2
-	Ink.circle(canvas,p,r,INK)
-	Ink.arc(canvas,p,r-1,0,TAU,24,tint,1.6,true)
-	canvas.draw_string(SERIF,p+Vector2(-0.55,0.41)*r,["骨","丝","牙","翼","甲","瞳","心","毒","血","棘"][i],
-		HORIZONTAL_ALIGNMENT_LEFT,-1,roundi(r*1.1),tint)
+	Actors.draw_organ_icon(canvas, organ_id, rect)

@@ -232,11 +232,6 @@ func _forge(u,x: float) -> void:
 	u.sigil(Vector2(x,309),135,u.ICE)
 	if c:
 		u.face(c,x,302,191)
-		if not u.organ_icon.is_valid() and c.organs.size()>1:
-			var part: String = c.organs.back()
-			if part not in ["web_silk","bone_marrow"]:
-				u.glow(Vector2(x+13,330),82,u.ICE)
-				u._draw_organ_badge(u,part,Rect2(x-5,312,36,36))
 		u.label(c.name,x,467,27,u.CREAM,true)
 		u.button("info/product",Rect2(x+135,444,46,45),"?")
 		u.regions["info/face"] = Rect2(x-110,185,220,244)
