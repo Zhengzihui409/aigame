@@ -5,6 +5,7 @@ const U = preload("res://army/data/units.gd")
 const O = preload("res://army/data/organs.gd")
 const Waves = preload("res://army/data/waves.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
+const City = preload("res://army/sim/army_city.gd")
 const ATTACK := "ATTACK"
 const HOLD := "HOLD"
 const RETREAT := "RETREAT"
@@ -25,6 +26,12 @@ var paused := false
 var events: Array = []
 
 
+static func effective_speed(user_speed: int, in_city: bool, is_paused: bool) -> float:
+	if is_paused:
+		return 0.0
+	return C.CITY_TIME_SCALE if in_city else float(clampi(user_speed, 1, 2))
+
+
 func _init(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fog()) -> void:
 	start(prep, wave)
 
@@ -34,6 +41,8 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 	city.phase = "battle"
 	for b in city.barracks:
 		b.next_tick = 0
+		b.pending_card_id = ""
+		b.erase("cycle_ticks")
 	d = {"version": VERSION, "tick": 0, "city": city, "reserved": 0, "camp_hp": wave.camp_hp, "regen": 0,
 		"wave": wave.duplicate(true), "lanes": [], "units": [], "batches": [], "orders": [],
 		"files": [0, 0, 0, 0], "uid": 0, "sequence": 0, "inputs": [], "pending_events": [],
@@ -62,11 +71,14 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if not state.report is Dictionary or not state.report.has_all(d.report.keys()):
 		return false
-	if not state.city is Dictionary or not Forge.City.valid(state.city):
+	if not state.city is Dictionary or not City.valid(state.city):
+		return false
+	if state.city.phase != ("battle" if state.result == "" else "end"):
 		return false
 	if not state.lanes is Array or state.lanes.size() != 2 or not state.units is Array:
 		return false
 	d = state.duplicate(true)
+	City.normalize_slots(d.city)
 	events = data.events.duplicate(true)
 	paused = true
 	return true
@@ -97,9 +109,37 @@ func ui_state() -> Dictionary:
 	view.available_mana = d.city.mana - d.reserved
 	view.window_open = _open()
 	view.summary = battle_summary()
+	view.idle_cards = idle_cards()
+	for lane in view.lanes.size():
+		view.lanes[lane].danger = _danger(lane)
 	for b in view.city.barracks:
+		# 旧 HUD 自行折算营级，卡片保留基础间隔，营位提供实际间隔。
 		b.card = {} if b.card_id == "" else U.resolve_card(view.city.cards[b.card_id], view.city.mana_cap)
+		b.pending_card = {} if b.pending_card_id == "" else U.resolve_card(view.city.cards[b.pending_card_id], view.city.mana_cap)
+		var pct: int = view.city.buildings[b.instance_id].interval_pct
+		b.interval_ticks = U.scaled_interval_ticks(b.card.get("interval_ticks", 0), pct)
+		b.interval_sec = b.interval_ticks * C.STEP
+		b.remaining_ticks = maxi(0, b.next_tick - d.tick)
+		var cycle: int = b.get("cycle_ticks", b.interval_ticks)
+		b.progress = clampf(1.0 - float(b.remaining_ticks) / cycle, 0.0, 1.0) if cycle > 0 else 0.0
 	return view
+
+
+func _danger(lane: int) -> Dictionary:
+	var line: Dictionary = d.lanes[lane]
+	var closest := C.MAP_WIDTH
+	var count := 0
+	for u in d.units:
+		if u.enemy and u.lane == lane and u.to_lane < 0:
+			closest = minf(closest, u.x)
+			count += 1
+	var level := 0
+	var recent_hit: bool = line.has("last_gate_hit_tick") and d.tick - line.last_gate_hit_tick <= C.DANGER_HIT_TICKS
+	if closest <= C.DANGER_CRIT_X or recent_hit:
+		level = 2
+	elif closest <= C.DANGER_WARN_X or (closest <= C.DANGER_APPROACH_X and count > line.count):
+		level = 1
+	return {"level":level, "closest_enemy_x":closest, "enemy_count":count}
 
 
 func _emit(type: String, info: Dictionary) -> void:
@@ -145,6 +185,130 @@ func set_lane_hold_x(lane: int, x: float) -> bool:
 
 func _reject(reason: String) -> Dictionary:
 	return {"ok": false, "reason": reason}
+
+
+# 按步边界立即生效，确认事件也随下一次 step() 交给表现层。
+func _city_action(type: String, info: Dictionary) -> void:
+	_record(type, info.duplicate())
+	_emit(type, info)
+	d.pending_events.append(info.duplicate())
+
+
+func preview_build(plot: int, kind: String) -> Dictionary:
+	return City.preview_build(d.city, plot, kind) if d.result == "" else _reject("波次结束")
+
+
+func confirm_build(plot: int, kind: String) -> Dictionary:
+	if d.result != "":
+		return _reject("波次结束")
+	var p := City.confirm_build(d.city, plot, kind)
+	if p.ok:
+		_city_action("city_build", {"plot":plot, "kind":kind, "instance_id":p.after.instance_id, "cost":p.cost})
+	return p
+
+
+func preview_upgrade(instance_id: String) -> Dictionary:
+	return City.preview_upgrade(d.city, instance_id) if d.result == "" else _reject("波次结束")
+
+
+func confirm_upgrade(instance_id: String) -> Dictionary:
+	if d.result != "":
+		return _reject("波次结束")
+	var p := City.confirm_upgrade(d.city, instance_id)
+	if p.ok:
+		if p.after.kind == "barrack":
+			# 连升时保留开工时的周期，避免已有进度倒退。
+			for b in d.city.barracks:
+				if b.instance_id == instance_id and b.card_id != "" and b.next_tick > d.tick and not b.has("cycle_ticks"):
+					b.cycle_ticks = U.resolve_card(d.city.cards[b.card_id], d.city.mana_cap, p.before.interval_pct).interval_ticks
+		_city_action("city_upgrade", {"instance_id":instance_id, "kind":p.after.kind, "level":p.after.level, "cost":p.cost})
+	return p
+
+
+func preview_repair() -> Dictionary:
+	return City.preview_repair(d.city) if d.result == "" else _reject("波次结束")
+
+
+func confirm_repair() -> Dictionary:
+	if d.result != "":
+		return _reject("波次结束")
+	var p := City.confirm_repair(d.city)
+	if p.ok:
+		_city_action("city_repair", {"repair":p.repair, "cost":p.cost, "gate_hp":d.city.gate_hp})
+	return p
+
+
+func idle_cards() -> Array[String]:
+	var ids: Array[String] = []
+	ids.assign(d.city.cards.keys())
+	for b in d.city.barracks:
+		ids.erase(b.card_id)
+		ids.erase(b.pending_card_id)
+	ids.sort()
+	return ids
+
+
+func barrack_interval_ticks(slot: int, card_id: String = "") -> int:
+	if slot < 0 or slot >= d.city.barracks.size():
+		return 0
+	var b: Dictionary = d.city.barracks[slot]
+	var id: String = card_id if card_id != "" else b.card_id
+	if not d.city.cards.has(id):
+		return 0
+	var pct: int = d.city.buildings[b.instance_id].interval_pct
+	return U.resolve_card(d.city.cards[id], d.city.mana_cap, pct).interval_ticks
+
+
+func set_barrack_lane(slot: int, lane: int) -> bool:
+	if d.result != "" or slot < 0 or slot >= d.city.barracks.size() or lane not in [0, 1]:
+		return false
+	d.city.barracks[slot].lane = lane
+	_city_action("barrack_lane", {"slot":slot, "lane":lane})
+	return true
+
+
+func preview_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dictionary:
+	if d.result != "":
+		return _reject("波次结束")
+	if slot < 0 or slot >= d.city.barracks.size() or lane not in [-1, 0, 1]:
+		return _reject("营位或路线无效")
+	var b: Dictionary = d.city.barracks[slot]
+	var p := {"ok":true, "reason":"", "slot":slot, "card_id":card_id, "lane":b.lane if lane == -1 else lane}
+	if card_id == "":
+		if b.pending_card_id == "":
+			return _reject("暂无换产预约")
+		p.mode = "cancel"
+		p.lane = b.lane
+		return p
+	if card_id not in idle_cards():
+		return _reject("需要闲置兵种")
+	var interval := barrack_interval_ticks(slot, card_id)
+	if b.card_id == "":
+		p.mode = "immediate"
+		p.eta_ticks = interval
+		p.eta_sec = interval * C.STEP
+		p.due_tick = d.tick + interval
+	else:
+		p.mode = "queued"
+		p.switch_tick = b.next_tick
+		p.next_interval_ticks = interval
+	return p
+
+
+func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dictionary:
+	var p := preview_assign_barrack(slot, card_id, lane)
+	if not p.ok:
+		return p
+	var b: Dictionary = d.city.barracks[slot]
+	b.lane = p.lane
+	if p.mode == "immediate":
+		b.card_id = card_id
+		b.next_tick = p.due_tick
+		_city_action("barrack_assign", p.duplicate())
+	else:
+		b.pending_card_id = card_id
+		_city_action("barrack_cancel" if p.mode == "cancel" else "barrack_queue", p.duplicate())
+	return p
 
 
 func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
@@ -296,10 +460,19 @@ func _spawn(card: Dictionary, lane: int, x: float, enemy: bool, batch_id: int, p
 
 func _dispatch() -> void:
 	if _open():
-		for b in d.city.barracks:
+		for slot in d.city.barracks.size():
+			var b: Dictionary = d.city.barracks[slot]
 			if b.card_id != "" and b.next_tick <= d.tick:
-				var interval := _produce(b.card_id, b.lane, C.GATE_X, "auto")
-				b.next_tick = d.tick + ceili(interval * d.city.buildings[b.instance_id].interval_pct / 100.0)
+				var base_ticks := _produce(b.card_id, b.lane, C.GATE_X, "auto")
+				if b.pending_card_id != "":
+					_emit("barrack_switch", {"slot":slot, "old_card_id":b.card_id, "card_id":b.pending_card_id})
+					b.card_id = b.pending_card_id
+					b.pending_card_id = ""
+					b.next_tick = d.tick + barrack_interval_ticks(slot)
+				else:
+					var pct: int = d.city.buildings[b.instance_id].interval_pct
+					b.next_tick = d.tick + U.scaled_interval_ticks(base_ticks, pct)
+				b.erase("cycle_ticks")
 	for row in d.wave.plan:
 		if row.actual_tick < 0 and not row.cancelled and row.due_tick <= d.tick:
 			row.actual_tick = d.tick
@@ -449,6 +622,7 @@ func _building_hit(u: Dictionary, building: String) -> void:
 		"gate":
 			amount = mini(d.city.gate_hp, amount)
 			d.city.gate_hp -= amount
+			d.lanes[u.lane].last_gate_hit_tick = d.tick
 			var r: Dictionary = d.report
 			if amount > 0 and r.first_gate_hit_tick < 0:
 				r.first_gate_hit_tick = d.tick

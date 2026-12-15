@@ -48,7 +48,11 @@ static func preview_fusion(state: Dictionary, base_id: String, mat_id: String) -
 		return _reject("同一实例")
 	if not state.cards.has(base_id):
 		return _reject("主体必须是兵种卡")
-	var before := Units.resolve_card(state.cards[base_id], state.mana_cap)
+	var base_slot := slot_of(state, base_id)
+	var interval_pct := 100
+	if base_slot >= 0:
+		interval_pct = state.buildings[state.barracks[base_slot].instance_id].interval_pct
+	var before := Units.resolve_card(state.cards[base_id], state.mana_cap, interval_pct)
 	var lost := {}
 	var incoming := {}
 	if state.cards.has(mat_id):
@@ -71,9 +75,9 @@ static func preview_fusion(state: Dictionary, base_id: String, mat_id: String) -
 			product.grafts[organ] = incoming[organ]
 	if conflicts.size() == incoming.size():
 		return _reject("重复器官")
-	var after := Units.resolve_card(product, state.mana_cap)
+	var after := Units.resolve_card(product, state.mana_cap, interval_pct)
 	return {"ok": true, "reason": "", "conflicts": conflicts, "lost": lost,
-		"empty_slot": slot_of(state, mat_id), "base_slot": slot_of(state, base_id),
+		"empty_slot": slot_of(state, mat_id), "base_slot": base_slot,
 		"before": before, "after": after, "product": product}
 
 

@@ -20,9 +20,19 @@ static func initial_state() -> Dictionary:
 	for i in 2:
 		var id := "barrack_%d" % i
 		s.buildings[id] = Buildings.building(id, "barrack")
-		s.barracks.append({"instance_id":id, "card_id":"s1" if i == 0 else "p2", "lane":i, "next_tick":0})
+		s.barracks.append(_slot(id, "s1" if i == 0 else "p2", i))
 	_refresh(s)
 	return s
+
+
+static func _slot(id: String, card_id := "", lane := 0) -> Dictionary:
+	return {"instance_id":id, "card_id":card_id, "lane":lane, "next_tick":0, "pending_card_id":""}
+
+
+# 在已校验的副本上补齐旧 schema 2 的营位字段，保留调用方原档。
+static func normalize_slots(s: Dictionary) -> void:
+	for b in s.barracks:
+		b.get_or_add("pending_card_id", "")
 
 
 static func _refresh(s: Dictionary) -> void:
@@ -42,8 +52,8 @@ static func _reject(reason: String) -> Dictionary:
 
 
 static func _quote(s: Dictionary, cost: int, info: Dictionary) -> Dictionary:
-	if s.phase != "prep":
-		return _reject("仅限整备")
+	if s.phase not in ["prep", "battle"]:
+		return _reject("当前阶段不可建设")
 	info.ok = s.gold >= cost
 	info.reason = "" if info.ok else "金币不足"
 	info.cost = cost
@@ -69,7 +79,7 @@ static func confirm_build(s: Dictionary, plot: int, kind: String) -> Dictionary:
 		s.plots[plot] = id
 		s.buildings[id] = p.after.duplicate(true)
 		if kind == "barrack":
-			s.barracks.append({"instance_id":id, "card_id":"", "lane":0, "next_tick":0})
+			s.barracks.append(_slot(id))
 		_refresh(s)
 	return p
 
@@ -152,10 +162,21 @@ static func valid(s: Dictionary) -> bool:
 			return false
 		if b.lane not in [0,1] or s.buildings.get(b.instance_id,{}).get("kind") != "barrack":
 			return false
-		if b.card_id != "":
-			if not s.cards.has(b.card_id) or b.card_id in assigned:
+		if not b.next_tick is int or b.next_tick < 0:
+			return false
+		if b.has("cycle_ticks") and (not b.cycle_ticks is int or b.cycle_ticks <= 0):
+			return false
+		var pending = b.get("pending_card_id", "")
+		if not b.card_id is String or not pending is String:
+			return false
+		if pending != "" and (b.card_id == "" or s.phase not in ["battle", "end"]):
+			return false
+		for id in [b.card_id, pending]:
+			if id == "":
+				continue
+			if not s.cards.has(id) or id in assigned:
 				return false
-			assigned.append(b.card_id)
+			assigned.append(id)
 	for item in s.morgue:
 		if not valid_remains(item):
 			return false

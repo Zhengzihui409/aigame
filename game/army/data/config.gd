@@ -2,6 +2,7 @@ extends RefCounted
 ## 雾谷五波试算。所有时间以模拟步计，位置以逻辑像素计。
 const TICK_HZ := 20 # 步/秒
 const STEP := 1.0 / TICK_HZ # 秒/步
+const CITY_TIME_SCALE := 0.25
 const WINDOW := 60 * TICK_HZ # 步，生产窗右开
 const MAP_WIDTH := 1000.0 # 像素
 const GATE_X := 80.0 # 像素
@@ -15,6 +16,10 @@ const BRIDGE_RIGHT := 550.0 # 像素
 const DROP_MIN := 95.0 # 像素
 const NEAR_END := 220.0 # 像素
 const MID_END := 560.0 # 像素
+const DANGER_WARN_X := MID_END
+const DANGER_CRIT_X := NEAR_END + 40.0
+const DANGER_APPROACH_X := DANGER_WARN_X + 100.0 # 兵力落后时提前预警，像素
+const DANGER_HIT_TICKS := 3 * TICK_HZ
 const DROP_MAX := BARRACKS_X - 40.0 # 像素，留出敌方出生区
 const MID_CHANNEL := 2 * TICK_HZ # 步
 const FAR_CHANNEL := 4 * TICK_HZ # 步

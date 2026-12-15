@@ -16,6 +16,15 @@ var d: Dictionary
 var battle: Battle
 
 
+static func pick_random_seed(exclude_seed: int = -1) -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var value := rng.randi_range(1, 2147483647)
+	while value == exclude_seed:
+		value = rng.randi_range(1, 2147483647)
+	return value
+
+
 func _init(run_seed: int = C.DEFAULT_SEED) -> void:
 	start(run_seed)
 
@@ -80,7 +89,11 @@ func commit_battle_result() -> bool:
 	d.city = battle.d.city.duplicate(true)
 	battle = null
 	for b in d.city.barracks:
+		if b.pending_card_id != "":
+			b.card_id = b.pending_card_id
+			b.pending_card_id = ""
 		b.next_tick = 0
+		b.erase("cycle_ticks")
 	r.gold_income = 0
 	d.history.append(r)
 	if r.result in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT] or d.wave_index == Waves.NAMES.size():
@@ -232,16 +245,17 @@ func restore(data: Dictionary) -> bool:
 		for item in data.reward.remains:
 			if not City.valid_remains(item):
 				return false
+	var next := data.duplicate(true)
+	City.normalize_slots(next.city)
 	var restored: Battle
 	if data.phase == BATTLE:
 		restored = Battle.new()
 		if not data.get("battle") is Dictionary or not restored.restore(data.battle):
 			return false
-		if restored.d.city != data.city or restored.d.wave.wave_index != data.wave_index:
+		if restored.d.city != next.city or restored.d.wave.wave_index != data.wave_index:
 			return false
-	d = data.duplicate(true)
+		next.city = restored.d.city
+	d = next
 	d.erase("battle")
 	battle = restored
-	if battle != null:
-		d.city = battle.d.city
 	return true

@@ -39,7 +39,11 @@ static func card(id: String, kind: String) -> Dictionary:
 	return {"id": id, "kind": kind, "origin": id, "grafts": {}}
 
 
-static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP) -> Dictionary:
+static func scaled_interval_ticks(base_ticks: int, interval_pct: int) -> int:
+	return ceili(base_ticks * interval_pct / 100.0)
+
+
+static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP, interval_pct: int = 100) -> Dictionary:
 	var d := stats(source.kind)
 	var base: Dictionary = DEFS[source.kind]
 	if C.FRIENDLY_DECAY.has(d.kind):
@@ -53,7 +57,8 @@ static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP) -> Dict
 	d.capacity = base.capacity
 	d.load = Organs.load_for(d.organs)
 	d.overload = maxi(0, d.load - d.capacity)
-	d.interval_ticks = ceili(C.BASE_PERIOD * (100 + C.LOAD_TIME * d.overload) / 100.0)
+	var base_interval := ceili(C.BASE_PERIOD * (100 + C.LOAD_TIME * d.overload) / 100.0)
+	d.interval_ticks = scaled_interval_ticks(base_interval, interval_pct)
 	d.interval_sec = d.interval_ticks * C.STEP
 	d.cost = ceili(C.BASE_COST * (100 + C.LOAD_COST * d.overload) / 100.0)
 	d.over_mana_cap = d.cost > mana_cap
