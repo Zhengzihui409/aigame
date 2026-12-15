@@ -142,9 +142,9 @@ func _night(u) -> void:
 func _district(u) -> void:
 	var w: float = u.width
 	var d: Dictionary = u.profile.d
-	var seen: Dictionary = d.discoveries
-	var count: int = seen.units.size()+seen.organs.size()+seen.enemies.size()
-	var total := Units.PLAYABLE.size()+Organs.DEFS.size()+Units.ENEMIES.size()
+	var counts: Dictionary = u.profile.atlas_counts()
+	var count: int = counts.discovered
+	var total: int = counts.total
 	var x := w*0.46
 	var forge := w*0.155
 	var stone := w*0.708
@@ -276,16 +276,22 @@ func _book(u,x: float) -> void:
 				"ice" if category == id else "",19)
 			index += 1
 		var count: int = entries[category].size()
-		var start := sheet*ATLAS_PAGE
+		# Keep the four stage bosses together on the second sheet.
+		var limit := Units.ENEMIES.size()-Units.STAGE_BOSSES.size() if category=="enemies" else ATLAS_PAGE
+		var start := sheet*limit
+		var end := mini(count,start+limit)
+		if category=="enemies" and sheet==1:
+			_rule(u,x,200,229,BRASS)
+			u.label("阶段首领",x,158,26,u.GOLD,true)
 		var stride := 1168.0/5
-		for i in range(start,mini(count,start+ATLAS_PAGE)):
+		for i in range(start,end):
 			var n := i-start
 			var row := floori(n/5.0)
-			var slots := mini(5,count-start-row*5)
+			var slots := mini(5,end-start-row*5)
 			var y := 120+row*247 if count-start>5 else 236
 			var r := Rect2(x+(n%5-slots*0.5)*stride+7,y,stride-14,232)
 			_specimen(u,r,entries[category][i],i)
-		_pager(u,x,644,count,ATLAS_PAGE)
+		_pager(u,x,644,count,limit)
 
 
 func _pager(u,x: float,y: float,count: int,limit: int) -> void:
@@ -305,7 +311,7 @@ func _creation(u,r: Rect2,c: Dictionary) -> void:
 	u.regions["creation/"+c.key] = r
 	_frame(u,r,u.GOLD if r.has_point(u.pointer) else FROST,Color("0d1c2b"))
 	u.glow(Vector2(x,y+71),229,Color(FROST,0.28))
-	u._draw_portrait(u,c.kind,c.organs,Rect2(x-97,y+10,194,124))
+	Actors.draw_portrait(u,c.kind,c.organs,Rect2(x-97,y+10,194,124))
 	u.label(c.name,x,y+148,21,u.GOLD,true)
 	var step := minf(34,245.0/c.organs.size())
 	for j in c.organs.size():
@@ -324,7 +330,7 @@ func _specimen(u,r: Rect2,c: Dictionary,index: int) -> void:
 	if category == "organs":
 		u._draw_organ_badge(u,c.id,box.grow(-11),not known)
 	else:
-		u._draw_portrait(u,c.kind,[],box,category=="enemies",not known)
+		Actors.draw_portrait(u,c.kind,[],box,category=="enemies",not known)
 	if known:
 		u.regions["entry/%d"%index] = r
 		u.label(c.name,p.x,p.y+98,23,u.CREAM,true)
@@ -346,18 +352,20 @@ func _info(u,x: float,c: Dictionary) -> void:
 			names.append(Units.DEFS[kind].name)
 		u.label("提取  ·  "+" / ".join(names),x+124,393,20,u.ICE)
 	else:
-		u._draw_portrait(u,c.kind,[],box,true)
+		Actors.draw_portrait(u,c.kind,[],box,true)
 		u.label("遭遇 %d    击杀 %d"%[c.seen,c.kills],x+124,246,22,u.RED)
 		u.label("生命 %s    攻击 %s    射程 %s"%[c.hp,c.damage,c.reach],x+124,296,20)
 		u.label("攻间 %ss    移速 %s"%[c.cooldown*C.STEP,c.speed],x+124,337,20)
+		if c.is_boss:
+			u.label(u.workshop.boss_trait(c.kind),x+124,379,19,u.RED)
 		if c.pool:
-			u.label("复活  ·  "+Units.DEFS[c.revive_kind].name,x+124,387,20,u.GOLD)
-			u.label("提取",x-67,445,19,u.MUTED)
+			u.label("复活  ·  "+Units.DEFS[c.revive_kind].name,x+124,416 if c.is_boss else 387,20,u.GOLD)
+			u.label("提取",x-81,459,19,u.MUTED)
 			for i in c.pool.size():
-				u._draw_organ_badge(u,c.pool[i],Rect2(x-18+174*i,423,44,44))
-				u.label(Organs.DEFS[c.pool[i]].name,x+80+174*i,445,19,u.ICE)
+				u._draw_organ_badge(u,c.pool[i],Rect2(x-46+143*i,437,44,44))
+				u.label(Organs.DEFS[c.pool[i]].name,x+42+143*i,459,19,u.ICE)
 		else:
-			u.label("首领  ·  无遗骸",x+124,404,20,u.GOLD)
+			u.label("首领  ·  无遗骸",x+124,434,20,u.GOLD)
 	u.button("close",Rect2(x-107,501,214,55),"返回","ice",21)
 
 
@@ -365,9 +373,10 @@ func _monument(u,x: float) -> void:
 	var d: Dictionary = u.profile.d
 	u.label("纪 念 碑",x-497,72,29,u.GOLD,true)
 	u.label("胜 %d    败 %d    最远通过 %d 波"%[d.stats.wins,d.stats.losses,d.stats.best_wave],x-214,74,20,u.CREAM)
-	u.label("探索勋章    %d / 6"%d.medals.size(),x+330,73,23,u.GOLD,true)
-	_rule(u,x-203,111,368,BRASS)
-	_rule(u,x+383,111,192,BRASS)
+	var medals := Starters.medals()
+	u.label("探索勋章    %d / %d"%[d.medals.size(),medals.size()],x+312,73,23,u.GOLD,true)
+	_rule(u,x-250,111,326,BRASS)
+	_rule(u,x+344,111,233,BRASS)
 	if d.runs.is_empty():
 		u.sigil(Vector2(x-211,315),92,BRASS)
 		u.hud._mark(u,Vector2(x-211,315),"flag",u.GOLD,2.4)
@@ -377,44 +386,53 @@ func _monument(u,x: float) -> void:
 		var y := 130.0+i%RECORDS*160
 		var won: bool = r.outcome == "win"
 		var tone: Color = u.GOLD if won else u.RED
-		_frame(u,Rect2(x-584,y,750,149),BRASS if won else Color("884955"),Color("101c2b"))
+		_frame(u,Rect2(x-584,y,664,149),BRASS if won else Color("884955"),Color("101c2b"))
 		var medal := Vector2(x-534,y+51)
 		u.glow(medal,96,Color(tone,0.22))
 		u.draw_arc(medal,29,0,TAU,40,tone,1.4,true)
 		u.hud._mark(u,medal,"HOLD" if won else "skull",tone,1.12)
 		u.label("胜" if won else "败",x-534,y+106,23,tone,true)
-		u.label(Starters.DEF[r.starter_id].name,x-412,y+32,20,u.CREAM,true)
-		var progress: String = r.stages_cleared+(" 关" if r.route else " 波")
-		u.label("%s    %.1fs    击杀 %d    门血 %d"%[progress,r.total_ticks*C.STEP,r.kills,r.gate_hp],x-144,y+32,18,u.MUTED)
+		u.label(Starters.DEF[r.starter_id].name,x-428,y+30,20,u.CREAM,true)
+		var progress: String = r.stages_cleared+("关" if r.route else "波")
+		u.label("%s  %.1fs  %d杀  门血%d"%[progress,r.total_ticks*C.STEP,r.kills,r.gate_hp],x-238,y+30,18,u.MUTED)
+		if r.get("difficulty","normal")=="blood_moon":
+			u.blood_tag(Vector2(x-57,y+30))
 		if r.route:
-			u.label(u.route_text(r),x-275,y+61,18,u.GOLD)
+			u.label(u.route_text(r),x-315,y+63,18,u.GOLD)
 		if not r.lineup:
-			u.label("空营",x-441,y+92,20,u.MUTED)
+			u.label("空营",x-441,y+108,20,u.MUTED)
 		for j in r.lineup.size():
 			var card: Dictionary = r.lineup[j]
-			var p := Vector2(x-462+j*63,y+104)
-			u.glow(p,95,Color(FROST,0.18))
-			u._draw_portrait(u,card.kind,card.organs,Rect2(p-Vector2(31,31),Vector2(62,62)))
+			var p := Vector2(x-474+j*49,y+110)
+			u.glow(p,87,Color(FROST,0.18))
+			Actors.draw_portrait(u,card.kind,card.organs,Rect2(p-Vector2(25,27),Vector2(50,54)))
 		var new_lords: Array = r.get("new_lords",[])
-		u.label(Lords.DEFS[u.RogueUI.lord(r)].name,x-113,y+96 if new_lords else y+111,18,u.GOLD,true)
+		u.label(Lords.DEFS[u.RogueUI.lord(r)].name,x-181,y+94 if new_lords else y+110,18,u.GOLD,true)
 		if new_lords:
-			u.label("新",x-160,y+123,18,u.ICE)
+			u.label("新",x-226,y+121,18,u.ICE)
 			for j in new_lords.size():
-				Actors.draw_lord_crest(u,new_lords[j],Rect2(x-141+j*36,y+107,32,32))
-		u.label("种子 %d"%r.seed,x+39,y+72,18,u.MUTED)
-		u.button("replay/%d"%i,Rect2(x-35,y+91,179,43),"同种子再战","ice",19)
+				Actors.draw_lord_crest(u,new_lords[j],Rect2(x-208+j*36,y+105,32,32))
+		var unlocked: bool = "blood_moon" in r.get("new_difficulties",[])
+		if unlocked:
+			u.label("新解锁：血月试炼",x-33,y+68,18,u.RED,true)
+		else:
+			u.label("种子 %d"%r.seed,x-33,y+68,18,u.MUTED)
+		u.button("replay/%d"%i,Rect2(x-104,y+90,165,44),"再战 %d"%r.seed if unlocked else "同种子再战","ice",18)
 		if u.has_run and not u.unfinished and r.run_id == u.run.d.run_id:
-			u.button("recap",Rect2(x+47,y+13,96,42),"战报")
-	_pager(u,x-206,640,d.runs.size(),RECORDS)
-	var index := 0
-	for id in Starters.MEDALS:
-		var p := Vector2(x+279+205*(index%2),181+floori(index/2.0)*178)
+			u.button("recap",Rect2(x-12,y+10,76,42),"战报")
+	_pager(u,x-251,640,d.runs.size(),RECORDS)
+	var short := {"archer_fusion":["骨弓主体","首次缝魂"],"collector_3":["三种造物"],
+		"first_graft":["首次缝魂"],"flawless_gate":["满门通关"],"third_barrack":["战中增营"],
+		"stage_hunter":["猎两种首领","雾谷通关"],"furnace_master":["建造熔炉","雾谷通关"]}
+	for i in medals.size():
+		var id: String = medals.keys()[i]
+		var p := Vector2(x+154+122*(i%4),210+floori(i/4.0)*248)
 		var earned: bool = id in d.medals
 		badge(u,p,id,earned)
-		u.label(Starters.MEDALS[id].name,p.x,p.y+66,21,u.GOLD if earned else u.MUTED,true)
-		var short: String = {"archer_fusion":"骨弓主体缝魂","collector_3":"造出三种造物"}.get(id,Starters.MEDALS[id].condition)
-		u.label(short,p.x,p.y+99,18,u.ICE if earned else Color("8998ad"))
-		index += 1
+		u.label(medals[id].name,p.x,p.y+70,21,u.GOLD if earned else u.MUTED,true)
+		var lines: Array = short.get(id,[medals[id].condition])
+		for j in lines.size():
+			u.label(lines[j],p.x,p.y+107+j*25,18,u.ICE if earned else Color("8998ad"))
 
 
 static func badge(u,p: Vector2,id: String,earned := true,scale := 1.0) -> void:
@@ -428,6 +446,19 @@ static func badge(u,p: Vector2,id: String,earned := true,scale := 1.0) -> void:
 	for i in 8:
 		u.hud._gem(u,p+Vector2.from_angle(i*TAU/8)*41*scale,scale*(6 if i%2==0 else 3),hue)
 	match id:
+		"stage_hunter":
+			for side in [-1,1]:
+				var base := p+Vector2(19*side,20)*scale
+				var tip := p-Vector2(23*side,24)*scale
+				u.draw_line(base,tip,edge,3*scale,true)
+				u.diamond(tip,5*scale,hue)
+			u.hud._mark(u,p,"skull",hue,1.04*scale)
+		"furnace_master":
+			for i in 3:
+				var q := p+Vector2((i-1)*13,5)*scale
+				u.diamond(q,(23 if i==1 else 13)*scale,edge)
+				u.diamond(q,(14 if i==1 else 7)*scale,hue)
+			u.draw_arc(p,25*scale,0.12,PI-0.12,28,edge,4*scale,true)
 		"third_barrack":
 			u.draw_texture_rect(u.ICONS.tower,Rect2(p-Vector2.ONE*29*scale,Vector2.ONE*58*scale),false,
 				Color.WHITE if earned else Color("52657b"))

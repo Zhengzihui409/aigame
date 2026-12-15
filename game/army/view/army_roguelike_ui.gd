@@ -94,6 +94,8 @@ func act(u, action: String) -> bool:
 			offset = int(id)
 			target = ""
 		"part": target = id
+		"keep": p = u.run.choose_enemy("standard")
+		"enemy": p = u.run.choose_enemy(id)
 		"pick": p = u.run.choose_relic(id)
 		"event": p = u.run.resolve_event(id,target if id == "trade" else "")
 	if not p:
@@ -101,11 +103,13 @@ func act(u, action: String) -> bool:
 	if not p.ok:
 		u.tell(p.reason)
 		return false
-	if p.has("organ"):
+	if key in ["enemy","keep"]:
+		u.workshop.page = "scout"
+	elif p.has("organ") and id!="skip":
 		# The exchanged stock item may still be in a preview slot.
 		if u.workshop.mat == target:
 			u.workshop.mat = ""
-		u.tell("换得 "+Organs.DEFS[p.organ].name)
+		u.tell(("已入库 · " if id=="take" else "换得 ")+Organs.DEFS[p.organ].name)
 	if id and id != "skip":
 		u.sound.play("relic")
 	expanded = false
@@ -140,12 +144,19 @@ func strip(u, r: Dictionary, start: Vector2, combat := false) -> void:
 			u.hud._plate(u,rect.grow(-1),Color("050b17b8"),u.EDGE)
 
 
+func _title(offer: Dictionary) -> String:
+	match offer.kind:
+		"enemy_choice": return "选择敌情"
+		"relic": return "选择遗物"
+	return Relics.EVENTS[offer.event_id].name
+
+
 func header(u,x: float) -> void:
 	var r: Dictionary = u.run.d.roguelike
 	strip(u,r,Vector2(x-608,79))
 	if pending(u):
 		var offer: Dictionary = u.run.extra_choice()
-		var text: String = "选择遗物" if offer.kind == "relic" else Relics.EVENTS[offer.event_id].name
+		var text: String = "敌情选择" if offer.kind=="enemy_choice" else _title(offer)
 		var rect := Rect2(x+345,79,263,51)
 		u.regions["rogue/show"] = rect
 		u.glow(rect.get_center(),326,Color("ffa73155"))
@@ -175,14 +186,24 @@ func draw(u,x: float) -> void:
 		return
 	var offer: Dictionary = u.run.extra_choice()
 	u.dialog(1176,610)
-	var relic: bool = offer.kind == "relic"
-	var title: String = "选择遗物" if relic else Relics.EVENTS[offer.event_id].name
+	var title := _title(offer)
 	u.hub._rule(u,x-194,110,69,u.hub.BRASS)
 	u.hub._rule(u,x+194,110,69,u.hub.BRASS)
 	u.label(title,x,108,31,u.GOLD,true)
 	u.button("rogue/close",Rect2(x+355,83,200,52),"先看城建 / 侦察","",20)
-	if relic:
+	if offer.kind=="enemy_choice":
+		_dossiers(u,x,offer.options)
+		return
+	if offer.kind=="relic":
 		_cards(u,x,offer.options)
+		return
+	if offer.has("organ"):
+		u.label("「雾里只剩这件遗物，还带着余温。」",x,179,22,u.CREAM,true)
+		u.sigil(Vector2(x,321),98,u.ICE)
+		u._draw_organ_badge(u,offer.organ,Rect2(x-82,239,164,164))
+		u.label(Organs.DEFS[offer.organ].name,x,462,29,u.GOLD,true)
+		u.button("rogue/event/take",Rect2(x-149,509,298,61),"收下","gold",23)
+		u.button("rogue/event/skip",Rect2(x-149,586,298,49),"离开","",20)
 		return
 	var id: String = offer.event_id
 	u.label(QUOTES[id],x,172,22,u.CREAM,true)
@@ -198,6 +219,35 @@ func draw(u,x: float) -> void:
 			u.button("rogue/event/bet",Rect2(x-295,479,590,62),
 				"押 %d金  ·  下波零门损获胜返 %d金"%[offer.stake,offer.return_gold],"gold" if p.ok else "off",22)
 	u.button("rogue/event/skip",Rect2(x-133,577,266,54),DECLINE[id],"",20)
+
+
+func _dossiers(u,x: float,options: Array) -> void:
+	for dossier in options:
+		var elite: bool = dossier.option_id=="elite"
+		var cx := x+(281 if elite else -281)
+		var tint: Color = u.RED if elite else u.ICE
+		var r := Rect2(cx-265,161,530,393)
+		var key: String = "rogue/enemy/"+dossier.option_id
+		u.hub._frame(u,r,u.GOLD if elite else tint,Color("24111d") if elite else Color("0c1929"))
+		u.glow(Vector2(cx,269),333,Color(tint,0.15))
+		u.hud._mark(u,Vector2(cx-119,210),"ATTACK" if elite else "HOLD",tint,1.1)
+		u.label(dossier.name,cx+15,209,30,tint,true)
+		u.label("%s    ·    共 %d"%[dossier.template_name,dossier.enemy_count],cx,260,22,u.CREAM)
+		var kinds: Array = dossier.counts.keys()
+		var step := minf(147.0,489.0/kinds.size())
+		for i in kinds.size():
+			var k: String = kinds[i]
+			var px := cx+(i-(kinds.size()-1)*0.5)*step
+			Actors.draw_portrait(u,k,[],Rect2(px-47,280,94,93),true)
+			u.label("× %d"%dossier.counts[k],px,390,21,tint)
+		if elite:
+			u.hud._plate(u,Rect2(cx-186,412,372,42),Color("4a1821"),u.GOLD,15)
+			u.label("+%d金 赏金 · 保底遗骸"%dossier.bounty_gold,cx,433,21,u.GOLD,true)
+		else:
+			u.hub._rule(u,cx,433,160,tint)
+		u.button(key,Rect2(cx-153,471,306,58),"迎战强袭" if elite else "迎战前锋","gold" if elite else "ice",22)
+		u.regions[key] = r
+	u.button("rogue/keep",Rect2(x-144,576,288,55),"保留常规","",21)
 
 
 func _cards(u,x: float,options: Array) -> void:

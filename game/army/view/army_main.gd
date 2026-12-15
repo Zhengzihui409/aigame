@@ -205,20 +205,25 @@ func route_text(record: Dictionary) -> String:
 	return " → ".join(names)
 
 
-func _depart(record := {}) -> void:
+func _depart(record := {}, retry := false) -> void:
 	if archive_error:
 		tell(archive_error)
 		return
 	if sync_pending and not checkpoint():
 		return
-	if record:
-		if not run.start(record.seed, record.starter_id, record.chapter_id, RogueUI.lord(record)):
+	if retry:
+		if not run.retry():
+			return
+	elif record:
+		if not run.start(record.seed, record.starter_id, record.chapter_id, RogueUI.lord(record),
+				null, record.get("difficulty","normal")):
 			return
 	elif world == null:
 		world = WorldUI.new()
 		return
 	elif not world.can_depart(self, world.selected) or not run.start(
-			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley", profile.d.selected_lord):
+			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley",
+			profile.d.selected_lord, null, profile.d.selected_difficulty):
 		return
 	world = null
 	in_hub = false
@@ -410,6 +415,7 @@ func _process(delta: float) -> void:
 		next_sample_ms = Time.get_ticks_msec() + 1000
 		print("ARMY_PERF tick=%d fps=%d draws=%d" % [view.tick, Engine.get_frames_per_second(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+	hud.enrage_left = maxf(0,hud.enrage_left-delta)
 	accumulator += delta * eff
 	var events := []
 	var stepped := false
@@ -422,6 +428,8 @@ func _process(delta: float) -> void:
 		for event in batch:
 			if event.type == "summon_cancel":
 				tell("%s · 已退回 %d 灵" % [event.reason, event.cost])
+			if event.type == "boss_enrage":
+				hud.enrage_left = Hud.ENRAGE_SECONDS
 			if event.type == "wave_end":
 				view = battle.ui_state()
 				stage.set_overlay({})
@@ -581,6 +589,8 @@ func activate(action: String, pos: Vector2) -> void:
 			_depart()
 		elif action == "close":
 			world = null
+		elif action.begins_with("difficulty/"):
+			world.difficulty(self,action.get_slice("/",1))
 		elif action.begins_with("chapter/"):
 			world.selected = action.get_slice("/",1)
 	elif recycle_time > 0:
@@ -599,8 +609,7 @@ func activate(action: String, pos: Vector2) -> void:
 	elif action in ["again","depart"]:
 		_depart()
 	elif action == "retry":
-		_depart({"seed":run.d.run_seed, "starter_id":run.d.starter_id, "chapter_id":run.d.chapter_id,
-			"lord_id":RogueUI.lord(run.d)})
+		_depart({},true)
 	elif action.begins_with("replay/"):
 		var record: Dictionary = profile.d.runs[int(action.get_slice("/",1))]
 		if unfinished:
@@ -656,6 +665,11 @@ func activate(action: String, pos: Vector2) -> void:
 	_trace(action)
 
 
+func blood_tag(p: Vector2) -> void:
+	hud._plate(self,Rect2(p-Vector2(36,16),Vector2(72,32)),Color("411421"),Color("af5653"))
+	label("血月",p.x,p.y,18,RED,true)
+
+
 func tell(s: String) -> void:
 	message = s
 	message_time = 2.1
@@ -693,6 +707,8 @@ func _draw() -> void:
 	if confirm_reset:
 		dialog(590, 266)
 		label("重开将覆盖本局进度", width/2, 297, 28, RED, true)
+		if replay.get("difficulty","normal") == "blood_moon":
+			blood_tag(Vector2(width/2+209,297))
 		var id: String = replay.starter_id if replay else profile.d.selected_starter
 		var lord_id: String = RogueUI.lord(replay) if replay else profile.d.selected_lord
 		label("%s  ·  %s  ·  "%[RogueUI.Lords.DEFS[lord_id].name,Starters.DEF[id].name] +
@@ -790,7 +806,7 @@ func face(card: Dictionary, x: float, y: float, w: float) -> void:
 	var size := Vector2(w, w * 1.18)
 	var center := Vector2(x, y)
 	glow(center, w * 1.8, Color(ICE, 0.32 if card.organs.size() > 1 else 0.16))
-	_draw_portrait(self, card.kind, card.organs, Rect2(center - size / 2, size))
+	Actors.draw_portrait(self, card.kind, card.organs, Rect2(center - size / 2, size))
 
 
 func dialog(w: float, h: float) -> void:
@@ -816,10 +832,6 @@ func sigil(p: Vector2, radius: float, tint: Color) -> void:
 		draw_line(p+dir*radius*0.81,p+dir*radius*0.93,Color(tint,0.48),1.2,true)
 		if not i%4:
 			hud._gem(self,p+dir*radius,6,tint)
-
-
-func _draw_portrait(canvas, kind: String, organs: Array, rect: Rect2, enemy := false, silhouette := false) -> void:
-	Actors.draw_portrait(canvas, kind, organs, rect, enemy, silhouette)
 
 
 func _draw_organ_badge(canvas, organ_id: String, rect: Rect2, silhouette := false) -> void:

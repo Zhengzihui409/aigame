@@ -1,4 +1,5 @@
 extends RefCounted
+const Actors = preload("res://army/view/army_actors.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
@@ -129,8 +130,16 @@ func draw(u) -> void:
 	var s: Dictionary = u.prep
 	u.draw_rect(Rect2(0,0,u.width,73),Color("080e19f9"))
 	u.hud._bar(u,x-245,197,"城门",s.gate_hp,C.GATE_HP,u.hud.FLAME)
-	u.icon("tower",Vector2(x-587,34),53)
-	u.label(u.wave_position(u.run.d.wave),x-412,35,21,u.CREAM,true)
+	var d: Dictionary = u.run.d
+	if d.mode == u.Campaign.CHAPTER:
+		u.label(u.wave_position(d.wave),x-438,20,21,u.CREAM,true)
+		var blood: bool = d.get("difficulty","normal")=="blood_moon"
+		u.label("总波 %d/%d"%[d.wave_index,d.chapter_map.total_waves],x-438-(46 if blood else 0),51,18,u.MUTED)
+		if blood:
+			u.blood_tag(Vector2(x-376,51))
+	else:
+		u.icon("tower",Vector2(x-587,34),53)
+		u.label(u.wave_position(d.wave),x-412,35,21,u.CREAM,true)
 	var coin := Vector2(x+10,36)
 	u.draw_circle(coin,17,u.GOLD)
 	u.draw_circle(coin,14,Color("8d5429"))
@@ -224,8 +233,18 @@ func _lineup(u,x: float) -> void:
 
 func _scout(u,x: float) -> void:
 	var wave: Dictionary = u.run.d.wave
-	var target: String = {"normal":"守城或破营","timed_siege":"%d秒破黑铁要塞"%(wave.time_limit_ticks*C.STEP),"boss_hunt":"斩杀无冕骨王"}[wave.wave_type]
-	var tint: Color = u.GOLD if wave.wave_type == "normal" else u.RED
+	var target := "守城或破营"
+	var tint: Color = u.GOLD
+	match wave.wave_type:
+		"timed_siege":
+			target = "%d秒破黑铁要塞"%(wave.time_limit_ticks*C.STEP)
+			tint = u.RED
+		"timed_hold":
+			target = "%d 秒坚守城门"%(wave.time_limit_ticks*C.STEP)
+			tint = u.ICE
+		"boss_hunt":
+			target = "斩杀"+wave.get("boss_name","无冕骨王")
+			tint = u.RED
 	if wave.get("template_name",""):
 		u.hud._plate(u,Rect2(x-563,158,183,52),Color("281d20"),u.hud.RIM,15)
 		u.hud._gem(u,Vector2(x-536,184),6,u.GOLD)
@@ -234,8 +253,11 @@ func _scout(u,x: float) -> void:
 	if savings:
 		u.label("   ".join(savings),x+440,184,18,u.ICE)
 	u.glow(Vector2(x,192),420,Color(tint,0.12))
-	u.label(wave.name,x-178,184,32,u.CREAM,true)
-	u.diamond(Vector2(x-53,185),7,tint)
+	u.label(wave.name,x-208,184,32,u.CREAM,true)
+	if wave.wave_type=="timed_hold":
+		u.hud._mark(u,Vector2(x-58,184),"HOLD",u.ICE,1.1)
+	else:
+		u.diamond(Vector2(x-53,185),7,tint)
 	u.label(target,x+108,184,30,tint,true)
 	for lane in 2:
 		var counts := {}
@@ -245,7 +267,7 @@ func _scout(u,x: float) -> void:
 			if row.lane == lane:
 				counts[row.kind] = counts.get(row.kind,0)+row.count
 				total += row.count
-				if row.kind == "boss_monarch":
+				if lane==wave.boss_lane and row.kind in Units.BOSSES:
 					arrival = ceili(row.plan_tick*C.STEP)
 		var y: float = 294+lane*144
 		u.panel(Rect2(x-590,y-66,1180,132),Color("0a1222ee"),u.EDGE,true)
@@ -255,7 +277,7 @@ func _scout(u,x: float) -> void:
 		for i in counts.size():
 			var k: String = counts.keys()[i]
 			var cx: float = x-412+stride*(i+0.5)
-			var boss := k == "boss_monarch"
+			var boss: bool = lane==wave.boss_lane and k in Units.BOSSES
 			var r := Rect2(cx-stride/2+4,y-51,stride-8,102)
 			u.regions["enemy/%s/%d"%[k,lane]] = r
 			if boss or r.has_point(u.pointer):
@@ -264,12 +286,15 @@ func _scout(u,x: float) -> void:
 			var center := Vector2(cx-39,y-14) if compact else Vector2(cx-54,y)
 			var size := Vector2(72,70) if compact else Vector2(96,98)
 			u.glow(center,135,Color("ff6f5333"))
-			u._draw_portrait(u,k,[],Rect2(center-size/2,size),true)
+			Actors.draw_portrait(u,k,[],Rect2(center-size/2,size),true)
 			u.label(Units.DEFS[k].name,cx if compact else cx+47,y+35 if compact else y-16,18,u.RED if boss else u.CREAM,true)
 			u.label("%ds 降临"%arrival if boss else "× %d"%counts[k],cx+40,y-14 if compact else y+18,20,u.RED)
 	var start := "出   征"
 	if u.rogue.pending(u):
-		start = "出征 · 跳过"+("遗物" if u.run.extra_choice().kind=="relic" else "事件")
+		match u.run.extra_choice().kind:
+			"enemy_choice": start = "跳过选敌 · 常规出征"
+			"relic": start = "出征 · 跳过遗物"
+			_: start = "出征 · 跳过事件"
 	u.button("start",Rect2(x-207,513,414,70),start,"gold",28)
 
 
@@ -474,12 +499,15 @@ func _dialog(u,x: float) -> void:
 		u.button("discard",Rect2(x+15,458,260,57),"丢弃并缝魂","gold",22)
 	elif modal == "enemy":
 		var c := Units.stats(detail)
-		u._draw_portrait(u,detail,[],Rect2(x-320,241,188,192),true)
+		Actors.draw_portrait(u,detail,[],Rect2(x-320,241,188,192),true)
 		u.label(c.name,x+88,224,28,u.GOLD,true)
-		u.label("生命 %s    攻击 %s    射程 %s"%[c.hp,c.damage,c.reach],x+88,284,21)
+		var hp: int = c.hp
+		if c.is_boss:
+			hp = ceili(hp*C.DIFFICULTIES[u.run.d.get("difficulty","normal")].boss_hp/100.0)
+		u.label("生命 %s    攻击 %s    射程 %s"%[hp,c.damage,c.reach],x+88,284,21)
 		u.label("攻间 %ss    移速 %s"%[c.cooldown*C.STEP,c.speed],x+88,326,20,u.ICE)
 		if c.is_boss:
-			u.label("每%d秒重击   范围%d   伤害%d"%[C.SLAM_PERIOD*C.STEP,C.SLAM_RADIUS,C.SLAM_DAMAGE],x+88,389,20,u.RED)
+			u.label(boss_trait(detail,u.run.d.get("rules_version",8)),x+88,389,20,u.RED)
 		else:
 			for i in 2:
 				var o: String = Units.REMAINS[detail][1][i]
@@ -488,8 +516,19 @@ func _dialog(u,x: float) -> void:
 	else:
 		u.label("雾谷速查",x,217,29,u.GOLD,true)
 		for i in 4:
-			u.label(["大厅与矿场每波产金，祭坛提高回灵和上限。","兵营按主路自动出兵，空营不出兵。","缝魂消耗右槽，移植件可花灵力拆回。","破垒须在时限内摧毁要塞，斩王须击杀骨王。"][i],x,278+i*43,20,u.CREAM)
+			u.label(["大厅与矿场每波产金，祭坛提高回灵和上限。","兵营按主路自动出兵，空营不出兵。","缝魂消耗右槽，移植件可花灵力拆回。","限时破垒、坚守城门或斩杀首领，依本波目标而定。"][i],x,278+i*43,20,u.CREAM)
 	u.button("close",Rect2(x-275 if modal=="conflict" else x-130,458,260,57),"返回")
+
+
+static func boss_trait(kind: String,rules := 10) -> String:
+	match kind:
+		"boss_alpha_wolf": return "追击残血 · 每10秒召唤疾狼"
+		"boss_broodmother": return "定身施毒 · 每11秒孵蛛"
+		"boss_iron_colossus": return "护甲反伤 · 每5秒重击"
+		"boss_crypt_lich": return "噬魂寒霜 · 每10秒群疗召骨"
+	if rules>=10:
+		return "半血狂怒 · 双路禁卫 · 重击范围扩大"
+	return "每%d秒重击   范围%d   伤害%d"%[C.SLAM_PERIOD*C.STEP,C.SLAM_RADIUS,C.SLAM_DAMAGE]
 
 
 func _part(u,x: float,id: String) -> void:
