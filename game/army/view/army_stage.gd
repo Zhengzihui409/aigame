@@ -20,6 +20,7 @@ const SEA := Color("5ff6cf")
 const RED := Color("ff6056")
 const INK := Color("091528")
 const LANE_HALF := 55.0
+const RANK_OFFSETS := [0,34,55,77]
 var _battle
 var _state := {}
 var _overlay := {}
@@ -37,6 +38,7 @@ var _font := WATCH_SANS.duplicate() as FontFile
 func _init() -> void:
 	_font.allow_system_fallback = false
 	_ground.draw.connect(_terrain)
+	_field.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_field.draw.connect(_paint)
 	add_child(_ground)
 	add_child(_field)
@@ -83,6 +85,14 @@ func pick_lane(screen_pos: Vector2) -> int:
 	return -1
 
 
+func bind_battle(battle) -> void:
+	bind(battle)
+
+
+func sync_state() -> void:
+	_refresh()
+
+
 func bind(battle) -> void:
 	_battle = battle
 	_fx = Effects.new()
@@ -115,12 +125,15 @@ func _formation() -> void:
 	# rank, packing rear files toward their own side instead of stacking faces.
 	var units: Array = _state.units
 	units.sort_custom(func(a,b):
+		if a.is_boss != b.is_boss:
+			return a.is_boss
 		if a.enemy != b.enemy:
 			return a.enemy
 		if a.x == b.x:
 			return a.uid < b.uid
 		return a.x < b.x if a.enemy else a.x > b.x)
 	var occupied := [[],[]]
+	_fx.sync_warnings(units,_state.tick)
 	var by_id := {}
 	for u in units:
 		by_id[u.uid] = u
@@ -137,36 +150,62 @@ func _formation() -> void:
 					p.x += (1 if u.enemy else -1)*clampf((76-distance)*0.5,0,21)
 		var team: Array = occupied[int(u.enemy)]
 		var exit_x := _map(Vector2(C.GATE_X,C.LANE_Y[u.lane])).x
-		var spacing := 27.0 if u.to_lane >= 0 else 46.0
-		var direction := 1 if u.enemy else -1
-		for rank in 2:
-			var crowded := false
-			for other in team:
-				var q: Vector2 = other.display_pos
-				if absf(q.x-p.x) < spacing-1 and absf(q.y-p.y) < spacing:
-					crowded = true
-					break
-			if not crowded:
-				break
-			var shifted := p.x+direction*(spacing+8)
-			if not u.enemy and shifted < exit_x:
-				# At the gate there is no room for rear ranks inside the tower.
-				# Move the preceding file out onto the road instead.
-				shifted = maxf(shifted,exit_x)
+		if u.is_boss:
+			p = _map(Vector2(u.x,u.y))
+		elif u.to_lane < 0:
+			var center := _map(Vector2(u.x,C.LANE_Y[u.lane]))
+			var direction := 1 if u.enemy else -1
+			var side := -1 if dy < 0 else 1
+			p.x = maxf(p.x,exit_x)
+			var danger_center := Vector2.ZERO
+			var danger_radius := 0.0
+			if not u.enemy:
+				for warning in _fx.warnings.values():
+					var origin := Vector2(warning.x,warning.y)
+					if origin.distance_to(Vector2(u.x,u.y)) <= warning.radius:
+						danger_center = origin
+						danger_radius = warning.radius
+			# Keep contact near its true location, even when a full rank is
+			# occupied. A denser third file fits inside the monarch's radius.
+			var best := p
+			var score := INF
+			var gate: bool = not u.enemy and p.x < exit_x+70
+			for rank in (8 if gate else 12):
+				var dx: int = RANK_OFFSETS[floori(rank/3.0)]
+				var x := p.x+direction*dx
+				var y := center.y+side*(33 if rank%3 == 0 else (-33 if rank%3 == 1 else 0))
+				if gate:
+					x = exit_x+floorf(rank/2.0)*57+(15 if rank%2 else 0)
+					y = center.y+side*(32 if rank%2 == 0 else -32)
+				var trial := p if rank == 0 and (not gate or dy != 0) else Vector2(clampf(x,exit_x,_width-49),y)
+				if danger_radius > 0:
+					var rel := _projection.affine_inverse()*trial-danger_center
+					trial = _map(danger_center+rel.limit_length(danger_radius-4))
+				var cost := trial.distance_to(p)*0.12
 				for other in team:
-					var front: Vector2 = other.display_pos
-					if absf(front.x-shifted) < spacing and absf(front.y-p.y) < spacing:
-						other.display_pos.x = shifted+spacing
-			if u.to_lane >= 0 and absf(shifted-_map(Vector2(u.x,u.y)).x) > 36:
-				break
-			if shifted < 32 or shifted > _width-32:
-				break
-			p.x = shifted
+					var q: Vector2 = other.display_pos
+					var delta := (q-trial).abs()
+					if delta.y > 90 or delta.x > 70:
+						continue
+					var heavy: bool = other.kind in ["brute","enemy_brute","boss_monarch"] or u.kind in ["brute","enemy_brute"]
+					var gap := 68.0 if heavy else 54.0
+					cost += maxf(0,gap-delta.x-delta.y*0.52)
+					cost += maxf(0,30-delta.length())*3
+				if cost < score:
+					score = cost
+					best = trial
+				if cost <= 0:
+					break
+			p = best
 		u.display_pos = p
 		team.append(u)
 	for u in units:
-		u.display_pos = _projection.affine_inverse()*u.display_pos
-	units.sort_custom(func(a,b): return a.display_pos.y < b.display_pos.y)
+		u.feet = u.display_pos
+		u.display_pos = _projection.affine_inverse()*u.feet
+	units.sort_custom(func(a,b): return a.feet.y < b.feet.y)
+	var bars := []
+	for u in units:
+		Actors.prepare(u,bars)
 
 
 func consume_events(events: Array) -> void:
@@ -221,9 +260,17 @@ func _terrain() -> void:
 func _paint() -> void:
 	var c := _field
 	var time := _fx.clock
+	if not _state.is_empty() and _state.wave.wave_type == "boss_hunt":
+		var moon := Vector2(_width/2-384,124)
+		_wash(c,Rect2(0,0,_width,263),Color("850d284d"),Color("cf173000"))
+		_glow(c,moon,Vector2(340,260),Color("ff142998"))
+		for i in 4:
+			_glow(c,Vector2(_width*(i+0.5)/4+sin(time*0.22+i)*46,155),
+				Vector2(640,96),Color("db29424d"))
 	for i in 7:
 		var mist := Vector2(_width*(i+0.5)/7+sin(time*0.27+i*6)*42,309+6*sin(time+i))
 		_glow(c,mist,Vector2(392,69),Color("76bfd363"))
+	var fireflies := []
 	for j in 22:
 		var x := 122.0+fposmod(j*50.5+time*5,670)
 		if x > 425 and x < 575:
@@ -233,8 +280,10 @@ func _paint() -> void:
 		Ink.line(c, p,p+Vector2(8+19*flicker,0),Color(0.69,1,0.99,0.43*flicker),1.5,true)
 		if j%3 == 0:
 			p.y -= 6+9*flicker
-			_glow(c,p,Vector2(32,41),Color(0.24,1,0.86,flicker*0.87))
+			fireflies.append([p,flicker])
 			Ink.circle(c, p,1.3+flicker,Color("cbfff2"),true,-1,true)
+	for fly in fireflies:
+		_glow(c,fly[0],Vector2(32,41),Color(0.24,1,0.86,fly[1]*0.87))
 	for x in [443,556]:
 		for y in [293,404]:
 			_flame(_map(Vector2(x,y-26)),19)
@@ -260,11 +309,8 @@ func _paint() -> void:
 			_transfer(lane,preview.get("count",0),true)
 		elif counts[lane] > 0:
 			_transfer(lane,counts[lane],false)
-	for u in units:
-		var p := _map(u.display_pos)
-		var strike := clampf((_fx.attack.get(u.uid,time)-time)/0.28,0,1)
-		var flash := clampf((_fx.hurt.get(u.uid,time)-time)/0.20,0,1)
-		_actors.render(c,u,p,time,_state.tick,_moving.get(u.uid,false),strike,flash)
+	_fx.ground(c,_projection,units,_state.tick)
+	_actors.render_army(c,units,_state.tick,_moving,_fx)
 	_fx.draw(c,_map)
 	for lane in 2:
 		var line: Dictionary = _state.lanes[lane]
@@ -383,13 +429,86 @@ func _spire(p: Vector2, scale: float, side: int) -> void:
 	c.draw_set_transform(Vector2.ZERO)
 
 
+func _fortress(p: Vector2, health: float) -> void:
+	var c := _field
+	var iron := Color("191927")
+	var edge := Color("746879")
+	var black := Color("090a16")
+	_glow(c,p-Vector2(0,137),Vector2(345,340),Color("e009328c"))
+	c.draw_set_transform(p)
+	_poly(c,[-108,0,-88,-74,-75,-144,-49,-152,-44,-217,42,-217,
+		64,-143,92,-140,106,0,0,12],black)
+	# Recessed keep with glowing lancet windows.
+	_poly(c,[-42,-200,42,-200,51,-109,-50,-109],Color("343042"))
+	for i in range(-2,3):
+		var x := i*15
+		var y := -184+absi(i)*7
+		_poly(c,[x-5,-128,x-5,y,x,y-10,x+5,y,x+5,-128],black)
+		Ink.line(c,Vector2(x,y),Vector2(x,-139),Color("ff3035"),3,true)
+	for i in range(-2,3):
+		var x := i*20
+		_poly(c,[x-8,-197,x-8,-218,x,-226,x+8,-218,x+8,-197],iron)
+		Ink.line(c,Vector2(x-7,-216),Vector2(x,-224),edge,2,true)
+	Ink.line(c,Vector2(-48,-199),Vector2(48,-199),edge,3,true)
+	# Battered curtain wall, projecting flanking towers and iron merlons.
+	for side in [-1,1]:
+		c.draw_set_transform(p,0,Vector2(side,1))
+		_poly(c,[0,-141,84,-128,95,-5,0,7],iron)
+		for j in 8:
+			var y := -123+j*15
+			Ink.line(c,Vector2(3,y),Vector2(72,y+6),black,2)
+			Ink.line(c,Vector2(24+j%2*12,y+3),Vector2(24+j%2*12,y+16),black,2)
+		_poly(c,[44,-3,51,-154,44,-175,97,-175,90,-145,105,-10,72,1],black)
+		_poly(c,[50,-6,56,-148,72,-143,72,-3],Color("413744"))
+		_poly(c,[72,-3,72,-143,86,-148,97,-11],Color("262536"))
+		for i in 3:
+			var x := 46+i*19
+			_poly(c,[x,-160,x,-186,x+12,-186,x+13,-160],Color("413c4b"))
+			Ink.line(c,Vector2(x,-186),Vector2(x+12,-186),edge,3)
+		for y in [-155,-91,-33]:
+			var pts := PackedVector2Array([Vector2(49,y-3),Vector2(72,y+2),Vector2(94,y-3)])
+			Ink.polyline(c,pts,black,10,true)
+			Ink.polyline(c,pts,edge,2,true)
+			for x in [57,70,85]:
+				Ink.circle(c,Vector2(x,y+1),1.8,Color("caa48e"))
+		for x in [63,80]:
+			Ink.line(c,Vector2(x,-133),Vector2(x,-107),black,7,true)
+			Ink.line(c,Vector2(x,-132),Vector2(x,-109),RED,2,true)
+		_poly(c,[48,-63,88,-63,79,-48,60,-48],black)
+		_poly(c,[52,-63,85,-63,79,-57,58,-57],Color("af6d56"))
+		_poly(c,[54,-64,56,-85,64,-74,71,-103,75,-80,83,-85,81,-64],Color("db1232"))
+		_poly(c,[59,-64,69,-86,72,-69,77,-75,77,-64],Color("ffac69"))
+		Ink.polyline(c,[Vector2(46,-107),Vector2(26,-88),Vector2(30,-76),Vector2(15,-55)],black,4,true)
+	c.draw_set_transform(p)
+	_poly(c,[-41,-1,-39,-75,-27,-99,0,-122,27,-99,39,-75,41,-1],edge)
+	_poly(c,[-37,0,-34,-72,-21,-96,0,-114,21,-96,34,-72,37,0],black)
+	_poly(c,[-30,-4,-27,-69,0,-98,27,-69,30,-4],Color("80152b"))
+	for i in range(-3,4):
+		var x := i*9
+		var top := -94+absf(x)
+		_poly(c,[x-3,top,x+3,top,x+3,-17,x,-8,x-3,-17],black)
+		Ink.line(c,Vector2(x-2,top+1),Vector2(x-2,-18),edge,1.4)
+	for y in [-59,-26]:
+		Ink.line(c,Vector2(-33,y),Vector2(33,y),black,8)
+		Ink.line(c,Vector2(-33,y-2),Vector2(33,y-2),edge,1.5)
+	_gem(c,Vector2(0,-111),20,RED)
+	_gem(c,Vector2(0,-111),9,GOLD)
+	c.draw_set_transform(Vector2.ZERO)
+	for side in [-1,1]:
+		_glow(c,p+Vector2(side*69,-76),Vector2.ONE*(97+9*sin(_fx.clock*8+side)),Color("ff1d2ec0"))
+	_damage(p,health,1.15)
+
+
 func _camp() -> void:
 	var c := _field
 	var p := _map(Vector2(C.CAMP_X,350))+_fx.shake("camp")+Vector2(16,83)
 	_glow(c,p,Vector2(330,93),Color("110e23"))
 	var broken: bool = _state.camp_hp <= 0
 	if _overlay.get("show_world_bars",true):
-		_meter(Vector2(p.x+3,121),142,float(_state.camp_hp)/C.CAMP_HP,RED)
+		_meter(Vector2(p.x+3,121),142,float(_state.camp_hp)/_state.wave.camp_hp,RED)
+	if not broken and _state.wave.wave_type == "timed_siege":
+		_fortress(p,float(_state.camp_hp)/_state.wave.camp_hp)
+		return
 	if not broken:
 		_glow(c,p-Vector2(0,124),Vector2(344,332),Color("ff142c90"))
 		for side in [-1,1]:
@@ -417,7 +536,7 @@ func _camp() -> void:
 			var y := -52+i*16
 			_poly(c,[26,y,47,y-14,54,y-10,36,y-4,23,y+15],Color("a35454"))
 	c.draw_set_transform(Vector2.ZERO)
-	_damage(p,float(_state.camp_hp)/C.CAMP_HP,1.0)
+	_damage(p,float(_state.camp_hp)/_state.wave.camp_hp,1.0)
 	var heart := p-Vector2(0,84+4*sin(_fx.clock*2))
 	_glow(c,heart,Vector2(160,178),Color("ff282adb"))
 	_gem(c,heart,38,Color("ff2038"))
@@ -443,14 +562,17 @@ func _damage(p: Vector2, health: float, scale: float) -> void:
 		Ink.polyline(_field, fissure,Color("ff8a48"),2.6*scale,true)
 		Ink.line(_field, fissure[3],fissure[3]+Vector2(-14*side,2)*scale,GOLD,1.4*scale,true)
 		_glow(_field,root,Vector2.ONE*61*scale,Color("ff39089a"))
+		var plumes := []
 		for j in 7:
 			var t := fposmod(_fx.clock*0.6+j/7.0+i*0.4,1)
 			var smoke := root+Vector2(10*sin(i+t*7)+side*t*43,-117*t)*scale
 			var size := (31+47*t)*scale
 			var tint := Color("532e3c").lerp(Color("9ba0bd"),t)
-			_glow(_field,smoke,Vector2.ONE*size,Color(tint,(1-t)*0.94))
+			plumes.append([smoke,size,Color(tint,(1-t)*0.94)])
 			Ink.circle(_field, smoke,size*0.22,Color(tint,(1-t)*0.4),true,-1,true)
 			Ink.circle(_field, smoke+Vector2(9,7),1.4,Color(GOLD,1-t))
+		for plume in plumes:
+			_glow(_field,plume[0],Vector2.ONE*plume[1],plume[2])
 
 
 func _label(p: Vector2, text: String, color: Color, size := 18) -> void:
