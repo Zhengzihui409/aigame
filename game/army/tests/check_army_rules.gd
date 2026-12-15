@@ -354,7 +354,7 @@ func _save() -> void:
 	f.close()
 	check(Store.load_run(slot).reason == "incompatible" and not Store.save(b.snapshot(), slot),
 		"preserve incompatible")
-	for suffix in ["", ".bak", ".bad", ".tmp"]:
+	for suffix in ["", ".bak", ".bad", ".tmp", ".incompatible.bak"]:
 		if FileAccess.file_exists(path + suffix):
 			DirAccess.remove_absolute(path + suffix)
 

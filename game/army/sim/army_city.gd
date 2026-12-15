@@ -107,3 +107,58 @@ static func confirm_repair(s: Dictionary) -> Dictionary:
 		s.gold = p.gold_after
 		s.gate_hp = p.gate_after
 	return p
+
+
+static func valid_remains(item: Variant) -> bool:
+	return item is Dictionary and item.has_all(["id","uid","kind","revive_kind","pool","roll","wave_index"]) \
+		and Units.REMAINS.has(item.kind) and item.revive_kind in Units.PLAYABLE and item.pool is Array \
+		and item.roll is int and item.roll >= 0 and item.roll < item.pool.size() and Organs.DEFS.has(item.pool[item.roll])
+
+
+static func valid(s: Dictionary) -> bool:
+	var initial := initial_state()
+	if not s.has_all(initial.keys()):
+		return false
+	for key in initial:
+		if typeof(s[key]) != typeof(initial[key]):
+			return false
+	if s.gold < 0 or s.mana < 0 or s.mana > s.mana_cap or s.gate_hp < 0 or s.gate_hp > C.GATE_HP:
+		return false
+	if s.plots.size() != C.PLOTS or not s.buildings.has_all(initial.buildings.keys()):
+		return false
+	for id in s.buildings:
+		var b = s.buildings[id]
+		if not b is Dictionary or not b.has_all(["instance_id","level","kind","plot_index","branch_id","next_grades"]):
+			return false
+		if id != b.instance_id or not b.level is int or not b.plot_index is int or not Buildings.NAMES.has(b.kind):
+			return false
+		if Buildings.grade(b.kind,b.level).is_empty() or b != Buildings.building(id,b.kind,b.plot_index,b.level):
+			return false
+	for i in s.plots.size():
+		var id = s.plots[i]
+		if id != "" and (not s.buildings.has(id) or s.buildings[id].plot_index != i):
+			return false
+	for id in s.cards:
+		var card = s.cards[id]
+		if not card is Dictionary or card.get("id") != id or card.get("kind") not in Units.PLAYABLE:
+			return false
+		if not card.get("grafts") is Dictionary or Units.DEFS[card.kind].native in card.grafts:
+			return false
+		if not Organs.DEFS.has_all(card.grafts.keys()):
+			return false
+	var assigned := []
+	for b in s.barracks:
+		if not b is Dictionary or not b.has_all(["instance_id","lane","next_tick","card_id"]):
+			return false
+		if b.lane not in [0,1] or s.buildings.get(b.instance_id,{}).get("kind") != "barrack":
+			return false
+		if b.card_id != "":
+			if not s.cards.has(b.card_id) or b.card_id in assigned:
+				return false
+			assigned.append(b.card_id)
+	for item in s.morgue:
+		if not valid_remains(item):
+			return false
+	var expected := s.duplicate(true)
+	_refresh(expected)
+	return expected == s and s.morgue.size() <= s.morgue_capacity

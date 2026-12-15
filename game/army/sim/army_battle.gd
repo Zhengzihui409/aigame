@@ -58,6 +58,14 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if not data.get("events") is Array or not data.get("paused") is bool:
 		return false
+	if not state.wave is Dictionary or not state.wave.has_all(d.wave.keys()) or not state.wave.plan is Array:
+		return false
+	if not state.report is Dictionary or not state.report.has_all(d.report.keys()):
+		return false
+	if not state.city is Dictionary or not Forge.City.valid(state.city):
+		return false
+	if not state.lanes is Array or state.lanes.size() != 2 or not state.units is Array:
+		return false
 	d = state.duplicate(true)
 	events = data.events.duplicate(true)
 	paused = true

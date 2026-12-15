@@ -1,13 +1,21 @@
 extends RefCounted
 ## 仅处理军团战局。二进制 Variant 保留整数键和浮点精度，不允许反序列化对象。
 const Battle = preload("res://army/sim/army_battle.gd")
+const Campaign = preload("res://army/sim/army_campaign.gd")
 const PREFIX := "user://army-fog-"
-const SCHEMA_VERSION := 1
+const SCHEMA_VERSION := Campaign.VERSION
 const MAX_BYTES := 16 * 1024 * 1024 # 字节，异常文件拒读
 
 
 static func _path(slot: String) -> String:
 	return PREFIX + slot + ".save" if slot.is_valid_identifier() else ""
+
+
+static func _valid(snapshot: Dictionary) -> bool:
+	# 保留单波实验的读写入口，禁止两种模式相互覆盖。
+	if snapshot.has("schema_version"):
+		return Campaign.new().restore(snapshot)
+	return Battle.new().restore(snapshot)
 
 
 static func _read(path: String) -> Dictionary:
@@ -26,7 +34,7 @@ static func _read(path: String) -> Dictionary:
 		return {"ok": false, "reason": "corrupt"}
 	if payload.schema_version != SCHEMA_VERSION:
 		return {"ok": false, "reason": "incompatible"}
-	if not payload.get("snapshot") is Dictionary or not Battle.new().restore(payload.snapshot):
+	if not payload.get("snapshot") is Dictionary or not _valid(payload.snapshot):
 		return {"ok": false, "reason": "incompatible"}
 	return {"ok": true, "reason": "", "snapshot": payload.snapshot, "recovered": false}
 
@@ -40,10 +48,16 @@ static func _digest(bytes: PackedByteArray) -> PackedByteArray:
 
 static func save(snapshot: Dictionary, slot := "run") -> bool:
 	var path := _path(slot)
-	if path == "" or not Battle.new().restore(snapshot):
+	if path == "" or not _valid(snapshot):
 		return false
 	var old := _read(path)
 	if old.reason == "incompatible":
+		if not FileAccess.file_exists(path + ".incompatible.bak"):
+			DirAccess.copy_absolute(path, path + ".incompatible.bak")
+		return false
+	if old.ok and old.snapshot.has("schema_version") != snapshot.has("schema_version"):
+		return false
+	if not old.ok and _read(path + ".bak").reason == "incompatible":
 		return false
 	var data := var_to_bytes({"schema_version": SCHEMA_VERSION, "snapshot": snapshot})
 	if data.size() + 32 > MAX_BYTES:
