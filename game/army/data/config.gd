@@ -71,6 +71,10 @@ const STATS := {
 	"enemy_wraith": [70, 14, 18, 84.0, 36.0, 0, 0.0],
 	"enemy_spider": [72, 16, 20, 40.0, 145.0, 0, 0.0],
 	"enemy_brute": [320, 35, 32, 27.0, MELEE, 0, 0.0],
+	"boss_alpha_wolf": [1040, 36, 16, 105.0, MELEE, 0, 0.0],
+	"boss_broodmother": [980, 30, 21, 37.0, 165.0, 0, 0.0],
+	"boss_iron_colossus": [1420, 56, 32, 26.0, MELEE, 0, 0.0],
+	"boss_crypt_lich": [1300, 35, 23, 35.0, 180.0, 0, 0.0],
 	"boss_monarch": [1850, 68, 28, 35.0, MELEE, 0, 0.0],
 }
 # 共用敌我编号的兵种仅我方有稳定期（秒）和每秒衰败率。
@@ -89,11 +93,33 @@ const SLAM_WARNING := TICK_HZ # 步
 const SLAM_RADIUS := 125.0 # 像素
 const SLAM_DAMAGE := 44 # 点/只
 
+# V0.10 雾谷。倍率按百分数，生命、预算和每座建筑的收入分别向上取整。
+const DIFFICULTIES := {"normal":{"name":"普通", "threat":100, "boss_hp":100, "income":100},
+	"blood_moon":{"name":"血月试炼", "threat":120, "boss_hp":120, "income":115}}
+const HOLD_LIMIT := 55 * TICK_HZ
+const ELITE_THREAT := 120
+const ELITE_BOUNTY := 6
+const BOSS_SUMMON := {
+	"boss_alpha_wolf":{"guard":"wolf", "period":10 * TICK_HZ},
+	"boss_broodmother":{"guard":"enemy_spider", "period":11 * TICK_HZ},
+	"boss_crypt_lich":{"guard":"bone_guard", "period":10 * TICK_HZ},
+}
+const GUARDS_PER_CALL := 2
+const GUARD_CALL_LIMIT := 3
+const LICH_HEAL_RADIUS := 225.0
+const LICH_HEAL := 36
+const SLAM_BOSSES := ["boss_iron_colossus","boss_monarch"]
+const COLOSSUS_WARNING := 24 # 1.2 秒
+const ENRAGE_THRESHOLD := 0.50
+const ENRAGE_PERIOD := 0.75
+const ENRAGE_RADIUS := 145.0
+
 const START_GOLD := 20 # 金
 const PLOTS := 3 # 块
 const PRICES := { # 各级购置或升至该级费用（金）
 	"hall": [0, 20, 32], "workshop": [0], "mine": [12, 16, 24],
 	"altar": [12, 15, 22], "barrack": [20, 14, 22], "morgue": [8, 12, 18],
+	"furnace": [18, 22, 26],
 }
 const HALL_INCOME := [16, 24, 34] # 金/波
 const MINE_INCOME := [8, 15, 24] # 金/波

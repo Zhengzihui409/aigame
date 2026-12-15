@@ -14,7 +14,12 @@ const WORLD_EDGES := [
 	["corrupted_forest","molten_abyss"], ["bone_wastes","molten_abyss"], ["molten_abyss","sky_sanctuary"],
 ]
 const STAGES := 4
-const WAVES_PER_STAGE := 2
+const WAVES_PER_STAGE := 2 # V0.8 / V0.9
+const STAGE_LENGTHS := [2,3,3,2]
+const STAGE_BOSS := {"n1a":"boss_alpha_wolf", "n1b":"boss_broodmother",
+	"n2a":"boss_iron_colossus", "n2b":"boss_crypt_lich", "n3":"boss_monarch"}
+const TROPHY_GOLD := [0,8,10,0]
+const BLUEPRINT := ["","furnace","",""]
 const FOG_NODES := {
 	"n0":{"name":"荒废哨站", "theme":"outpost", "depth":0, "next":["n1a","n1b"],
 		"threats":["bone_guard","armored"], "organs":["bone_marrow","iron_plate"]},
@@ -39,18 +44,33 @@ static func wave_seed(run_seed: int, node_id: String, stage_wave: int, domain: S
 	return hash([run_seed, node_id, stage_wave, domain])
 
 
-static func generate_map(chapter_id: String, run_seed: int) -> Dictionary:
+static func wave_count(depth: int, rules_version: int) -> int:
+	return STAGE_LENGTHS[depth] if rules_version >= 10 else WAVES_PER_STAGE
+
+
+static func wave_offset(depth: int, rules_version: int) -> int:
+	var offset := 0
+	for i in depth:
+		offset += wave_count(i, rules_version)
+	return offset
+
+
+static func generate_map(chapter_id: String, run_seed: int, rules_version := 10) -> Dictionary:
 	if not playable(chapter_id):
 		return {}
 	var nodes := FOG_NODES.duplicate(true)
 	for id in nodes:
 		var node: Dictionary = nodes[id]
 		node.id = id
-		node.wave_count = WAVES_PER_STAGE
+		node.wave_count = wave_count(node.depth, rules_version)
+		if rules_version >= 10:
+			node.stage_boss = STAGE_BOSS.get(id, "")
+			node.blueprint_reward = BLUEPRINT[node.depth]
+			node.stage_trophy_gold = TROPHY_GOLD[node.depth]
 		node.is_boss_node = node.next.is_empty()
 		node.offset_y = hash([run_seed, id, "map"]) % 17 - 8 # 逻辑像素，不改变连线
 		node.wave_seeds = []
 		for i in range(1, node.wave_count + 1):
 			node.wave_seeds.append(wave_seed(run_seed, id, i, "enemy"))
 	return {"chapter_id":chapter_id, "run_seed":run_seed, "nodes":nodes, "start_node":"n0",
-		"total_stages":STAGES, "total_waves":STAGES * WAVES_PER_STAGE}
+		"total_stages":STAGES, "total_waves":wave_offset(STAGES, rules_version)}

@@ -72,8 +72,9 @@ func _world() -> void:
 	check(c.start(SEED, "wolf_pack", FOG) and c.d.city.cards.has("w1") and c.d.current_node == "n0" and
 		c.d.visited_nodes == ["n0"] and c.d.stage_index == 1 and c.d.stage_wave == 1 and c.d.wave_index == 1,
 		"chapter restart and alternate starter")
-	var map := Chapters.generate_map(FOG, SEED)
-	check(map == c.d.chapter_map and map != Chapters.generate_map(FOG, SEED + 1) and
+	check(c.restore(Legacy.chapter(SEED)), "V0.8 fixed world fixture")
+	var map := Chapters.generate_map(FOG, SEED, 8)
+	check(map == c.d.chapter_map and map != Chapters.generate_map(FOG, SEED + 1, 8) and
 		map.nodes.size() == 6 and map.total_stages == 4 and map.total_waves == 8, "seeded map")
 	var routes := []
 	for first in map.nodes.n0.next:
@@ -87,8 +88,8 @@ func _world() -> void:
 		check(node.wave_count == 2 and node.is_boss_node == (id == "n3") and node.threats.size() == 2 and
 			node.organs.size() == 2, "node metadata " + id)
 		for i in [1,2]:
-			var wave := Waves.chapter_wave(FOG, id, i, SEED)
-			check(wave == Waves.chapter_wave(FOG, id, i, SEED) and wave.enemy_seed == node.wave_seeds[i-1] and
+			var wave := Waves.chapter_wave(FOG, id, i, SEED, 8)
+			check(wave == Waves.chapter_wave(FOG, id, i, SEED, 8) and wave.enemy_seed == node.wave_seeds[i-1] and
 				wave.enemy_seed not in seeds and wave.stage_wave_key == "%s:%d" % [id, i] and
 				wave.node_name == node.name and wave.theme == node.theme and wave.stage_wave == i and
 				wave.stage_index == node.depth + 1 and wave.stage_waves == 2 and wave.total_stages == 4, "wave " + id)

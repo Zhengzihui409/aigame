@@ -17,3 +17,13 @@ const MEDALS := {
 	"third_barrack": {"name":"战中奇兵", "condition":"战斗中增建兵营"},
 	"collector_3": {"name":"缝魂学徒", "condition":"累计造出三种不同造物"},
 }
+
+# 旧纪念碑只绘制 MEDALS 六个图标。新版使用 medals() 获取全部八项。
+const CHAPTER_MEDALS := {
+	"stage_hunter": {"name":"雾谷猎王", "condition":"累计击败两位不同阶段首领并通关雾谷"},
+	"furnace_master": {"name":"熔炉匠师", "condition":"建成血肉熔炉并通关雾谷"},
+}
+
+
+static func medals() -> Dictionary:
+	return MEDALS.merged(CHAPTER_MEDALS)

@@ -14,6 +14,14 @@ const SCOUT := [
 
 # V0.8 出兵表仅供旧远征复原。新局沿用节点名、任务与营血。
 const CHAPTER_WAVES := {
+	"n1a:3":{"name":"月下狼嚎", "camp_hp":1150, "wave_type":"boss_hunt",
+		"scout":"第12秒噬月狼王从%s路扑来，每10秒召唤疾狼。击败狼王。"},
+	"n1b:3":{"name":"毒巢深处", "camp_hp":1150, "wave_type":"boss_hunt",
+		"scout":"第12秒毒巢蛛后从%s路入场，毒网缠身，每11秒孵蛛。击败蛛后。"},
+	"n2a:3":{"name":"巨像苏醒", "camp_hp":1450, "wave_type":"boss_hunt",
+		"scout":"第12秒黑铁巨像从%s路入场。避开震地重击，击败巨像。"},
+	"n2b:3":{"name":"亡者归来", "camp_hp":1450, "wave_type":"boss_hunt",
+		"scout":"第12秒墓园巫妖从%s路入场，每10秒群疗并召唤骨兵。击败巫妖。"},
 	"n0:1":{"name":"哨站残兵", "camp_hp":800, "scout":"两路骨兵先行，重甲随后。",
 		"rows":[[0,0,"bone_guard",3], [0,1,"bone_guard",3], [9,0,"armored",1], [12,1,"bone_guard",3],
 			[20,1,"armored",1], [26,0,"bone_guard",3], [37,1,"bone_guard",4], [50,0,"armored",2]]},
@@ -101,34 +109,68 @@ static func fog() -> Dictionary:
 
 
 # 保持 fog_wave() 原始计划和单波实验接口不变，远征层才补上位置。
-static func stage_info(node_id: String, stage_wave: int) -> Dictionary:
+static func stage_info(node_id: String, stage_wave: int, rules_version := 10) -> Dictionary:
 	var classic := node_id == "classic"
 	var node: Dictionary = {} if classic else Chapters.FOG_NODES[node_id]
 	return {"stage_wave_key":"%s:%d" % [node_id, stage_wave], "node_id":node_id,
 		"node_name":"雾谷" if classic else node.name, "theme":"fog_valley" if classic else node.theme,
 		"stage_index":1 if classic else node.depth + 1, "stage_wave":stage_wave,
 		"total_stages":1 if classic else Chapters.STAGES,
-		"stage_waves":NAMES.size() if classic else Chapters.WAVES_PER_STAGE}
+		"stage_waves":NAMES.size() if classic else Chapters.wave_count(node.depth, rules_version)}
 
 
+const SPECIAL_WAVES := {
+	"n2b:2":{"name":"永夜死守", "camp_hp":1350, "wave_type":"timed_hold",
+		"scout":"55 秒内守住城门，撑过双路亡灵猛攻。"},
+	"n3:2":{"name":"血月 · 无冕骨王", "camp_hp":1500, "wave_type":"boss_hunt",
+		"scout":"第12秒无冕骨王从%s路入场，半血狂怒并召唤双路禁卫。击败骨王。"},
+}
+const ELITE_WEIGHTS := {"n1a":{"wolf":4,"enemy_wraith":5}, "n1b":{"enemy_spider":4,"enemy_mage":5}}
+
+
+static func chapter_spec(stage_wave_key: String, rules_version: int) -> Dictionary:
+	if rules_version >= 10 and SPECIAL_WAVES.has(stage_wave_key):
+		return SPECIAL_WAVES[stage_wave_key]
+	return CHAPTER_WAVES.get(stage_wave_key, {})
+
+
+# 第五参保留原有 bool 调用（true 为 V0.8，false 为 V0.9），新版调用传规则版本。
 static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: int, run_seed: int,
-		legacy := false) -> Dictionary:
+		version: Variant = 10, difficulty := "normal", option_id := "standard") -> Dictionary:
+	var rules: int = (8 if version else 9) if version is bool else version
 	if not Chapters.playable(chapter_id) or not Chapters.FOG_NODES.has(node_id) \
-			or stage_wave_index < 1 or stage_wave_index > Chapters.WAVES_PER_STAGE:
+			or not C.DIFFICULTIES.has(difficulty) or stage_wave_index < 1 \
+			or stage_wave_index > Chapters.wave_count(Chapters.FOG_NODES[node_id].depth, rules):
 		return {}
-	var wave := stage_info(node_id, stage_wave_index)
-	var spec: Dictionary = CHAPTER_WAVES[wave.stage_wave_key]
+	var wave := stage_info(node_id, stage_wave_index, rules)
+	var spec := chapter_spec(wave.stage_wave_key, rules)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = Chapters.wave_seed(run_seed, node_id, stage_wave_index, "enemy")
 	var flip := rng.randi_range(0, 1)
 	var kind: String = spec.get("wave_type", "normal")
 	var limit := C.SIEGE_LIMIT if kind == "timed_siege" else C.WINDOW
-	wave.merge({"wave_index":(wave.stage_index - 1) * wave.stage_waves + stage_wave_index,
+	if kind == "timed_hold":
+		limit = C.HOLD_LIMIT
+	wave.merge({"wave_index":Chapters.wave_offset(wave.stage_index - 1, rules) + stage_wave_index,
 		"name":spec.name, "enemy_seed":rng.seed, "wave_type":kind, "boss_lane":-1,
 		"objective":{"timed_siege":"destroy_fortress", "boss_hunt":"kill_monarch"}.get(kind, "defend_or_breach"),
 		"time_limit":limit, "time_limit_ticks":limit, "scout":spec.scout, "camp_hp":spec.camp_hp,
 		"plan":[], "enemy_count":0})
-	if not legacy:
+	if rules >= 10:
+		wave.rules_version = rules
+		wave.difficulty = difficulty
+		wave.boss_kind = Chapters.STAGE_BOSS[node_id] if kind == "boss_hunt" else "boss_monarch"
+		wave.boss_name = Units.DEFS[wave.boss_kind].name if kind == "boss_hunt" else ""
+		wave.camp_invulnerable = kind == "timed_hold"
+		if wave.camp_invulnerable:
+			wave.objective = "hold_gate"
+		elif wave.boss_kind in Units.STAGE_BOSSES:
+			wave.objective = "kill_boss"
+		var elite: bool = option_id == "elite" and wave.wave_index == 4
+		wave.enemy_option = "elite" if elite else "standard"
+		wave.bounty_gold = C.ELITE_BOUNTY if elite else 0
+		wave.guaranteed_remains = elite
+	if rules >= 9:
 		_generate(wave, rng, flip, run_seed)
 		return wave
 	for row in spec.rows:
@@ -143,25 +185,49 @@ static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: 
 	return wave
 
 
-# 兵种单价和每关两波预算。首领单独预留，绝不会因随机花费挤掉目标。
+# 每份情报都独立生成，确认时直接采用已展示的计划，读档则按原种子核验。
+static func enemy_options(node_id: String, run_seed: int, difficulty: String) -> Array:
+	if not ELITE_WEIGHTS.has(node_id):
+		return []
+	var result := []
+	for id in ["standard","elite"]:
+		var wave := chapter_wave("fog_valley", node_id, 2, run_seed, 10, difficulty, id)
+		var counts := {}
+		for row in wave.plan:
+			counts[row.kind] = counts.get(row.kind, 0) + row.count
+		result.append({"option_id":id, "name":"稳健前锋" if id == "standard" else "猎器官强袭",
+			"template_id":wave.template_id, "template_name":wave.template_name, "scout":wave.scout,
+			"threat_budget":wave.threat_budget, "enemy_count":wave.enemy_count, "counts":counts,
+			"bounty_gold":wave.bounty_gold, "guaranteed_remains":wave.guaranteed_remains, "wave":wave})
+	return result
+
+
+# 兵种单价和各关预算。首领单独预留，绝不会因随机花费挤掉目标。
 const THREAT := {"bone_guard":2, "wolf":3, "archer":3, "enemy_spider":4, "armored":6,
-	"enemy_brute":11, "enemy_mage":5, "enemy_wraith":4, "boss_monarch":48}
+	"enemy_brute":11, "enemy_mage":5, "enemy_wraith":4, "boss_monarch":48,
+	"boss_alpha_wolf":32, "boss_broodmother":32, "boss_iron_colossus":44, "boss_crypt_lich":42}
 const THEMES := {
 	"n0":{"budget":[48,66], "templates":["bone_tide","iron_wall","feint_strike"],
 		"weights":{"bone_guard":6,"armored":2,"archer":2}},
-	"n1a":{"budget":[78,100], "templates":["wolf_rush","feint_strike"],
+	"n1a":{"budget":[78,100,120], "templates":["wolf_rush","feint_strike"],
 		"weights":{"wolf":6,"archer":2,"enemy_wraith":3}},
-	"n1b":{"budget":[76,96], "templates":["bone_tide","feint_strike"],
+	"n1b":{"budget":[76,96,118], "templates":["bone_tide","feint_strike"],
 		"weights":{"enemy_spider":5,"bone_guard":5,"enemy_mage":2}},
-	"n2a":{"budget":[128,158], "templates":["iron_wall","feint_strike"],
+	"n2a":{"budget":[128,158,174], "templates":["iron_wall","feint_strike"],
 		"weights":{"armored":6,"enemy_brute":3,"enemy_mage":3}},
-	"n2b":{"budget":[142,172], "templates":["bone_tide","feint_strike"],
+	"n2b":{"budget":[142,172,178], "templates":["bone_tide","feint_strike"],
 		"weights":{"bone_guard":9,"enemy_brute":3,"enemy_mage":2,"enemy_wraith":2}},
 	"n3":{"budget":[166,186], "templates":["iron_wall","feint_strike"],
 		"weights":{"armored":5,"enemy_brute":3,"archer":3,"bone_guard":3}},
 }
 # 批次基准秒数、两路节奏和兵种偏好。镜像整张表，首批后再加小幅时间变化。
 const TEMPLATES := {
+	"elite_hunt":{"name":"精英猎群", "times":[0,0,4,7,11,17,22,26,32,36,42,48,53],
+		"lanes":[0,1,0,1,1,0], "favor":[]},
+	"night_tide":{"name":"永夜骨潮", "times":[0,0,4,8,12,16,20,24,28,32,36,40,44,48],
+		"lanes":[0,1], "favor":["bone_guard","enemy_wraith"]},
+	"retinue":{"name":"首领亲卫", "times":[0,0,6,9,16,20,25,29,34,39,44,49,55],
+		"lanes":[0,1,1,0], "favor":[]},
 	"bone_tide":{"name":"骸骨洪流", "times":[0,0,5,10,15,20,24,29,34,39,44,49,55],
 		"lanes":[0,1], "favor":["bone_guard"]},
 	"wolf_rush":{"name":"狼群奔袭", "times":[0,0,3,5,14,17,20,31,34,38,48,51,55],
@@ -191,19 +257,35 @@ static func _generate(wave: Dictionary, rng: RandomNumberGenerator, flip: int, r
 		previous.randi_range(0, 1)
 		options.remove_at(previous.randi_range(0, options.size() - 1))
 	wave.template_id = options[rng.randi_range(0, options.size() - 1)]
+	var elite: bool = wave.get("enemy_option") == "elite"
+	if elite:
+		wave.template_id = "elite_hunt"
+	elif wave.wave_type == "timed_hold":
+		wave.template_id = "night_tide"
+	elif wave.stage_wave == 3:
+		wave.template_id = "retinue"
 	var template: Dictionary = TEMPLATES[wave.template_id]
 	wave.template_name = template.name
 	wave.threat_budget = theme.budget[wave.stage_wave - 1]
+	if wave.has("difficulty"):
+		wave.threat_budget = ceili(wave.threat_budget * C.DIFFICULTIES[wave.difficulty].threat / 100.0)
+	if elite:
+		wave.threat_budget = ceili(wave.threat_budget * C.ELITE_THREAT / 100.0)
 	var left: int = wave.threat_budget
 	var rows := []
 	if wave.wave_type == "boss_hunt":
 		wave.boss_lane = flip
-		rows.append([12,flip,"boss_monarch",1])
-		left -= THREAT.boss_monarch
+		var boss: String = wave.get("boss_kind", "boss_monarch")
+		rows.append([12,flip,boss,1])
+		left -= THREAT[boss]
 	var count := mini(template.times.size(), floori(left / 6.0))
-	var weights: Dictionary = theme.weights
+	var weights: Dictionary = ELITE_WEIGHTS[wave.node_id] if elite else theme.weights
+	if wave.wave_type == "timed_hold":
+		weights = {"bone_guard":7,"enemy_wraith":3,"enemy_brute":3}
 	var opening := [weights.keys()[0], weights.keys()[1]]
 	match wave.template_id:
+		"night_tide": opening = ["bone_guard","bone_guard","enemy_wraith","enemy_brute","enemy_brute","enemy_wraith"]
+		"elite_hunt": opening = [weights.keys()[1], weights.keys()[0]]
 		"iron_wall": opening = ["armored", "armored", "archer" if weights.has("archer") else "enemy_mage"]
 		"bone_tide": opening = ["bone_guard", "bone_guard", weights.keys()[0] if wave.node_id == "n1b" else weights.keys()[1]]
 		"wolf_rush": opening = ["wolf", "archer", "enemy_wraith"]
@@ -214,7 +296,7 @@ static func _generate(wave: Dictionary, rng: RandomNumberGenerator, flip: int, r
 	for i in count:
 		var lane: int = template.lanes[i % template.lanes.size()] ^ flip
 		var second: int = template.times[i]
-		if second > 0:
+		if second > 0 and wave.wave_type != "timed_hold":
 			second += rng.randi_range(-1,1)
 			if wave.wave_type == "timed_siege":
 				second = roundi(second * 1.2)
@@ -241,5 +323,7 @@ static func _generate(wave: Dictionary, rng: RandomNumberGenerator, flip: int, r
 		wave.scout = wave.scout % ["上","下"][wave.boss_lane]
 	elif wave.wave_type == "normal":
 		wave.scout = "%s，%s。" % [wave.template_name, lead]
+		if elite:
+			wave.scout += "胜利额外获得%d金和至少一具猎群遗骸。" % wave.bounty_gold
 		if wave.template_id == "feint_strike":
 			wave.scout += "%s路第%d秒突袭。" % [["下","上"][flip], rows[5][0]]

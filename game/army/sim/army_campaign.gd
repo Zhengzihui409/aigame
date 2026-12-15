@@ -36,13 +36,20 @@ static func pick_random_seed(exclude_seed: int = -1) -> int:
 
 
 func _init(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null) -> void:
-	start(run_seed, starter_id, chapter_id, lord_id, enable_roguelike)
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal") -> void:
+	start(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty)
 
 
 static func start_chapter(chapter_id: String, run_seed: int = C.DEFAULT_SEED, starter_id := "default",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null) -> RefCounted:
-	return new(run_seed, starter_id, chapter_id, lord_id, enable_roguelike) if Chapters.playable(chapter_id) else null
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal") -> RefCounted:
+	if not Chapters.playable(chapter_id) or not C.DIFFICULTIES.has(difficulty) or not Lords.DEFS.has(lord_id):
+		return null
+	return new(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty)
+
+
+func retry() -> bool:
+	return start(d.run_seed, d.starter_id, d.chapter_id, d.lord_id if d.lord_id != Lords.LEGACY else Lords.DEFAULT,
+		d.roguelike.enabled, d.get("difficulty","normal"))
 
 
 static func _empty_log() -> Dictionary:
@@ -50,10 +57,10 @@ static func _empty_log() -> Dictionary:
 		"archer_fused_cleared":false, "in_battle_built_barrack":false, "profile_receipt":{}}
 
 
-static func _wave_for(state: Dictionary) -> Dictionary:
+static func _wave_for(state: Dictionary, option_id := "standard") -> Dictionary:
 	if state.mode == CHAPTER:
 		return Waves.chapter_wave(state.chapter_id, state.current_node, state.stage_wave, state.run_seed,
-			state.rules_version == 8)
+			state.rules_version, state.get("difficulty","normal"), option_id)
 	var wave := Waves.fog_wave(state.wave_index, state.run_seed)
 	wave.merge(Waves.stage_info("classic", state.wave_index))
 	return wave
@@ -65,7 +72,9 @@ static func _classic_position(wave_index: int) -> Dictionary:
 
 
 func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null) -> bool:
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal") -> bool:
+	if not C.DIFFICULTIES.has(difficulty) or (chapter_id == "" and difficulty != "normal"):
+		return false
 	if chapter_id != "" and not Chapters.playable(chapter_id):
 		return false
 	if not Lords.DEFS.has(lord_id) or (enable_roguelike != null and not enable_roguelike is bool):
@@ -77,13 +86,14 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 	var run_id := "r_" + Crypto.new().generate_random_bytes(16).hex_encode()
 	d = {"schema_version":VERSION, "phase":PREP, "run_seed":run_seed, "wave_index":1,
 		"run_id":run_id, "starter_id":starter_id, "meta_log":_empty_log(),
-		"rules_version":9, "lord_id":lord_id,
-		"city":City.initial_state(starter_id, lord_id, chapter_id != ""), "reward":{},
+		"rules_version":9 if chapter_id == "" else 10, "lord_id":lord_id,
+		"city":City.initial_state(starter_id, lord_id, chapter_id != "", difficulty), "reward":{},
 		"history":[], "report":{}}
 	if chapter_id == "":
 		d.merge(_classic_position(1))
 	else:
-		var chapter_map := Chapters.generate_map(chapter_id, run_seed)
+		d.difficulty = difficulty
+		var chapter_map := Chapters.generate_map(chapter_id, run_seed, d.rules_version)
 		d.merge({"mode":CHAPTER, "chapter_id":chapter_id, "chapter_map":chapter_map,
 			"current_node":chapter_map.start_node, "visited_nodes":[chapter_map.start_node],
 			"stage_index":1, "stage_wave":1, "last_migration":{}})
@@ -94,6 +104,10 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 
 func extra_choice() -> Dictionary:
 	return Rogue.public_choice(d.roguelike.choice) if d.phase == PREP else Rogue.empty_choice()
+
+
+func choose_enemy(option_id: String) -> Dictionary:
+	return Rogue.choose_enemy(d, option_id)
 
 
 func choose_relic(relic_id: String) -> Dictionary:
@@ -173,8 +187,22 @@ func _lock_reward(defeated: Array) -> Dictionary:
 	var candidates := defeated.duplicate(true)
 	var rng := _stream("remains")
 	var count := mini(candidates.size(), rng.randi_range(0, C.REMAINS_MAX))
+	# 保底占用原有遗骸名额，不能挤掉首领，也不追加第三具。
+	var guaranteed := -1
+	if d.wave.get("boss_kind") in Units.STAGE_BOSSES:
+		guaranteed = candidates.find_custom(func(e): return e.kind == d.wave.boss_kind)
+	elif d.wave.get("guaranteed_remains", false):
+		var elite: Dictionary = Waves.ELITE_WEIGHTS[d.current_node]
+		guaranteed = candidates.find_custom(func(e): return elite.has(e.kind))
+		if guaranteed < 0:
+			# 零击杀破营也履行赏金契约。营中战利品使用保留编号，不伪造击杀。
+			guaranteed = candidates.size()
+			candidates.append({"uid":0, "kind":d.wave.plan.front().kind})
+	if guaranteed >= 0:
+		count = maxi(count, 1)
 	for i in count:
-		var enemy: Dictionary = candidates.pop_at(rng.randi_range(0, candidates.size() - 1))
+		var index := guaranteed if i == 0 and guaranteed >= 0 else rng.randi_range(0, candidates.size() - 1)
+		var enemy: Dictionary = candidates.pop_at(index)
 		var def: Array = Units.REMAINS[enemy.kind]
 		var id := "r%d_%d" % [d.wave_index, enemy.uid]
 		var pool: Array = def[1].filter(func(o): return o in d.city.unlocked_pool.organs)
@@ -197,7 +225,7 @@ static func _log_wave(meta: Dictionary, report: Dictionary, seen: Dictionary) ->
 	for enemy in report.defeated:
 		kills[enemy.kind] = kills.get(enemy.kind, 0) + 1
 	if report.boss_dead:
-		kills.boss_monarch = 1
+		kills[report.get("boss_kind","boss_monarch")] = 1
 	# 旧战报没有出兵明细，只能确认被击败的敌人确实登场过。
 	for kind in kills:
 		seen[kind] = maxi(seen.get(kind, 0), kills[kind])
@@ -235,7 +263,7 @@ func commit_battle_result() -> bool:
 	if d.phase != BATTLE or battle.d.result == "" or d.history.size() != d.wave_index - 1:
 		return false
 	var r := battle.battle_summary()
-	r.merge(Waves.stage_info(d.current_node, d.wave_index if d.mode == CLASSIC else d.stage_wave))
+	r.merge(Waves.stage_info(d.current_node, d.wave_index if d.mode == CLASSIC else d.stage_wave, d.rules_version))
 	_record_battle(r)
 	d.city = battle.d.city.duplicate(true)
 	Rogue.bind(d, d.city.get("roguelike", d.roguelike))
@@ -249,6 +277,18 @@ func commit_battle_result() -> bool:
 	var lost: bool = r.result in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT]
 	var income: int = 0 if lost or _last_wave(d) else d.city.income
 	r.gold_income = Rogue.settle(d, r, not lost, income)
+	if d.rules_version >= 10:
+		r.stage_trophy_gold = 0
+		r.blueprint_unlocked = ""
+		r.bounty_gold = 0 if lost else d.wave.bounty_gold
+		r.enemy_option = d.wave.enemy_option
+		if not lost and r.result == Battle.VICTORY_BOSS:
+			var node: Dictionary = d.chapter_map.nodes[d.current_node]
+			r.stage_trophy_gold = node.stage_trophy_gold
+			if node.blueprint_reward != "" and node.blueprint_reward not in d.city.blueprints:
+				r.blueprint_unlocked = node.blueprint_reward
+				d.city.blueprints.append(node.blueprint_reward)
+		r.gold_income += r.stage_trophy_gold + r.bounty_gold
 	d.city.gold += r.gold_income
 	d.history.append(r)
 	if lost or _last_wave(d):
@@ -377,7 +417,7 @@ func preview_node(node_id: String) -> Dictionary:
 	var node: Dictionary = d.chapter_map.nodes[node_id]
 	var waves := []
 	for index in range(1, node.wave_count + 1):
-		waves.append(Waves.chapter_wave(d.chapter_id, node_id, index, d.run_seed, d.rules_version == 8))
+		waves.append(Waves.chapter_wave(d.chapter_id, node_id, index, d.run_seed, d.rules_version, d.get("difficulty","normal")))
 	return {"ok":true, "reason":"", "node":node.duplicate(true), "migration":migration, "waves":waves}
 
 
@@ -408,11 +448,22 @@ static func route_summary(state: Dictionary) -> Dictionary:
 		"stages_cleared":"%d/%d" % [cleared, total]}
 
 
+static func achievements(state: Dictionary) -> Dictionary:
+	var bosses := []
+	for kind in Units.BOSSES:
+		if state.meta_log.enemy_kills.get(kind, 0) > 0:
+			bosses.append(kind)
+	return {"difficulty":state.get("difficulty","normal"), "bosses_defeated":bosses,
+		"furnace_built":state.city.get("furnace_mana", 0) > 0}
+
+
 func campaign_summary() -> Dictionary:
 	var summary := {"phase":d.phase, "run_seed":d.run_seed, "lord_id":d.lord_id, "waves":d.history.duplicate(true),
 		"total_ticks":0, "kills":0, "organ_triggers":{}, "organ_amounts":{},
 		"city":d.city.duplicate(true), "lineup":[]}
 	summary.merge(route_summary(d))
+	if d.rules_version >= 10:
+		summary.merge(achievements(d))
 	for r in d.history:
 		summary.total_ticks += r.tick
 		summary.kills += r.kills
@@ -530,7 +581,7 @@ static func _restore_position(state: Dictionary) -> bool:
 				or not state.get("visited_nodes") is Array or not state.get("stage_index") is int \
 				or not state.get("stage_wave") is int or not state.get("last_migration") is Dictionary:
 			return false
-		var map := Chapters.generate_map(state.chapter_id, state.run_seed)
+		var map := Chapters.generate_map(state.chapter_id, state.run_seed, state.rules_version)
 		if not state.chapter_map is Dictionary or state.chapter_map != map or state.stage_index != state.visited_nodes.size() \
 				or state.stage_index < 1 or state.stage_index > map.total_stages \
 				or not state.current_node is String or not state.visited_nodes.back() is String \
@@ -555,7 +606,9 @@ static func _restore_position(state: Dictionary) -> bool:
 			return false
 	else:
 		return false
-	var wave := _wave_for(state)
+	if not state.wave.get("enemy_option","standard") is String:
+		return false
+	var wave := _wave_for(state, state.wave.get("enemy_option","standard"))
 	if wave.is_empty() or state.wave != wave or wave.wave_index != state.wave_index:
 		return false
 	if state.phase == REWARD and _last_wave(state):
@@ -563,7 +616,44 @@ static func _restore_position(state: Dictionary) -> bool:
 	return state.phase != CAMPAIGN_WIN or _last_wave(state)
 
 
+static func _valid_chapter_result(state: Dictionary, row: Dictionary) -> bool:
+	var node: Dictionary = state.chapter_map.nodes[row.node_id]
+	var wave_type: String = Waves.chapter_spec(row.stage_wave_key, state.rules_version).get("wave_type","normal")
+	var won: bool = row.result.begins_with("VICTORY")
+	if row.get("wave_type") != wave_type:
+		return false
+	if won:
+		match wave_type:
+			"timed_hold":
+				if row.result != Battle.VICTORY_HOLD or row.get("tick") != C.HOLD_LIMIT:
+					return false
+			"timed_siege":
+				if row.result != Battle.VICTORY_SIEGE:
+					return false
+			"boss_hunt":
+				if row.result != Battle.VICTORY_BOSS or row.get("boss_kind") != node.stage_boss or not row.get("boss_dead"):
+					return false
+			"normal":
+				if row.result not in [Battle.VICTORY_BREACH, Battle.VICTORY_DEFEND]:
+					return false
+	var trophy: bool = won and wave_type == "boss_hunt"
+	if row.get("blueprint_unlocked") != (node.blueprint_reward if trophy else "") \
+			or row.get("stage_trophy_gold") != (node.stage_trophy_gold if trophy else 0):
+		return false
+	var elite := false
+	if row.wave_index - 1 in Relics.ENEMY_CHOICE_WAVES_V10 and state.roguelike.enabled:
+		var receipt = row.get("roguelike")
+		if not receipt is Dictionary or not receipt.get("choice") is Dictionary \
+				or receipt.choice.get("option_id") not in ["standard","elite"]:
+			return false
+		elite = receipt.choice.option_id == "elite"
+	return row.get("enemy_option") == ("elite" if elite else "standard") \
+		and row.get("bounty_gold") == (C.ELITE_BOUNTY if elite and won else 0) \
+		and (row.wave_index != state.wave_index or row.enemy_option == state.wave.enemy_option)
+
+
 static func _restore_history(state: Dictionary, legacy: bool) -> bool:
+	var blueprints := []
 	for i in state.history.size():
 		var row = state.history[i]
 		if not row is Dictionary or not row.get("wave_index") is int or row.wave_index != i + 1 or not row.get("result") is String:
@@ -571,12 +661,18 @@ static func _restore_history(state: Dictionary, legacy: bool) -> bool:
 		var node := "classic"
 		var number: int = i + 1
 		if state.mode == CHAPTER:
-			node = state.visited_nodes[floori(float(i) / Chapters.WAVES_PER_STAGE)]
-			number = i % Chapters.WAVES_PER_STAGE + 1
+			for id in state.visited_nodes:
+				var length: int = state.chapter_map.nodes[id].wave_count
+				if number <= length:
+					node = id
+					break
+				number -= length
+			if node == "classic":
+				return false
 			var claimed: bool = i + 1 < state.wave_index or state.phase == MAP
 			if row.has("reward_receipt") != claimed:
 				return false
-		var info := Waves.stage_info(node, number)
+		var info := Waves.stage_info(node, number, state.rules_version)
 		if legacy:
 			row.merge(info)
 		for field in info:
@@ -585,8 +681,16 @@ static func _restore_history(state: Dictionary, legacy: bool) -> bool:
 		if state.phase == CAMPAIGN_LOSS and i + 1 == state.wave_index:
 			if row.result not in [Battle.DEFEAT, Battle.DEFEAT_TIMEOUT]:
 				return false
-		elif row.result not in [Battle.VICTORY_DEFEND, Battle.VICTORY_BREACH, Battle.VICTORY_BOSS, Battle.VICTORY_SIEGE]:
+		elif row.result not in [Battle.VICTORY_DEFEND, Battle.VICTORY_BREACH, Battle.VICTORY_BOSS, Battle.VICTORY_SIEGE] \
+				and not (state.rules_version >= 10 and row.result == Battle.VICTORY_HOLD):
 			return false
+		if state.rules_version >= 10:
+			if not _valid_chapter_result(state, row):
+				return false
+			if row.blueprint_unlocked != "":
+				blueprints.append(row.blueprint_unlocked)
+	if state.rules_version >= 10 and state.city.blueprints != blueprints:
+		return false
 	if state.phase in [CAMPAIGN_WIN, CAMPAIGN_LOSS]:
 		if legacy:
 			state.report.waves = state.history.duplicate(true)
@@ -645,7 +749,15 @@ func restore(data: Dictionary) -> bool:
 	next.get_or_add("rules_version", 8)
 	next.get_or_add("lord_id", next.city.lord_id)
 	next.get_or_add("roguelike", Rogue.initial(false))
-	if next.rules_version not in [8,9] or next.lord_id != next.city.lord_id or not _restore_position(next):
+	if next.rules_version not in [8,9,10] or not next.rules_version is int:
+		return false
+	if next.rules_version >= 10:
+		if next.get("mode") != CHAPTER or not C.DIFFICULTIES.has(next.get("difficulty")) \
+				or next.difficulty != next.city.get("difficulty","normal"):
+			return false
+	elif next.get("difficulty","normal") != "normal" or next.city.has("difficulty"):
+		return false
+	if next.lord_id != next.city.lord_id or not _restore_position(next):
 		return false
 	if not Rogue.valid(next):
 		return false

@@ -8,7 +8,7 @@ const Lords = preload("res://army/data/lords.gd")
 const Relics = preload("res://army/data/relics.gd")
 
 
-static func initial_state(starter_id := "default", lord_id := Lords.DEFAULT, chapter := false) -> Dictionary:
+static func initial_state(starter_id := "default", lord_id := Lords.DEFAULT, chapter := false, difficulty := "normal") -> Dictionary:
 	var kinds: Array = Starters.DEF.get(starter_id, Starters.DEF.default).units
 	var traits := Lords.traits(lord_id)
 	var plots := []
@@ -22,6 +22,8 @@ static func initial_state(starter_id := "default", lord_id := Lords.DEFAULT, cha
 			"buildings":Buildings.FREE.duplicate()}, "blueprints":[],
 		"cards":{},
 		"buildings":{}, "barracks":[]}
+	if difficulty != "normal":
+		s.difficulty = difficulty
 	for kind in ["hall","workshop"]:
 		s.buildings[kind] = _building(s, kind, kind)
 	for i in 2:
@@ -51,6 +53,8 @@ static func _building(s: Dictionary, id: String, kind: String, plot := -1, level
 	var result := Buildings.building(id, kind, plot, level)
 	if kind == "hall":
 		result.income += Lords.traits(s.lord_id).get("hall_income", 0)
+	if result.has("income"):
+		result.income = ceili(result.income * C.DIFFICULTIES[s.get("difficulty","normal")].income / 100.0)
 	return result
 
 
@@ -64,7 +68,13 @@ static func _refresh(s: Dictionary) -> void:
 	s.mana_cap = C.MANA_CAP + traits.get("cap", 0)
 	s.regen_pct = 100 + traits.get("regen_pct", 0)
 	s.morgue_capacity = 0
+	s.erase("furnace_mana")
+	s.erase("furnace_cap")
 	for b in s.buildings.values():
+		if b.kind == "furnace":
+			# 旧战局无此字段，保持原城市快照。
+			s.furnace_mana = s.get("furnace_mana", 0) + b.furnace_mana
+			s.furnace_cap = s.get("furnace_cap", 0) + b.furnace_cap
 		s.income += b.get("income", 0)
 		s.mana_cap += b.get("cap", 0)
 		s.regen_pct += b.get("regen_pct", 0)
@@ -88,10 +98,13 @@ static func _quote(s: Dictionary, cost: int, info: Dictionary) -> Dictionary:
 static func preview_build(s: Dictionary, plot: int, kind: String) -> Dictionary:
 	if plot < 0 or plot >= s.plots.size() or s.plots[plot] != "":
 		return _reject("地块不可用")
-	if kind not in Buildings.FREE or kind not in s.unlocked_pool.buildings:
+	if kind in Buildings.SPECIAL:
+		if kind not in s.blueprints:
+			return _reject("需先取得蓝图")
+	elif kind not in Buildings.FREE or kind not in s.unlocked_pool.buildings:
 		return _reject("无法建造")
 	var id := "barrack_%d" % s.barracks.size() if kind == "barrack" else "plot_%d" % plot
-	var b := Buildings.building(id, kind, plot)
+	var b := _building(s, id, kind, plot)
 	return _quote(s, b.cost, {"after":b})
 
 
@@ -161,6 +174,8 @@ static func valid(s: Dictionary) -> bool:
 		s.lord_id = Lords.LEGACY
 	if s.lord_id != Lords.LEGACY and not Lords.DEFS.has(s.lord_id):
 		return false
+	if not C.DIFFICULTIES.has(s.get("difficulty","normal")):
+		return false
 	var initial := initial_state()
 	if not s.has_all(initial.keys()):
 		return false
@@ -176,6 +191,9 @@ static func valid(s: Dictionary) -> bool:
 		if not b is Dictionary or not b.has_all(["instance_id","level","kind","plot_index","branch_id","next_grades"]):
 			return false
 		if id != b.instance_id or not b.level is int or not b.plot_index is int or not Buildings.NAMES.has(b.kind):
+			return false
+		if b.kind in Buildings.SPECIAL and (b.kind not in s.blueprints or b.plot_index < 0 \
+				or b.plot_index >= s.plots.size() or s.plots[b.plot_index] != id):
 			return false
 		if Buildings.grade(b.kind,b.level).is_empty() or b != _building(s,id,b.kind,b.plot_index,b.level):
 			return false

@@ -19,6 +19,7 @@ var data: Dictionary:
 
 static func initial_data() -> Dictionary:
 	return {"schema_version":SCHEMA_VERSION, "selected_starter":"default",
+		"unlocked_difficulties":["normal"], "selected_difficulty":"normal",
 		"unlocked_starters":["default"], "unlocked_chapters":["fog_valley"],
 		"unlocked_lords":[Lords.DEFAULT], "selected_lord":Lords.DEFAULT, "unlocked_blueprints":[],
 		"discoveries":{"units":["skeleton","spider"], "organs":["bone_marrow","web_silk"], "enemies":{}},
@@ -36,6 +37,13 @@ func select_starter(starter_id: String) -> bool:
 
 func has_starter_choice() -> bool:
 	return d.unlocked_starters.size() > 1
+
+
+func select_difficulty(diff: String) -> bool:
+	if diff not in d.unlocked_difficulties or not C.DIFFICULTIES.has(diff):
+		return false
+	d.selected_difficulty = diff
+	return true
 
 
 func select_lord(lord_id: String) -> bool:
@@ -63,7 +71,7 @@ static func creation_key(kind: String, grafts_or_organs: Variant) -> String:
 
 static func _receipt() -> Dictionary:
 	return {"new_units":[], "new_organs":[], "new_enemies":[],
-		"new_creations":[], "new_unlocks":[], "new_lords":[], "new_medals":[]}
+		"new_creations":[], "new_unlocks":[], "new_difficulties":[], "new_lords":[], "new_medals":[]}
 
 
 # 去重游标与发现本身同档保存。即使两次落盘之间中断，也不信任战局里的旧回执。
@@ -189,6 +197,7 @@ static func _record(run: Dictionary, receipt: Dictionary) -> Dictionary:
 		"total_ticks":run.report.total_ticks, "kills":run.report.kills, "gate_hp":run.city.gate_hp,
 		"lineup":[]}
 	record.merge(Campaign.route_summary(run))
+	record.merge(Campaign.achievements(run))
 	for row in run.report.lineup:
 		if not row.card.is_empty():
 			record.lineup.append({"lane":row.lane, "kind":row.card.kind, "name":row.card.name,
@@ -238,6 +247,16 @@ func settle_campaign(run_data: Dictionary) -> Dictionary:
 		_grant(d.medals, receipt.new_medals, "fog_clear")
 		if run_data.city.gate_hp == C.GATE_HP:
 			_grant(d.medals, receipt.new_medals, "flawless_gate")
+		if run_data.get("chapter_id") == "fog_valley" and run_data.mode == Campaign.CHAPTER:
+			_grant(d.unlocked_difficulties, receipt.new_difficulties, "blood_moon")
+			var slain := 0
+			for kind in Units.STAGE_BOSSES:
+				if d.discoveries.enemies.get(kind, {}).get("kills", 0) > 0:
+					slain += 1
+			if slain >= 2:
+				_grant(d.medals, receipt.new_medals, "stage_hunter")
+			if run_data.city.get("furnace_mana", 0) > 0:
+				_grant(d.medals, receipt.new_medals, "furnace_master")
 	var record := _record(run_data, receipt)
 	var stats: Dictionary = d.stats
 	stats.total_runs += 1
@@ -260,6 +279,13 @@ func settle_campaign(run_data: Dictionary) -> Dictionary:
 	d.settled_runs.append(id)
 	d.pending.erase(id)
 	return _summary(run_data, record, false)
+
+
+func atlas_counts() -> Dictionary:
+	var found: Dictionary = d.discoveries
+	return {"units":found.units.size(), "organs":found.organs.size(), "enemies":found.enemies.size(),
+		"discovered":found.units.size() + found.organs.size() + found.enemies.size(),
+		"total":Units.PLAYABLE.size() + Organs.DEFS.size() + Units.ENEMIES.size()}
 
 
 func codex_summary() -> Dictionary:
@@ -302,12 +328,20 @@ func load_profile(slot := "profile") -> Dictionary:
 			d.unlocked_lords.append("stitcher")
 		if d.stats.wins > 0 and "harbinger" not in d.unlocked_lords:
 			d.unlocked_lords.append("harbinger")
+		if chapter_clears("fog_valley") > 0 and "blood_moon" not in d.unlocked_difficulties:
+			d.unlocked_difficulties.append("blood_moon")
 		for progress in d.pending.values():
+			progress.receipt.get_or_add("new_difficulties", [])
 			progress.receipt.get_or_add("new_lords", [])
 		for receipt in d.earlier_findings.values():
 			receipt.get_or_add("new_lords", [])
+			receipt.get_or_add("new_difficulties", [])
 		# 历史战绩没有路线。补齐展示字段，不推断新解锁或追回旧收益。
 		for record in d.runs:
+			record.get_or_add("difficulty", "normal")
+			record.get_or_add("new_difficulties", [])
+			record.get_or_add("bosses_defeated", ["boss_monarch"] if record.outcome == "win" else [])
+			record.get_or_add("furnace_built", false)
 			record.get_or_add("lord_id", Lords.DEFAULT)
 			record.get_or_add("new_lords", [])
 			if not record.has("mode"):

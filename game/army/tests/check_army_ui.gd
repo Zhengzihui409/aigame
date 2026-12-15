@@ -1214,18 +1214,18 @@ func _v09_archive() -> void:
 	for key in ["units","organs","enemies"]:
 		await click("atlas_tab/"+key)
 		var entries: Array = u.profile.codex_summary()[key]
-		check(entries.size()==(13 if key=="organs" else 9) and u.hub.sheet==0,"atlas tab "+key)
+		check(entries.size()==(9 if key=="units" else 13) and u.hub.sheet==0,"atlas tab "+key)
 		await shot("v09-atlas-"+key)
 		for i in entries.size():
 			if i==10:
 				await click("sheet/1",true)
 				check(not u.regions.has("entry/9"),"no stale hit regions")
-				await shot("v09-atlas-31")
+				await shot("v10-atlas-35")
 			await click("entry/%d"%i,true)
 			check(u.hub.detail.name==entries[i].name and u.regions.has("close"),"atlas detail "+entries[i].name)
 			await click("close")
 			total += 1
-	check(total==31,"all entries reached")
+	check(total==35,"all entries reached")
 	await click("close")
 	await click("continue")
 
@@ -1469,7 +1469,7 @@ func roguelike() -> void:
 	await _v09_events()
 	await _v09_prices()
 	await _v09_battle()
-	print("V09 UI ",screen," choices, discounts, lords, 31 entries and passive HUD complete")
+	print("V09 UI ",screen," choices, discounts, lords, 35 entries and passive HUD complete")
 
 
 func protect_saves() -> void:

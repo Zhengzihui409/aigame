@@ -4,6 +4,9 @@ const LIMIT := 4
 const CATEGORIES := ["fusion", "tactics", "economy"]
 const RELIC_WAVES := [1,3,5]
 const EVENT_WAVES := [2,4,6]
+const RELIC_WAVES_V10 := [1,4,6,8]
+const EVENT_WAVES_V10 := [2,5,7]
+const ENEMY_CHOICE_WAVES_V10 := [3]
 const DEFS := {
 	"empty_coffin_drum":{"name":"空棺鼓", "category":"fusion", "advance":40, "earliest":20,
 		"effect":"只编一营且有移植，第二批提前2秒"},
@@ -19,6 +22,10 @@ const DEFS := {
 		"effect":"每次整备首次复活旧寄存遗骸少付3灵"},
 }
 const EVENTS := {
+	# V0.10 只有原四个事件全部不合条件时才从未见过的遗赠中抽取。
+	"lost_quiver":{"name":"遗落的箭囊", "options":["take","skip"], "organ":"keen_eye", "effect":"收下鹰瞳骨眼"},
+	"lost_fang":{"name":"猎人的遗赠", "options":["take","skip"], "organ":"wolf_fang", "effect":"收下裂喉狼牙"},
+	"lost_silk":{"name":"荒村织机", "options":["take","skip"], "organ":"web_silk", "effect":"收下织网蛛丝"},
 	"fog_lantern":{"name":"雾中的提灯人", "options":["upper","lower","skip"],
 		"light":1.5, "dark":0.75, "ticks":120, "effect":"下波首批亮路加速50%，暗路减速25%"},
 	"blind_bonesmith":{"name":"盲眼换骨师", "options":["trade","skip"], "mana":2,

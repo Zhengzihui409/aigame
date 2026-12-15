@@ -7,6 +7,7 @@ const Battle = preload("res://army/sim/army_battle.gd")
 const Profile = preload("res://army/sim/army_profile.gd")
 const Store = preload("res://army/sim/army_store.gd")
 const Rogue = preload("res://army/sim/army_roguelike.gd")
+const V09 = preload("res://army/tests/v09_fixture.gd")
 const Legacy = preload("res://army/tests/v08_fixture.gd")
 const R = preload("res://army/data/relics.gd")
 const C = preload("res://army/data/config.gd")
@@ -52,7 +53,7 @@ func _resume(c: Campaign) -> Campaign:
 
 
 func _new(lord := "warden") -> Campaign:
-	return Campaign.new(1214, "default", FOG, lord)
+	return V09.campaign(1214, lord)
 
 
 func _unit(b: Battle, kind: String, lane: int, x: float, enemy := false, graft := "") -> Dictionary:
@@ -168,8 +169,8 @@ func _waves() -> void:
 		for seed_value in range(1,33):
 			var prior := ""
 			for index in [1,2]:
-				var wave := Waves.chapter_wave(FOG, id, index, seed_value)
-				var copy := Waves.chapter_wave(FOG, id, index, seed_value)
+				var wave := Waves.chapter_wave(FOG, id, index, seed_value, 9)
+				var copy := Waves.chapter_wave(FOG, id, index, seed_value, 9)
 				check(hash(wave) == hash(copy) and wave == copy and wave.enemy_seed ==
 					Chapters.wave_seed(seed_value, id, index, "enemy"), "seeded plan " + id)
 				check(wave.template_id != prior and wave.template_name == Waves.TEMPLATES[wave.template_id].name,
@@ -201,7 +202,7 @@ func _waves() -> void:
 	check(templates.size() == 4, "all tactics")
 	var c := _new()
 	var w: Dictionary = c.d.wave.duplicate(true)
-	var off := Campaign.new(1214,"default",FOG,"warden",false)
+	var off := V09.campaign(1214,"warden",false)
 	check(off.d.wave == w and c._lock_reward([]) == off._lock_reward([]), "independent reward and enemy streams")
 	check(c.confirm_fusion("s1","p2").ok and c.d.wave == w and c.start_battle() and c.battle.d.wave == w, "no counterdraft")
 	c = _resume(c)
@@ -274,7 +275,7 @@ func _lords() -> void:
 	check(p.save(slot) and clone.load_profile(slot).ok and clone.d.selected_lord == "stitcher" and
 		not clone.select_lord("harbinger"), "persist lord selection")
 	var atlas := p.codex_summary()
-	check(atlas.units.size() == 9 and atlas.organs.size() == 13 and atlas.enemies.size() == 9, "codex 31")
+	check(atlas.units.size() == 9 and atlas.organs.size() == 13 and atlas.enemies.size() == 13, "codex 35")
 	print("LORDS repair=125 migration=50/125 stitcher=16/3/12 harbinger=75/115/14,22,32")
 
 

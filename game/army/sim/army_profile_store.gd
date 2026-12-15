@@ -1,5 +1,6 @@
 extends RefCounted
 ## 独立于战局存档。前 32 字节为后续二进制 Variant 的 SHA-256，禁止反序列化对象。
+const C = preload("res://army/data/config.gd")
 const Starters = preload("res://army/data/starters.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
@@ -27,7 +28,8 @@ static func _same_fields(value: Variant, shape: Dictionary) -> bool:
 
 static func _valid_receipt(receipt: Variant) -> bool:
 	return _same_fields(receipt, {"new_units":[], "new_organs":[], "new_enemies":[],
-		"new_creations":[], "new_unlocks":[], "new_medals":[]}) and receipt.get("new_lords", []) is Array
+		"new_creations":[], "new_unlocks":[], "new_medals":[]}) and receipt.get("new_lords", []) is Array \
+		and receipt.get("new_difficulties", []) is Array and C.DIFFICULTIES.has_all(receipt.get("new_difficulties", []))
 
 
 static func _valid(data: Dictionary, schema: Dictionary) -> bool:
@@ -35,7 +37,10 @@ static func _valid(data: Dictionary, schema: Dictionary) -> bool:
 			or not _same_fields(data.stats, schema.stats):
 		return false
 	if "default" not in data.unlocked_starters or data.selected_starter not in data.unlocked_starters \
-			or not Starters.DEF.has_all(data.unlocked_starters) or not Starters.MEDALS.has_all(data.medals):
+			or not Starters.DEF.has_all(data.unlocked_starters) or not Starters.medals().has_all(data.medals):
+		return false
+	if "normal" not in data.unlocked_difficulties or data.selected_difficulty not in data.unlocked_difficulties \
+			or not C.DIFFICULTIES.has_all(data.unlocked_difficulties):
 		return false
 	if not Lords.DEFS.has_all(data.unlocked_lords) or data.selected_lord not in data.unlocked_lords:
 		return false
@@ -62,6 +67,12 @@ static func _valid(data: Dictionary, schema: Dictionary) -> bool:
 				"outcome":"", "waves_cleared":0, "total_ticks":0, "kills":0, "gate_hp":0, "lineup":[]}) \
 				or record.run_id not in data.settled_runs:
 			return false
+		if not record.get("furnace_built", false) is bool or not record.get("bosses_defeated", []) is Array \
+				or not C.DIFFICULTIES.has(record.get("difficulty","normal")):
+			return false
+		for kind in record.get("bosses_defeated", []):
+			if kind not in Units.BOSSES:
+				return false
 		for card in record.lineup:
 			if not _same_fields(card, {"lane":0, "kind":"", "name":"", "organs":[]}):
 				return false
@@ -99,6 +110,8 @@ static func _read(path: String, schema: Dictionary) -> Dictionary:
 	if data.schema_version != schema.schema_version:
 		return _failure("incompatible")
 	# schema 1 早期预留了空数组，部分老档完全没有领主字段。
+	data.get_or_add("unlocked_difficulties", ["normal"])
+	data.get_or_add("selected_difficulty", "normal")
 	data.get_or_add("selected_lord", Lords.DEFAULT)
 	var lords = data.get_or_add("unlocked_lords", [])
 	if lords is Array and Lords.DEFAULT not in lords:

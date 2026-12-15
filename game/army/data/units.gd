@@ -18,14 +18,24 @@ const DEFS := {
 	"enemy_mage": {"name":"敌亡灵法师", "abilities":["soul_siphon"]},
 	"enemy_wraith": {"name":"敌寒霜怨灵", "abilities":["frost_touch"]},
 	"enemy_spider": {"name": "敌织蛛"}, "enemy_brute": {"name": "敌重骨巨兵"},
+	"boss_alpha_wolf": {"name":"噬月狼王", "abilities":["wolf_fang"]},
+	"boss_broodmother": {"name":"毒巢蛛后", "abilities":["web_silk","venom_sac"]},
+	"boss_iron_colossus": {"name":"黑铁巨像", "abilities":["iron_plate","thorn_shell"]},
+	"boss_crypt_lich": {"name":"墓园巫妖", "abilities":["soul_siphon","frost_touch"]},
 	"boss_monarch": {"name": "无冕骨王"},
 }
 const CLASSIC := ["skeleton", "spider", "wolf", "bat", "iron_guard", "archer", "brute"]
 const PLAYABLE := CLASSIC + ["necromancer", "wraith"]
+const STAGE_BOSSES := ["boss_alpha_wolf","boss_broodmother","boss_iron_colossus","boss_crypt_lich"]
+const BOSSES := STAGE_BOSSES + ["boss_monarch"]
 const ENEMIES := ["bone_guard", "armored", "wolf", "archer", "enemy_spider", "enemy_brute",
-	"boss_monarch", "enemy_mage", "enemy_wraith"]
+	"boss_monarch", "enemy_mage", "enemy_wraith"] + STAGE_BOSSES
 const FOG_COMMON := ["bone_guard", "armored", "wolf", "archer", "enemy_spider", "enemy_mage", "enemy_wraith"]
 const REMAINS := {
+	"boss_alpha_wolf": ["wolf", ["wolf_fang","leech_fang","bat_wing"]],
+	"boss_broodmother": ["spider", ["web_silk","venom_sac","thorn_shell"]],
+	"boss_iron_colossus": ["iron_guard", ["iron_plate","thorn_shell","giant_heart"]],
+	"boss_crypt_lich": ["necromancer", ["soul_siphon","frost_touch","volatile_core"]],
 	"bone_guard": ["skeleton", ["bone_marrow", "thorn_shell"]],
 	"armored": ["iron_guard", ["iron_plate", "thorn_shell"]],
 	"wolf": ["wolf", ["wolf_fang", "leech_fang"]],
@@ -40,7 +50,7 @@ const REMAINS := {
 static func stats(kind: String) -> Dictionary:
 	var s: Array = C.STATS[kind]
 	return {"kind": kind, "name": DEFS[kind].name, "batch": DEFS[kind].get("batch", 1),
-		"is_boss": kind == "boss_monarch", "hp": s[0], "damage": s[1], "cooldown": s[2], "speed": s[3], "reach": s[4],
+		"is_boss": kind in BOSSES, "hp": s[0], "damage": s[1], "cooldown": s[2], "speed": s[3], "reach": s[4],
 		"stable_ticks": s[5] * C.TICK_HZ, "decay_rate_per_sec": s[6],
 		"is_summoned_minion": DEFS[kind].get("minion", false), "organs": DEFS[kind].get("abilities", []).duplicate(),
 		"cost": 0, "interval_ticks": 0, "id": ""}

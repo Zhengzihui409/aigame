@@ -20,6 +20,7 @@ const WAVE_RECYCLE := "WAVE_RECYCLE"
 const RATIOS := {"third": 3, "half": 2, "all": 1}
 const VERSION := 2
 const DEFEAT_TIMEOUT := "DEFEAT_TIMEOUT"
+const VICTORY_HOLD := "VICTORY_HOLD"
 const VICTORY_BOSS := "VICTORY_BOSS"
 const VICTORY_SIEGE := "VICTORY_SIEGE"
 
@@ -53,6 +54,8 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 			"first_gate_hit_tick": -1, "gate_damage_by_lane": [0,0], "gate_damage_by_kind": {},
 			"organ_triggers": {}, "organ_amounts": {}, "defeated": [], "boss_dead": false,
 			"auto_batches": 0, "cancelled_enemies": 0, "withdrawn": 0, "recycle": {}}}
+	if wave.get("rules_version", 0) >= 10 or city.has("furnace_mana"):
+		d.furnace_mana_gained = 0
 	Rogue.bind(d, city.get("roguelike", Rogue.initial(false)))
 	Rogue.begin_battle(d)
 	for lane in 2:
@@ -86,6 +89,10 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if not state.lanes is Array or state.lanes.size() != 2 or not state.units is Array:
 		return false
+	if state.wave.get("rules_version", 0) >= 10:
+		if not state.get("furnace_mana_gained") is int or state.furnace_mana_gained < 0 \
+				or state.furnace_mana_gained > state.city.get("furnace_cap", 0):
+			return false
 	if not Rogue.valid(state):
 		return false
 	d = state
@@ -109,6 +116,11 @@ func state_hash() -> String:
 
 func battle_summary() -> Dictionary:
 	var r: Dictionary = d.report.duplicate(true)
+	if d.has("furnace_mana_gained"):
+		r.furnace_mana_gained = d.furnace_mana_gained
+	if d.wave.has("boss_kind"):
+		r.boss_kind = d.wave.boss_kind
+		r.boss_name = d.wave.boss_name
 	if d.wave.has("template_id"):
 		r.template_id = d.wave.template_id
 		r.template_name = d.wave.template_name
@@ -488,6 +500,11 @@ func _spawn(card: Dictionary, lane: int, x: float, enemy: bool, batch_id: int, p
 		"age": 0, "ready_tick": d.tick, "root_until": 0, "slow_until": 0, "web_used": false,
 		"poison_until": -1, "poison_next": -1, "poison_source": -1, "slam_tick": d.tick + C.SLAM_PERIOD,
 		"engaged": false, "queue": 0, "siphon_hits":0, "frost_until":0})
+	if C.BOSS_SUMMON.has(u.kind):
+		u.calls = 0
+		u.call_tick = d.tick + C.BOSS_SUMMON[u.kind].period
+	if u.kind == "boss_monarch" and d.wave.get("rules_version", 10 if d.wave.wave_index == 10 else 0) >= 10:
+		u.enraged = false
 	d.units.append(u)
 	_emit("spawn", {"uid": u.uid, "lane": lane, "x": x, "y": u.y, "kind": u.kind,
 		"enemy": enemy, "batch_id": batch_id, "parent_uid": parent, "is_boss":u.is_boss})
@@ -518,6 +535,8 @@ func _dispatch() -> void:
 		if row.actual_tick < 0 and not row.cancelled and row.due_tick <= d.tick:
 			row.actual_tick = d.tick
 			var enemy := U.stats(row.kind)
+			if enemy.is_boss and d.wave.has("difficulty"):
+				enemy.hp = ceili(enemy.hp * C.DIFFICULTIES[d.wave.difficulty].boss_hp / 100.0)
 			if row.kind == "enemy_spider" and d.wave.get("theme") == "spider_nest":
 				enemy.organs = ["web_silk","venom_sac"]
 			_batch(enemy, row.lane, C.BARRACKS_X, "enemy", row.count, row.id)
@@ -545,7 +564,7 @@ func _suppress(lane: int) -> void:
 		return
 	var delayed := false
 	for row in d.wave.plan:
-		if row.kind != "boss_monarch" and row.lane == lane and row.actual_tick < 0 and not row.cancelled:
+		if row.kind not in U.BOSSES and row.lane == lane and row.actual_tick < 0 and not row.cancelled:
 			row.due_tick += 1
 			delayed = true
 	if delayed:
@@ -627,20 +646,71 @@ func _effects(u: Dictionary, damage: Dictionary) -> void:
 		if u.enemy: # 造物战报只统计我方施毒
 			_trigger("venom_sac", C.POISON_DAMAGE)
 		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":C.POISON_DAMAGE})
-	if not u.is_boss:
+	if not u.is_boss or u.kind not in C.SLAM_BOSSES:
 		return
-	var area := {"uid":u.uid, "lane":u.lane, "x":u.x, "y":u.y, "radius":C.SLAM_RADIUS, "due_tick":u.slam_tick}
-	if d.tick == u.slam_tick - C.SLAM_WARNING:
+	var radius: float = u.get("warned_radius", C.ENRAGE_RADIUS if u.get("enraged", false) else C.SLAM_RADIUS)
+	var area := {"uid":u.uid, "lane":u.lane, "x":u.x, "y":u.y, "radius":radius, "due_tick":u.slam_tick}
+	if d.tick == u.slam_tick - _warning(u):
+		if u.has("enraged"):
+			u.warned_radius = radius # 预警后才狂怒也不能扩大本次打击范围。
 		_emit("boss_warning", area)
 	if d.tick == u.slam_tick:
-		u.slam_tick += C.SLAM_PERIOD
+		u.erase("warned_radius")
+		u.slam_tick += _slam_period(u)
 		area.targets = []
 		area.amount = C.SLAM_DAMAGE
 		for v in d.units:
-			if not v.enemy and Vector2(u.x,u.y).distance_to(Vector2(v.x,v.y)) <= C.SLAM_RADIUS:
+			if not v.enemy and Vector2(u.x,u.y).distance_to(Vector2(v.x,v.y)) <= radius:
 				_hit(v, C.SLAM_DAMAGE, damage)
 				area.targets.append(v.uid)
 		_emit("boss_slam", area)
+
+
+func _warning(u: Dictionary) -> int:
+	return C.COLOSSUS_WARNING if u.kind == "boss_iron_colossus" else C.SLAM_WARNING
+
+
+func _slam_period(u: Dictionary) -> int:
+	return roundi(C.SLAM_PERIOD * C.ENRAGE_PERIOD) if u.get("enraged", false) else C.SLAM_PERIOD
+
+
+func _guards(u: Dictionary, kind: String, lane: int) -> void:
+	var guard := U.stats(kind)
+	guard.is_summoned_minion = true
+	var ids := []
+	for i in C.GUARDS_PER_CALL:
+		var unit := _spawn(guard, lane, u.x, true, u.batch_id, u.uid)
+		ids.append(unit.uid)
+	_emit("boss_summon", {"uid":u.uid, "lane":lane, "x":u.x, "y":C.LANE_Y[lane], "kind":kind, "uids":ids})
+
+
+func _mass_heal(u: Dictionary) -> void:
+	var origin := Vector2(u.x, u.y)
+	for v in d.units:
+		if v.enemy and v.uid != u.uid and v.hp < v.current_max_hp \
+				and origin.distance_to(Vector2(v.x,v.y)) <= C.LICH_HEAL_RADIUS:
+			var gain := heal(v.uid, C.LICH_HEAL)
+			_emit("siphon_heal", {"uid":u.uid, "target":v.uid, "amount":gain})
+
+
+func _boss_call(u: Dictionary) -> void:
+	var spec: Dictionary = C.BOSS_SUMMON[u.kind]
+	u.calls += 1
+	u.call_tick += spec.period
+	if u.kind == "boss_crypt_lich":
+		_mass_heal(u)
+	_guards(u, spec.guard, u.lane)
+
+
+func _enrage(u: Dictionary) -> void:
+	u.enraged = true
+	u.cooldown = roundi(u.cooldown * C.ENRAGE_PERIOD)
+	u.ready_tick = mini(u.ready_tick, d.tick + u.cooldown)
+	# 已出现的预警保留完整时长；往后的重击使用缩短后的周期。
+	u.slam_tick = mini(u.slam_tick, d.tick + _slam_period(u))
+	_emit("boss_enrage", {"uid":u.uid, "lane":u.lane, "x":u.x, "y":u.y})
+	for lane in 2:
+		_guards(u, "bone_guard", lane)
 
 
 func _cooldown(u: Dictionary) -> int:
@@ -763,7 +833,7 @@ func _combat() -> Dictionary:
 		var building := "gate" if u.enemy else ("post" if line.post_hp > 0 else "camp")
 		var goal := C.GATE_X if u.enemy else (C.BARRACKS_X if building == "post" else C.CAMP_X)
 		var attack: bool = u.enemy or line.command == ATTACK
-		var intact: bool = building != "camp" or d.camp_hp > 0
+		var intact: bool = building != "camp" or (d.camp_hp > 0 and not d.wave.get("camp_invulnerable", false))
 		var on_building: bool = intact and attack and not in_range and absf(goal - u.x) <= u.reach and u.to_lane < 0
 		if not attack:
 			goal = line.hold_x if line.command == HOLD else C.GATE_X
@@ -799,7 +869,7 @@ func _combat() -> Dictionary:
 	for action in actions:
 		var u: Dictionary = action[0]
 		var stride: float = u.speed * C.STEP
-		if d.tick < u.root_until or (u.is_boss and d.tick >= u.slam_tick - C.SLAM_WARNING):
+		if d.tick < u.root_until or (u.is_boss and u.kind in C.SLAM_BOSSES and d.tick >= u.slam_tick - _warning(u)):
 			stride = 0
 		elif d.tick < u.slow_until:
 			stride *= O.DEFS.web_silk.speed
@@ -865,6 +935,18 @@ func _blast(u: Dictionary, damage: Dictionary) -> void:
 		"radius":core.radius, "amount":core.damage, "targets":targets})
 
 
+func _distill(u: Dictionary) -> void:
+	var amount: int = d.city.get("furnace_mana", 0)
+	if amount == 0:
+		return
+	var gained := mini(amount, mini(d.city.furnace_cap - d.get("furnace_mana_gained", 0), d.city.mana_cap - d.city.mana))
+	if gained <= 0:
+		return
+	d.city.mana += gained
+	d.furnace_mana_gained = d.get("furnace_mana_gained", 0) + gained
+	_emit("furnace_distill", {"lane":u.lane, "x":u.x, "y":u.y, "amount":gained})
+
+
 func _casualties(damage: Dictionary) -> void:
 	# 先判定本拍战斗致死，爆炸并入同一份伤害表。敌人排在爆炸者之前也只退场一次。
 	for u in d.units:
@@ -872,6 +954,7 @@ func _casualties(damage: Dictionary) -> void:
 			_blast(u, damage)
 	var alive := []
 	var split := []
+	var bosses := []
 	for u in d.units:
 		u.hp -= damage.get(u.uid, 0)
 		if u.hp <= 0:
@@ -879,19 +962,29 @@ func _casualties(damage: Dictionary) -> void:
 				"reason": COMBAT_DEATH, "x": u.x, "y": u.y})
 			if u.enemy and not u.is_summoned_minion:
 				_credit_kill()
-				if u.is_boss:
+				if u.is_boss and u.kind == d.wave.get("boss_kind","boss_monarch"):
 					d.report.boss_dead = true
-				elif U.REMAINS.has(u.kind):
+				if U.REMAINS.has(u.kind):
 					d.report.defeated.append({"uid":u.uid, "kind":u.kind})
-			elif not u.enemy and "bone_marrow" in u.organs and not u.is_summoned_minion:
-				split.append(u)
+			elif not u.enemy and not u.is_summoned_minion:
+				_distill(u)
+				if "bone_marrow" in u.organs:
+					split.append(u)
 			continue
 		_decay(u)
 		if u.current_max_hp <= 0:
 			_emit("despawn", {"uid": u.uid, "reason": DESPAWN, "lane": u.lane, "kind": u.kind})
 		else:
 			alive.append(u)
+			if u.is_boss:
+				bosses.append(u)
 	d.units = alive
+	# 伤害和退场先结清。护卫不进入原生批次账，下拍才参战。
+	for boss in bosses:
+		if boss.has("calls") and boss.calls < C.GUARD_CALL_LIMIT and d.tick >= boss.call_tick:
+			_boss_call(boss)
+		if boss.has("enraged") and not boss.enraged and boss.hp <= boss.initial_max_hp * C.ENRAGE_THRESHOLD:
+			_enrage(boss)
 	var marrow: Dictionary = O.DEFS.bone_marrow
 	for parent in split:
 		for i in marrow.count:
@@ -937,7 +1030,7 @@ func _finish(result: String) -> void:
 		_recycle()
 	for u in d.units:
 		if u.enemy:
-			d.report.withdrawn += 1
+			d.report.withdrawn += int(not u.is_summoned_minion)
 		elif result not in [DEFEAT, DEFEAT_TIMEOUT]:
 			_emit("recycle", {"uid": u.uid, "reason": WAVE_RECYCLE, "eligible": not u.is_summoned_minion})
 	d.units.clear()
@@ -948,6 +1041,9 @@ func _finish(result: String) -> void:
 func _judge() -> void:
 	if d.city.gate_hp <= 0:
 		_finish(DEFEAT)
+	elif d.wave.wave_type == "timed_hold":
+		if d.tick + 1 >= d.wave.time_limit_ticks:
+			_finish(VICTORY_HOLD)
 	elif d.wave.wave_type == "timed_siege":
 		if d.camp_hp <= 0:
 			_finish(VICTORY_SIEGE)

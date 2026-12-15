@@ -1,5 +1,6 @@
 extends RefCounted
 ## Campaign 管阶段与随机流。这里只在进入整备时抽取，预览和读档都不抽签。
+const Waves = preload("res://army/data/waves.gd")
 const R = preload("res://army/data/relics.gd")
 const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
@@ -35,8 +36,9 @@ static func valid(state: Dictionary) -> bool:
 	for key in model:
 		if typeof(r.get(key)) != typeof(model[key]):
 			return false
+	var modern: bool = state.wave.get("rules_version", 0) >= 10
 	if not r.enabled:
-		return r == model and not state.city.has("roguelike")
+		return state.wave.get("enemy_option") != "elite" and r == model and not state.city.has("roguelike")
 	if r != state.city.get("roguelike") or r.relics.size() > R.LIMIT:
 		return false
 	for id in r.relics:
@@ -55,20 +57,38 @@ static func valid(state: Dictionary) -> bool:
 	if state.has("units") and r.gate_damaged != (state.report.first_gate_hit_tick >= 0):
 		return false
 	var choice: Dictionary = r.choice
+	if modern and wave - 1 in R.ENEMY_CHOICE_WAVES_V10 and state.city.phase in ["prep","battle"] \
+			and choice.get("kind") != "enemy_choice":
+		return false
 	if choice == empty_choice():
 		return r.pending.is_empty()
 	if not choice.get("resolved") is bool or choice.get("wave_index") != wave or not choice.get("options") is Array:
 		return false
+	if choice.get("kind") == "enemy_choice":
+		if not modern or wave - 1 not in R.ENEMY_CHOICE_WAVES_V10 or not r.pending.is_empty():
+			return false
+		if state.has("run_seed") and choice.options != Waves.enemy_options(state.current_node, state.run_seed, state.difficulty):
+			return false
+		var selected = state.wave.get("enemy_option")
+		if selected not in ["standard","elite"]:
+			return false
+		if not choice.resolved:
+			return state.city.phase == "prep" and selected == "standard" and not choice.has("result")
+		var result = choice.get("result")
+		return result is Dictionary and result.get("option_id") == selected and result.get("ok") == true \
+			and result.get("skipped") is bool and (not result.skipped or selected == "standard")
 	if choice.get("kind") == "relic":
 		for id in choice.options:
 			if not R.DEFS.has(id) or choice.options.count(id) != 1:
 				return false
-		return r.pending.is_empty() and choice.options.size() in [1,2,3] and wave - 1 in R.RELIC_WAVES
+		return r.pending.is_empty() and choice.options.size() in [1,2,3] and wave - 1 in (R.RELIC_WAVES_V10 if modern else R.RELIC_WAVES)
 	var event = choice.get("event_id")
 	if choice.get("kind") != "event" or event not in r.seen_events or choice.options != R.EVENTS[event].options \
-			or wave - 1 not in R.EVENT_WAVES:
+			or wave - 1 not in (R.EVENT_WAVES_V10 if modern else R.EVENT_WAVES):
 		return false
 	var spec: Dictionary = R.EVENTS[event]
+	if spec.has("organ"):
+		return modern and choice.get("organ") == spec.organ and r.pending.is_empty()
 	if not r.pending.is_empty():
 		if not choice.resolved or r.pending.get("event_id") != event or r.pending.get("due_wave") != wave:
 			return false
@@ -189,6 +209,8 @@ static func can_offer(d: Dictionary, id: String) -> bool:
 	var s: Dictionary = d.city
 	if not r.enabled or id in r.relics or r.relics.size() >= R.LIMIT:
 		return false
+	if d.rules_version >= 10 and r.choice.kind == "relic" and not r.choice.resolved and id in r.choice.options:
+		return true # 已锁定的候选允许提前佩戴，实际效果仍检查触发条件。
 	var more_prep: bool = d.wave_index < d.chapter_map.get("total_waves", 5)
 	match id:
 		"empty_coffin_drum":
@@ -232,6 +254,13 @@ static func _offer_relics(d: Dictionary, rng: RandomNumberGenerator) -> Dictiona
 			rest.append_array(pool)
 	while options.size() < 3 and not rest.is_empty():
 		options.append(_draw(rest, rng))
+	# 长章可为后续整备预留遗物。先放能马上生效的，再从未持有项补齐三件。
+	if d.rules_version >= 10 and options.size() < 3:
+		for id in R.DEFS:
+			if id not in options and id not in d.roguelike.relics:
+				rest.append(id)
+		while options.size() < 3 and not rest.is_empty():
+			options.append(_draw(rest, rng))
 	if options.is_empty():
 		return empty_choice()
 	return {"kind":"relic", "resolved":false, "wave_index":d.wave_index, "options":options}
@@ -240,7 +269,7 @@ static func _offer_relics(d: Dictionary, rng: RandomNumberGenerator) -> Dictiona
 static func _projects(s: Dictionary, advance: int) -> Array:
 	var projects := []
 	for plot in s.plots.size():
-		for kind in Buildings.FREE:
+		for kind in Buildings.FREE + s.blueprints:
 			var cost: int = City.preview_build(s, plot, kind).get("cost", 0)
 			if s.gold < cost and cost <= s.gold + advance:
 				projects.append({"action":"build", "plot":plot, "kind":kind, "cost":cost})
@@ -265,6 +294,8 @@ static func _event_offer(d: Dictionary, id: String) -> Dictionary:
 	var spec: Dictionary = R.EVENTS[id]
 	var offer := {"kind":"event", "event_id":id, "resolved":false, "wave_index":d.wave_index,
 		"options":spec.options.duplicate()}
+	if spec.has("organ"):
+		offer.organ = spec.organ
 	match id:
 		"fog_lantern":
 			var lanes := []
@@ -304,10 +335,14 @@ static func _event_offer(d: Dictionary, id: String) -> Dictionary:
 static func _offer_event(d: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	var pool := []
 	for id in R.EVENTS:
-		if id not in d.roguelike.seen_events:
+		if id not in d.roguelike.seen_events and not R.EVENTS[id].has("organ"):
 			var offer := _event_offer(d, id)
 			if not offer.is_empty():
 				pool.append(offer)
+	if pool.is_empty() and d.get("rules_version", 0) >= 10:
+		for id in R.EVENTS:
+			if id not in d.roguelike.seen_events and R.EVENTS[id].has("organ"):
+				pool.append(_event_offer(d, id))
 	if pool.is_empty():
 		return empty_choice()
 	var choice: Dictionary = _draw(pool, rng)
@@ -328,10 +363,27 @@ static func prepare(d: Dictionary, relic_rng: RandomNumberGenerator, event_rng: 
 	r.prep_used.clear()
 	r.choice = empty_choice()
 	var won: int = d.wave_index - 1
-	if won in R.RELIC_WAVES:
+	var modern: bool = d.rules_version >= 10
+	if modern and won in R.ENEMY_CHOICE_WAVES_V10:
+		r.choice = {"kind":"enemy_choice", "resolved":false, "wave_index":d.wave_index,
+			"options":Waves.enemy_options(d.current_node, d.run_seed, d.difficulty)}
+	elif won in (R.RELIC_WAVES_V10 if modern else R.RELIC_WAVES):
 		r.choice = _offer_relics(d, relic_rng)
-	elif won in R.EVENT_WAVES and (d.mode == "chapter" or won == 2):
+	elif won in (R.EVENT_WAVES_V10 if modern else R.EVENT_WAVES) and (d.mode == "chapter" or won == 2):
 		r.choice = _offer_event(d, event_rng)
+
+
+static func choose_enemy(d: Dictionary, option_id: String) -> Dictionary:
+	var choice: Dictionary = d.roguelike.choice
+	if d.phase != "PREP" or choice.kind != "enemy_choice" or choice.resolved or choice.wave_index != d.wave_index:
+		return _reject("当前不能选敌")
+	if option_id not in ["","standard","elite"]:
+		return _reject("敌情无效")
+	var dossier: Dictionary = choice.options[int(option_id == "elite")]
+	d.wave = dossier.wave.duplicate(true)
+	choice.resolved = true
+	choice.result = {"ok":true, "reason":"", "option_id":dossier.option_id, "skipped":option_id == ""}
+	return choice.result.duplicate()
 
 
 static func choose_relic(d: Dictionary, id: String) -> Dictionary:
@@ -361,6 +413,8 @@ static func preview_event(d: Dictionary, option: String, target: String) -> Dict
 	var current := _event_offer(d, choice.event_id)
 	if current.is_empty():
 		return _reject("条件已变化")
+	if option == "take":
+		p.organ = choice.organ
 	match choice.event_id:
 		"fog_lantern":
 			p.lane = 0 if option == "upper" else 1
@@ -397,12 +451,13 @@ static func resolve_event(d: Dictionary, option: String, target: String) -> Dict
 	if option != "skip":
 		s.mana = p.mana_after
 		s.gold = p.gold_after
-		if p.event_id == "blind_bonesmith":
-			s.materials.erase(target)
-			p.organ = r.choice.hidden[target]
+		if option in ["take","trade"]:
+			if option == "trade":
+				s.materials.erase(target)
+				p.organ = r.choice.hidden[target]
 			p.material_id = "m%d" % s.next_id
 			s.next_id += 1
-			s.materials[p.material_id] = {"organ":p.organ, "source":"blind_bonesmith:" + target}
+			s.materials[p.material_id] = {"organ":p.organ, "source":p.event_id + ":" + target}
 		else:
 			r.pending = {"event_id":p.event_id, "due_wave":d.wave_index}
 			match p.event_id:
@@ -426,6 +481,8 @@ static func begin_battle(state: Dictionary) -> void:
 	if not r.choice.resolved:
 		r.choice.resolved = true
 		r.choice.result = {"skipped":true}
+		if r.choice.kind == "enemy_choice":
+			r.choice.result.merge({"option_id":"standard", "ok":true, "reason":""})
 	r.opening = preview_opening(state.city, state.wave)
 	r.gate_damaged = false
 	r.battle_used.clear()

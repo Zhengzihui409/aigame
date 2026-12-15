@@ -140,7 +140,7 @@ func _lost_creation() -> void:
 		profile.d.stats.losses == 1 and profile.d.stats.wins == 0 and profile.d.stats.total_creations == 1 and
 		profile.d.creations[key].created_count == 1, "loss and creation survive restart")
 	var view := profile.codex_summary()
-	check(view.units.size() == 9 and view.organs.size() == 13 and view.enemies.size() == 9, "whole codex")
+	check(view.units.size() == 9 and view.organs.size() == 13 and view.enemies.size() == 13, "whole codex")
 	var archer: Dictionary = view.units.filter(func(u): return u.kind == "archer")[0]
 	var guard: Dictionary = view.enemies.filter(func(u): return u.kind == "bone_guard")[0]
 	var boss: Dictionary = view.enemies.back()

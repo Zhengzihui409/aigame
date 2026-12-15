@@ -1,7 +1,11 @@
 extends RefCounted
 const C = preload("res://army/data/config.gd")
 const NAMES := {"hall":"领主大厅", "workshop":"缝魂工坊", "barrack":"兵营",
-	"mine":"骨矿场", "altar":"灵魂祭坛", "morgue":"停尸房"}
+	"mine":"骨矿场", "altar":"灵魂祭坛", "morgue":"停尸房", "furnace":"血肉熔炉"}
+const PRICES := C.PRICES
+const SPECIAL := ["furnace"]
+const FURNACE_MANA := [1, 2, 3] # 每具战死的本军个体
+const FURNACE_CAP := [12, 20, 28] # 每波上限
 const FREE := ["mine", "altar", "barrack", "morgue"]
 
 
@@ -17,6 +21,9 @@ static func grade(kind: String, level: int) -> Dictionary:
 		"altar":
 			g.cap = C.ALTAR_CAP[i]
 			g.regen_pct = C.ALTAR_REGEN[i]
+		"furnace":
+			g.furnace_mana = FURNACE_MANA[i]
+			g.furnace_cap = FURNACE_CAP[i]
 		"morgue": g.capacity = C.MORGUE_SIZE[i]
 		"barrack": g.interval_pct = C.BARRACK_RATE[i]
 	return g
