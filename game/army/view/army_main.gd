@@ -5,6 +5,9 @@ const Campaign = preload("res://army/sim/army_campaign.gd")
 const RewardUI = preload("res://army/view/army_reward_ui.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const Store = preload("res://army/sim/army_store.gd")
+const Profile = preload("res://army/sim/army_profile.gd")
+const Hub = preload("res://army/view/army_hub_ui.gd")
+const Starters = preload("res://army/data/starters.gd")
 const PrepUI = preload("res://army/view/army_prep_ui.gd")
 const BattleCity = preload("res://army/view/army_battle_city_ui.gd")
 const Hud = preload("res://army/view/army_hud.gd")
@@ -31,14 +34,24 @@ const RED := Color("ff9386")
 const LANES := ["上路", "下路"]
 const BATTLE := Campaign.BATTLE
 const PREP := Campaign.PREP
+const HUB := "HUB"
+var profile := Profile.new()
+var profile_slot := "profile"
+var hub := Hub.new()
+var in_hub := true
+var has_run := false
+var archive_error := ""
+var sync_pending := false
+var replay := {}
 var run := Campaign.new()
 var battle: Battle:
 	get: return run.battle
 var prep: Dictionary:
 	get: return run.d.city
 var phase: String:
-	get: return run.d.phase
-var startup := false
+	get: return HUB if in_hub else run.d.phase
+var unfinished: bool:
+	get: return has_run and run.d.phase in [PREP, BATTLE, Campaign.REWARD]
 var confirm_reset := false
 var reward := RewardUI.new()
 var styles := {}
@@ -81,20 +94,28 @@ func _ready() -> void:
 	stage.show_behind_parent = true
 	get_viewport().size_changed.connect(_resize)
 	_resize()
+	var archive := profile.load_profile(profile_slot)
+	if archive.recovered:
+		tell("已从备份恢复领主档案")
+	elif not archive.ok and archive.reason != "missing":
+		archive_error = "档案版本不兼容" if archive.reason == "incompatible" else "领主档案无法读取"
+		archive_error += "，已保留原档"
+	sound.muted = profile.d.get("muted", false)
 	var saved := Store.load_run(slot)
 	if saved.ok and run.restore(saved.snapshot):
-		sound.muted = saved.snapshot.get("muted", false)
+		has_run = true
+		sound.muted = saved.snapshot.get("muted", sound.muted)
+		if saved.snapshot.get("prep_page") in ["forge","city","scout"]:
+			workshop.page = saved.snapshot.prep_page
 		if battle and battle.d.result != "":
 			run.commit_battle_result()
-			save_run()
-		startup = phase in [PREP, BATTLE, Campaign.REWARD]
-		hud.menu = phase == BATTLE
+		hud.menu = run.d.phase == BATTLE
 		if saved.recovered:
-			tell("已恢复上次有效存档")
-	elif saved.reason == "missing":
-		run.start(Campaign.pick_random_seed())
-	else:
-		tell("存档无法读取，已保留原档")
+			tell("已从备份恢复远征进度")
+		if not archive_error:
+			checkpoint()
+	elif saved.reason != "missing":
+		archive_error = "战局无法读取，已保留原档"
 	refresh()
 	_trace("ready")
 
@@ -104,6 +125,14 @@ func _trace(action: String) -> void:
 		print("ARMY_UI action=%s phase=%s tick=%d paused=%s legend=%s mode=%s result=%s" % [
 			action, phase, view.get("tick", 0), phase == BATTLE and battle.paused,
 			hud.legend, hud.mode, view.get("result", "")])
+		if action in ["transition","ready","continue","home","recap","fuse","detach","claim","new"]:
+			print("ARMY_META seed=%d starter=%s wave=%d gate=%d gold=%d mana=%d camps=%s cards=%d parts=%d creations=%d runs=%d medals=%s unlocked=%s" % [
+				run.d.run_seed, run.d.starter_id, run.d.wave_index, prep.gate_hp, prep.gold, prep.mana,
+				prep.barracks.map(func(b): return b.card_id), prep.cards.size(), prep.materials.size(),
+				profile.d.creations.size(), profile.d.stats.total_runs, profile.d.medals, profile.d.unlocked_starters])
+			if run.d.phase == Campaign.REWARD:
+				print("ARMY_DRAFT choices=%s remains=%d picked=%s" % [
+					run.d.reward.choices, run.d.reward.remains.size(), run.d.reward.picked])
 
 
 func _resize() -> void:
@@ -115,12 +144,66 @@ func _resize() -> void:
 
 
 func save_run() -> bool:
+	if not has_run:
+		return true
+	if archive_error:
+		tell(archive_error)
+		return false
 	var data := run.snapshot()
 	data.muted = sound.muted
+	data.prep_page = workshop.page
 	if Store.save(data, slot):
 		return true
 	tell("未能保存进度")
 	return false
+
+
+# The first snapshot fixes the legacy ID and journals the action. Only the
+# durable profile can acknowledge it. Replaying either snapshot is safe.
+func checkpoint() -> bool:
+	if not has_run:
+		return true
+	sync_pending = true
+	if not save_run():
+		return false
+	var previous: Dictionary = run.d.meta_log.profile_receipt
+	if unfinished:
+		profile.sync_campaign_progress(run.d)
+	else:
+		profile.settle_campaign(run.d)
+	if not profile.save(profile_slot):
+		run.d.meta_log.profile_receipt = previous
+		tell("档案未保存，请重试")
+		return false
+	sync_pending = not save_run()
+	return not sync_pending
+
+
+func _depart(record := {}) -> void:
+	if archive_error:
+		tell(archive_error)
+		return
+	if sync_pending and not checkpoint():
+		return
+	if record:
+		run.start(record.seed, record.starter_id)
+	else:
+		run.start(Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter)
+	in_hub = false
+	has_run = true
+	hub = Hub.new()
+	transition()
+
+
+func _home() -> void:
+	if not checkpoint():
+		return
+	workshop.modal = ""
+	reward.modal = ""
+	city.close()
+	hub = Hub.new()
+	in_hub = true
+	_cancel_press()
 
 
 func transition() -> void:
@@ -144,13 +227,13 @@ func transition() -> void:
 		var won := phase != Campaign.CAMPAIGN_LOSS
 		recycle_time = RECYCLE_SECONDS if won else 0.0
 		sound.play("win" if won else "lose")
-	save_run()
+	checkpoint()
 	refresh()
 	_trace("transition")
 
 
 func refresh(sync_stage := true) -> void:
-	stage.visible = not startup and (phase == BATTLE or recycle_time > 0)
+	stage.visible = phase == BATTLE or recycle_time > 0
 	if phase == BATTLE:
 		view = battle.ui_state()
 		if battle != bound_battle:
@@ -175,6 +258,8 @@ func _cancel_press() -> void:
 
 func interrupt() -> void:
 	_cancel_press()
+	if in_hub:
+		return
 	city.close()
 	if phase == BATTLE:
 		battle.paused = true
@@ -184,7 +269,10 @@ func interrupt() -> void:
 		regions.clear()
 		refresh()
 		_trace("background")
-	save_run()
+	if sync_pending:
+		checkpoint()
+	else:
+		save_run()
 
 
 func _notification(what: int) -> void:
@@ -205,8 +293,10 @@ func back() -> void:
 	_cancel_press()
 	if confirm_reset:
 		confirm_reset = false
-	elif startup:
-		get_tree().quit()
+		replay = {}
+	elif in_hub:
+		if not hub.back():
+			get_tree().quit()
 	elif phase == BATTLE:
 		if hud.legend:
 			hud.close_legend(battle)
@@ -256,7 +346,7 @@ func _process(delta: float) -> void:
 		hud.pulse += delta
 		if view.lanes[0].danger.level == 2 or view.lanes[1].danger.level == 2:
 			queue_redraw()
-	var eff := Battle.effective_speed(speed, is_in_city(), battle.paused or hud.legend or startup)
+	var eff := Battle.effective_speed(speed, is_in_city(), battle.paused or hud.legend)
 	if eff == 0:
 		return
 	if OS.is_debug_build() and OS.has_feature("android") and Time.get_ticks_msec() >= next_sample_ms:
@@ -339,7 +429,7 @@ func hit(pos: Vector2) -> String:
 	for key in regions:
 		if regions[key].has_point(pos):
 			return key
-	if phase == BATTLE and not (hud.legend or hud.menu or startup or confirm_reset):
+	if phase == BATTLE and not (hud.legend or hud.menu or confirm_reset):
 		if pos.y < 74 or pos.y >= Hud.TRAY_Y or city.bounds.has_point(pos) or hud.transfer_rect.has_point(pos):
 			return "blocked"
 	return "ground"
@@ -381,7 +471,7 @@ func _input(e: InputEvent) -> void:
 		pointer = origin
 		pressed = hit(origin)
 		drag_started = false
-		map_press = phase == BATTLE and pressed == "ground" and not (startup or confirm_reset or hud.legend or hud.menu)
+		map_press = phase == BATTLE and pressed == "ground" and not (confirm_reset or hud.legend or hud.menu)
 		if map_press:
 			pan_elapsed = PAN_SECONDS
 		if phase == BATTLE and hud.mode != "":
@@ -408,30 +498,47 @@ func activate(action: String, pos: Vector2) -> void:
 		recycle_time = 0
 	elif confirm_reset:
 		if action == "new":
-			startup = false
-			run.start(Campaign.pick_random_seed(run.d.run_seed))
-			transition()
+			_depart(replay)
+		replay = {}
 		confirm_reset = false
-	elif action == "continue":
-		startup = false
+	elif action == "home":
+		_home()
+	elif action in ["continue", "recap"]:
+		in_hub = false
 	elif action == "restart":
 		confirm_reset = true
-	elif action in ["again", "retry"]:
-		run.start(run.d.run_seed if action == "retry" else Campaign.pick_random_seed(run.d.run_seed))
-		transition()
+	elif action in ["again","depart"]:
+		_depart()
+	elif action == "retry":
+		_depart({"seed":run.d.run_seed, "starter_id":run.d.starter_id})
+	elif action.begins_with("replay/"):
+		var record: Dictionary = profile.d.runs[int(action.get_slice("/",1))]
+		if unfinished:
+			replay = record
+			confirm_reset = true
+		else:
+			_depart(record)
 	elif action == "exit":
-		if save_run():
+		if in_hub or checkpoint():
 			get_tree().quit()
 	elif action == "mute":
 		sound.toggle()
-		save_run()
+		if not archive_error:
+			if has_run:
+				save_run()
+			else:
+				profile.d.muted = sound.muted
+				if not profile.save(profile_slot):
+					tell("静音设置未保存")
+	elif in_hub:
+		hub.act(self, action)
 	elif phase == PREP:
 		if action == "start" and prep.barracks.all(func(b): return b.card_id == ""):
 			workshop.modal = "empty"
 		elif (action == "start" or (action == "force_start" and workshop.modal == "empty")) and run.start_battle():
 			transition()
 		elif workshop.act(self, action):
-			save_run()
+			checkpoint()
 	elif phase == BATTLE:
 		var changed := false
 		if action == "ground":
@@ -448,7 +555,7 @@ func activate(action: String, pos: Vector2) -> void:
 		if phase == PREP:
 			transition()
 		else:
-			save_run()
+			checkpoint()
 	regions.clear()
 	refresh()
 	_trace(action)
@@ -467,11 +574,11 @@ func _draw() -> void:
 		label("灵魂回收 · 入账 %d 灵" % view.summary.recycle.received, width / 2 - 75, 653, 22, ICE, true)
 		button("skip", Rect2(width / 2 + 70, 630, 135, 46), "继续")
 		return
-	if startup or phase != BATTLE:
+	if not in_hub and phase != BATTLE:
 		draw_texture_rect(VALLEY, Rect2(0, 0, width, 720), false)
 		draw_rect(Rect2(0, 0, width, 720), Color("060c1abc"))
-	if startup:
-		_title()
+	if in_hub:
+		hub.draw(self)
 	elif phase == PREP:
 		workshop.draw(self)
 	elif phase == BATTLE:
@@ -480,9 +587,11 @@ func _draw() -> void:
 		reward.draw(self)
 	if confirm_reset:
 		dialog(590, 266)
-		label("重开将覆盖本局进度", width/2, 310, 28, RED, true)
+		label("重开将覆盖本局进度", width/2, 297, 28, RED, true)
+		var id: String = replay.starter_id if replay else profile.d.selected_starter
+		label(Starters.DEF[id].name + ("  ·  种子 %d"%replay.seed if replay else "  ·  新种子"), width/2, 348, 20)
 		button("cancel", Rect2(width/2-235,386,212,58), "取消")
-		button("new", Rect2(width/2+23,386,212,58), "开始新局", "gold")
+		button("new", Rect2(width/2+23,386,212,58), "同种子再战" if replay else "开始新局", "gold")
 	if message_time > 0 and not (phase == BATTLE and hud.mode == "summon" and pick(pointer) >= 0):
 		var y := 546 if phase == BATTLE and not hud.menu else 95
 		panel(Rect2(width / 2 - 218, y, 436, 44), INK, GOLD)
@@ -582,11 +691,11 @@ func dialog(w: float, h: float) -> void:
 
 
 func menu() -> void:
-	dialog(442,430)
-	label("雾谷远征", width/2, 207, 32, GOLD, true)
-	for i in 4:
-		button(["close","mute","exit","restart"][i], Rect2(width/2-160,260+i*70,320,54),
-			["继续","开声" if sound.muted else "静音","保存退出","重开本局"][i], "gold" if i == 0 else "")
+	dialog(442,480)
+	label("雾谷远征", width/2, 175, 32, GOLD, true)
+	for i in 5:
+		button(["close","home","mute","exit","restart"][i], Rect2(width/2-160,222+i*70,320,54),
+			["继续","返回主城","开声" if sound.muted else "静音","保存退出","重开本局"][i], "gold" if i == 0 else "")
 
 
 func sigil(p: Vector2, radius: float, tint: Color) -> void:
@@ -598,20 +707,6 @@ func sigil(p: Vector2, radius: float, tint: Color) -> void:
 		draw_line(p+dir*radius*0.81,p+dir*radius*0.93,Color(tint,0.48),1.2,true)
 		if not i%4:
 			hud._gem(self,p+dir*radius,6,tint)
-
-
-func _title() -> void:
-	var x := width/2
-	sigil(Vector2(x,228),154,GOLD)
-	icon("tower", Vector2(x,175),154)
-	label("长 夜 孤 城",x,289,54,GOLD,true)
-	panel(Rect2(x-371,368,742,80),PANEL,EDGE,true)
-	label("雾谷   第 %d / 5 波" % run.d.wave_index,x-246,408,22,CREAM,true)
-	label("城门  %d / %d" % [prep.gate_hp,C.GATE_HP],x-48,408,20)
-	label("%d 金" % prep.gold,x+111,408,21,GOLD)
-	label("%d / %d 灵" % [prep.mana,prep.mana_cap],x+252,408,21,ICE)
-	button("continue",Rect2(x-178,487,356,68),"继续征程","gold",26)
-	button("restart",Rect2(x-178,572,356,56),"开始新局")
 
 
 func _draw_portrait(canvas, kind: String, organs: Array, rect: Rect2, enemy := false) -> void:

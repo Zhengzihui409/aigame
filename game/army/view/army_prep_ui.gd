@@ -97,7 +97,7 @@ func act(u, key: String) -> bool:
 			if p.ok and p.conflicts and key == "fuse":
 				modal = "conflict"
 				return false
-			var result := Forge.fuse(s,base,mat,key == "discard" and modal == "conflict")
+			var result: Dictionary = u.run.confirm_fusion(base,mat,key == "discard" and modal == "conflict")
 			if not result.ok:
 				u.tell(result.reason)
 				return false

@@ -686,11 +686,11 @@ func _pause(u) -> void:
 	u.regions.clear()
 	u.draw_rect(Rect2(0, 0, u.width, 720), Color("030916ad"))
 	var x: float = u.width / 2
-	u.panel(Rect2(x - 236, 95, 472, 530), u.PANEL, u.GOLD, true)
-	u.label("战局暂停", x, 152, 34, u.GOLD, true)
-	u.label("时间冻结 · 观察时可下令", x, 204, 18, u.MUTED)
-	var y := 245
-	var actions := {"resume":"继续战斗","observe":"观察战场","exit":"保存退出","restart":"重开本局","mute":"开声" if u.sound.muted else "静音"}
+	u.panel(Rect2(x - 236, 70, 472, 580), u.PANEL, u.GOLD, true)
+	u.label("战局暂停", x, 124, 34, u.GOLD, true)
+	u.label("时间冻结 · 观察时可下令", x, 174, 18, u.MUTED)
+	var y := 209
+	var actions := {"resume":"继续战斗","observe":"观察战场","home":"返回主城","exit":"保存退出","restart":"重开本局","mute":"开声" if u.sound.muted else "静音"}
 	for key in actions:
 		u.button(key, Rect2(x - 172, y, 344, 54), actions[key], "gold" if key == "resume" else "", 21)
 		y += 70

@@ -109,7 +109,8 @@ static func _mounts(key: String, organs: Array) -> Array:
 	return result
 
 
-static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2, enemy: bool = false) -> void:
+static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2,
+		enemy := false, silhouette := false) -> void:
 	var key := _row(kind,enemy)
 	if key not in ROWS or not rect.has_area():
 		return
@@ -121,16 +122,21 @@ static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect:
 	var hostile := enemy or kind.begins_with("enemy_") or kind in ["bone_guard","armored","boss_monarch"]
 	var scale := Vector2(-1 if hostile else 1,1)*s
 	var xf := Transform2D(0,scale,0,rect.get_center()-bounds.get_center()*scale)
+	if silhouette:
+		var src := Rect2(CELL*RES*Vector2(4,ROWS.find(key)),CELL*RES)
+		_quad(canvas,POSES,xf,Rect2(-pivot(key),CELL),src,Color("040814"))
+		return
 	_pose(canvas,key,xf,4,0)
 	_grafts(canvas,mounts,xf,0)
 
 
-static func draw_organ_icon(canvas: CanvasItem, organ_id: String, rect: Rect2) -> void:
+static func draw_organ_icon(canvas: CanvasItem, organ_id: String, rect: Rect2, silhouette := false) -> void:
 	var index := PARTS.find(organ_id)
 	if index < 0 or not rect.has_area():
 		return
 	var size := Vector2.ONE*minf(rect.size.x,rect.size.y)
-	canvas.draw_texture_rect_region(ORGANS,Rect2(rect.get_center()-size/2,size),Rect2(TILE*index,TILE,TILE,TILE))
+	canvas.draw_texture_rect_region(ORGANS,Rect2(rect.get_center()-size/2,size),Rect2(TILE*index,TILE,TILE,TILE),
+		Color("040814") if silhouette else Color.WHITE)
 
 
 # Transform the quad here, keeping the canvas transform identical across all actors.

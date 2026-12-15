@@ -3,6 +3,8 @@ const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Campaign = preload("res://army/sim/army_campaign.gd")
+const Hub = preload("res://army/view/army_hub_ui.gd")
+const Starters = preload("res://army/data/starters.gd")
 const RESULTS := {"VICTORY_BREACH":"提前破营","VICTORY_DEFEND":"守城功成","VICTORY_SIEGE":"攻破要塞",
 	"VICTORY_BOSS":"骨王伏诛","DEFEAT":"城门失守","DEFEAT_TIMEOUT":"破垒超时"}
 const FEES := {"revive":"复活 %d灵"%C.REVIVE,"extract":"提取 %d灵"%C.EXTRACT,
@@ -12,6 +14,7 @@ var modal := ""
 var target := ""
 var choice := ""
 var rank_by := "organ_triggers"
+var discovery_page := 0
 
 
 func back() -> bool:
@@ -26,6 +29,10 @@ func act(u,key: String) -> bool:
 	var p := {}
 	match key.get_slice("/",0):
 		"menu","ledger": modal = key
+		"findings":
+			discovery_page = 0
+			modal = key
+		"find_more": discovery_page = int(id)
 		"close": back()
 		"pick": selected = id
 		"claim": p = u.run.choose_unit(selected)
@@ -110,6 +117,7 @@ func draw(u) -> void:
 	else:
 		_recap(u,x,d.report)
 	match modal:
+		"findings": _findings(u,x)
 		"confirm": confirm(u,target,choice)
 		"menu": u.menu()
 		"ledger":
@@ -239,12 +247,70 @@ func _recap(u,x: float,d: Dictionary) -> void:
 		var c: Dictionary = d.lineup[i].card
 		var cx: float = x+step*(i-(d.lineup.size()-1)*0.5)
 		if c:
-			u.face(c,cx-77,542,90)
+			u.face(c,cx-77,535,83)
 			u.label(c.name,cx+44,511,19,u.CREAM,true)
 			for j in c.organs.size():
-				u._draw_organ_badge(u,c.organs[j],Rect2(cx-23+(j%5)*29,536+floori(j/5.0)*32,29,29))
+				u._draw_organ_badge(u,c.organs[j],Rect2(cx-23+(j%5)*28,532+floori(j/5.0)*29,28,28))
 		else:
 			u.label("空营",cx,542,21,u.MUTED,true)
-	u.label("种子 %d"%u.run.d.run_seed,x-377,657,20,u.MUTED)
-	u.button("retry",Rect2(x-198,625,244,65),"同种子重试","",21)
-	u.button("again",Rect2(x+67,625,330,65),"再来一局","gold",25)
+	_discoveries(u,x)
+	u.label("种子 %d"%u.run.d.run_seed,x-479,673,19,u.MUTED)
+	u.button("home",Rect2(x-325,648,310,56),"返回主城","gold",24)
+	u.button("retry",Rect2(x+8,648,256,56),"同种子重试","",21)
+	u.button("again",Rect2(x+288,648,283,56),"再来一局","",21)
+
+
+func _discoveries(u,x: float) -> void:
+	var receipt: Dictionary = u.run.d.meta_log.profile_receipt
+	var keys: Array = receipt.get("new_creations",[])
+	var medals: Array = receipt.get("new_medals",[])
+	var starters: Array = receipt.get("new_unlocks",[])
+	if not (keys or medals or starters):
+		return
+	var r := Rect2(x-604,595,1208,46)
+	u.hud._plate(u,r,Color("112236"),u.GOLD)
+	u.regions.findings = r
+	if keys:
+		u.label("新造物  %d"%keys.size(),x-532,617,19,u.ICE,true)
+		for i in mini(5,keys.size()):
+			u.face(u.profile.d.creations[keys[i]],x-447+i*46,617,37)
+	if starters:
+		var names := []
+		for id in starters:
+			names.append(Starters.DEF[id].name)
+		u.label("解锁  "+"  /  ".join(names),x-17,616,21,u.GOLD,true)
+	if medals:
+		u.label("勋章  %d"%medals.size(),x+230,617,19,u.ICE)
+		for i in medals.size():
+			Hub.badge(u,Vector2(x+291+i*44,617),medals[i],true,0.43)
+	u.label("?",x+572,617,22,u.GOLD,true)
+
+
+func _findings(u,x: float) -> void:
+	u.dialog(1000,584)
+	u.label("本局新发现",x,123,29,u.GOLD,true)
+	var receipt: Dictionary = u.run.d.meta_log.profile_receipt
+	var keys: Array = receipt.get("new_creations",[])
+	for index in range(discovery_page*12,mini(keys.size(),(discovery_page+1)*12)):
+		var i := index%12
+		var card: Dictionary = u.profile.d.creations[keys[index]]
+		var cx := x-398+(i%6)*159
+		var y := 198+floori(i/6.0)*108
+		u.face(card,cx,y,69)
+		u.label(card.name,cx,y+53,18,u.CREAM)
+	var medals: Array = receipt.get("new_medals",[])
+	for i in medals.size():
+		var cx := x+(i-(medals.size()-1)*0.5)*153
+		Hub.badge(u,Vector2(cx,433),medals[i],true,0.87)
+		u.label(Starters.MEDALS[medals[i]].name,cx,492,19,u.GOLD,true)
+	var names := []
+	for id in receipt.get("new_unlocks",[]):
+		names.append(Starters.DEF[id].name)
+	if names:
+		u.label("解锁  "+" / ".join(names),x,538,21,u.ICE)
+	u.button("close",Rect2(x-110,573,220,51),"返回","ice",21)
+	if keys.size()>12:
+		for side in [-1,1]:
+			var n: int = discovery_page+side
+			u.button("find_more/%d"%n,Rect2(x+208*side-50,573,100,51),"<" if side<0 else ">",
+				"" if n>=0 and n*12<keys.size() else "off",22)
