@@ -207,31 +207,3 @@ func _barrack(u,x: float,y: float,b: Dictionary,slot: int) -> void:
 		if camp.pending_card_id:
 			text += " · 替换预约"
 		u.button("city/assign",Rect2(x+19,y+116,506,48),text,"gold",20)
-
-
-# A compact proxy for independent UI testing before ArmyStage supplies the city.
-func placeholder_slots(u) -> Array:
-	var slots := []
-	var ids: Array = ["hall","workshop","barrack_0","barrack_1"] + u.view.city.plots
-	for i in ids.size():
-		var pos := Vector2(u.stage.position.x-u.width/2+(i-1.5 if i<4 else i-5.0)*232,218 if i<4 else 426)
-		slots.append({"type":"building" if ids[i] else "plot","id":ids[i],"plot":i-4,
-			"screen_rect":Rect2(pos-Vector2(98,78),Vector2(196,156))})
-	return slots
-
-
-func draw_placeholder(u) -> void:
-	var r := Rect2(u.stage.position.x-u.width,0,u.width,720)
-	u.draw_texture_rect(u.VALLEY,r,false)
-	u.draw_rect(r,Color("040a17ad"))
-	for item in placeholder_slots(u):
-		var p: Vector2 = item.screen_rect.get_center()
-		var b: Dictionary = u.view.city.buildings.get(item.id,{})
-		var chosen: bool = (item.id == id and id != "") or (plot >= 0 and item.plot == plot)
-		u.hud._plate(u,item.screen_rect,Color("091424cc"),u.ICE if chosen else u.hud.BRONZE,22)
-		if b:
-			u.workshop.city._crest(u,b.kind,p-Vector2(0,17))
-			u.label("%s  Lv%d"%[b.name,b.level],p.x,p.y+48,20,u.GOLD,true)
-		else:
-			u.label("+",p.x,p.y-16,44,u.GOLD)
-			u.label("空地 %d"%(item.plot+1),p.x,p.y+48,19,u.MUTED)

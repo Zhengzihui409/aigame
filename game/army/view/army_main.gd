@@ -55,7 +55,7 @@ var map_press := false
 var pan_elapsed := PAN_SECONDS
 var pan_from := 0.0
 var pan_to := 0.0
-var virtual_city := false
+
 var next_sample_ms := 0
 var bound_battle: Battle
 var width := 1280.0
@@ -108,10 +108,7 @@ func _trace(action: String) -> void:
 
 func _resize() -> void:
 	_cancel_press()
-	var ratio: float = stage.position.x / width
 	width = get_viewport_rect().size.x
-	if not stage.has_method("set_camera_x"):
-		_set_camera(-ratio * width)
 	stage.set_viewport_size(get_viewport_rect().size)
 	regions.clear()
 	queue_redraw()
@@ -130,7 +127,7 @@ func transition() -> void:
 	_cancel_press()
 	city.close()
 	if phase == BATTLE:
-		_set_camera(_limit(false))
+		stage.set_camera_x(_limit(false))
 	elif bound_battle:
 		travel(false)
 	accumulator = 0
@@ -237,7 +234,7 @@ func back() -> void:
 func _process(delta: float) -> void:
 	if pan_elapsed < PAN_SECONDS:
 		pan_elapsed = minf(PAN_SECONDS, pan_elapsed + delta)
-		_set_camera(lerpf(pan_from, pan_to, smoothstep(0, PAN_SECONDS, pan_elapsed)))
+		stage.set_camera_x(lerpf(pan_from, pan_to, smoothstep(0, PAN_SECONDS, pan_elapsed)))
 		if phase == BATTLE:
 			stage.set_overlay(hud.overlay(self))
 		queue_redraw()
@@ -290,30 +287,16 @@ func _process(delta: float) -> void:
 	stage.tick_visual(delta * eff, battle.paused)
 
 
-# Only the pre-citadel stage needs a translated placeholder.
 func _limit(left: bool) -> float:
-	if stage.has_method("set_camera_x"):
-		return stage.min_camera_x() if left else stage.max_camera_x()
-	return -width if left else 0.0
+	return stage.min_camera_x() if left else stage.max_camera_x()
 
 
 func _camera() -> float:
-	return stage.camera_x() if stage.has_method("set_camera_x") else -stage.position.x
-
-
-func _set_camera(x: float) -> void:
-	if stage.has_method("set_camera_x"):
-		stage.set_camera_x(x)
-	else:
-		stage.position.x = clampf(-x, 0, width)
-		if stage.position.x > width * 0.42:
-			virtual_city = true
-		elif stage.position.x < width * 0.32:
-			virtual_city = false
+	return stage.camera_x()
 
 
 func is_in_city() -> bool:
-	return stage.in_city() if stage.has_method("set_camera_x") else virtual_city
+	return stage.in_city()
 
 
 func travel(left: bool) -> void:
@@ -332,14 +315,7 @@ func world_x(pos: Vector2) -> float:
 
 
 func pick_city_slot(pos: Vector2) -> Dictionary:
-	if stage.has_method("set_camera_x"):
-		return stage.pick_city_slot(pos)
-	if pos.x >= stage.position.x:
-		return {}
-	for item in city.placeholder_slots(self):
-		if item.screen_rect.has_point(pos):
-			return item
-	return {}
+	return stage.pick_city_slot(pos)
 
 
 func _ground(pos: Vector2) -> void:
@@ -387,10 +363,7 @@ func _input(e: InputEvent) -> void:
 			if map_press:
 				city.close()
 				var dx := pointer.x - last.x
-				if stage.has_method("set_camera_x"):
-					stage.pan_camera_by_screen_dx(dx)
-				else:
-					_set_camera(_camera() + dx)
+				stage.pan_camera_by_screen_dx(dx)
 				stage.set_overlay(hud.overlay(self))
 		elif phase == BATTLE and hud.mode != "":
 			stage.set_overlay(hud.overlay(self))
@@ -489,8 +462,6 @@ func tell(s: String) -> void:
 
 func _draw() -> void:
 	regions.clear()
-	if stage.visible and not stage.has_method("set_camera_x") and stage.position.x > 0:
-		city.draw_placeholder(self)
 	if recycle_time > 0:
 		panel(Rect2(width / 2 - 230, 614, 460, 78), PANEL, GOLD, true)
 		label("灵魂回收 · 入账 %d 灵" % view.summary.recycle.received, width / 2 - 75, 653, 22, ICE, true)
