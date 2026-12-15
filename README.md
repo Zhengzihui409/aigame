@@ -5,10 +5,10 @@
 ## 快速启动
 
 - **源码启动**：在已配置工具链的 Windows 电脑上双击 [Play.cmd](Play.cmd)，或用 Godot 4.8 打开 [game/project.godot](game/project.godot) 按 F5（默认主场景即为 [game/army.tscn](game/army.tscn)）。
-- **免环境试玩**：若本机存在 `build/verify-v5-final/Nightwatch-Army-V5.exe`，可直接双击运行。
+- **免环境试玩**：若本机存在 `build/verify-v06-final/Nightwatch-Army-V0.6.exe`，可直接双击运行。
 - **独立存档与包名**：存档前缀 `user://army-fog-*`，Android 包名 `org.aigame.nightwatch.army`。
 
-从侦察页出征，默认骷髅与蜘蛛分路进攻。点上路或下路下令，也能跨路调兵或点召唤卡在己方控制区落兵；战斗中点 `?` 暂停查看图例。波后免费三选一招募、处理遗骸，在城建扩营或在精简工坊连续移植器官。
+从侦察页出征，默认骷髅与蜘蛛分路进攻。点上路或下路下令，也能跨路调兵或点召唤卡在己方控制区落兵；战斗中左划进城以 0.25× 建造、修门或换产，右划或点告警回防，点 `?` 暂停查看图例。波后免费三选一招募、处理遗骸，在城建扩营或在精简工坊连续移植器官。
 
 ## 文档导航
 
