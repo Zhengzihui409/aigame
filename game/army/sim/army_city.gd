@@ -3,9 +3,11 @@ const C = preload("res://army/data/config.gd")
 const Buildings = preload("res://army/data/buildings.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
+const Starters = preload("res://army/data/starters.gd")
 
 
-static func initial_state() -> Dictionary:
+static func initial_state(starter_id := "default") -> Dictionary:
+	var kinds: Array = Starters.DEF.get(starter_id, Starters.DEF.default).units
 	var plots := []
 	plots.resize(C.PLOTS)
 	plots.fill("")
@@ -13,14 +15,16 @@ static func initial_state() -> Dictionary:
 		"gold":C.START_GOLD, "gate_hp":C.GATE_HP, "materials":{}, "morgue":[], "plots":plots,
 		"unlocked_pool":{"units":Units.PLAYABLE.duplicate(), "organs":Organs.DEFS.keys(),
 			"buildings":Buildings.FREE.duplicate()}, "blueprints":[],
-		"cards":{"s1":Units.card("s1","skeleton"), "p2":Units.card("p2","spider")},
+		"cards":{},
 		"buildings":{}, "barracks":[]}
 	for kind in ["hall","workshop"]:
 		s.buildings[kind] = Buildings.building(kind, kind)
 	for i in 2:
 		var id := "barrack_%d" % i
+		var card_id := "%s%d" % ["p" if kinds[i] == "spider" else kinds[i][0], i + 1]
+		s.cards[card_id] = Units.card(card_id, kinds[i])
 		s.buildings[id] = Buildings.building(id, "barrack")
-		s.barracks.append(_slot(id, "s1" if i == 0 else "p2", i))
+		s.barracks.append(_slot(id, card_id, i))
 	_refresh(s)
 	return s
 

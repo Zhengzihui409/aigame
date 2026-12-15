@@ -357,7 +357,12 @@ func _review() -> void:
 		last = value
 	check(valid, "random new run excludes last seed")
 	run.start(last)
-	check(run.d.run_seed == last and run.snapshot() == Campaign.new(last).snapshot(), "same-seed retry")
+	var retry := Campaign.new(last).snapshot()
+	var original := run.snapshot()
+	check(original.run_id != retry.run_id, "same-seed retry has distinct identity")
+	original.erase("run_id")
+	retry.erase("run_id")
+	check(run.d.run_seed == last and original == retry, "same-seed retry")
 	run.start()
 	check(run.d.run_seed == 1214, "default start unchanged")
 
