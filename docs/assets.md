@@ -7,6 +7,7 @@
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
 | `game/army/art/` | 项目内军团战场与兵种代码，由 [Godot 烘焙脚本](../game/army/tools/bake_army.gd) 生成 | 项目自制，复用本表中的山谷与光效 | 无外部底图，更新原画后用 Godot 4.8 运行 `--path game --script res://army/tools/bake_army.gd` 并重新导入 | 两档古道背景、15 种敌我造型各 14 帧的 `poses.png`、10 种移植挂件和对应徽章共用的 `organs.png`。均为项目内程序绘制 |
+| `game/army/art/citadel_ground.png`、`buildings.png` | [城内街区](../game/army/view/army_landscape.gd)与[建筑分层绘图](../game/army/tools/bake_army.gd)，Godot 4.8 离线生成 | 项目自制，沿用本表山谷古道、光晕与阴影 | 无外部底图或新增字体。与军团贴图一起重建，保留两张图的 mipmaps | 两档城墙内侧石街与骸骨城基、六类建筑各三级、地基、营旗、魂晶、矿车和棺盖。工坊二、三级仅为图集预留 |
 | `game/art/valley.svg`、`citadel.svg`、`beacon.svg`、`halo.svg`、`ember.svg`、`shadow.svg`、`web.svg` | 项目原创 SVG 路径、渐变与光效 | 项目自制 | 无外部底图或图像模型输入 | 军团版主场景、战场、应用图标与特效复用 |
 | `game/art/units/bone.svg`、`iron.svg`、`mint.svg`、`watchtower.svg` | 项目原创矢量图标 | 项目自制 | 无外部底图 | 军团版城建与界面复用图标 |
 | `game/army/view/army_sound.gd` | 项目原创运行时合成音效（正弦波与固定种子噪声） | 项目自制 | 无采样音频 | 军团版程序化音效 |

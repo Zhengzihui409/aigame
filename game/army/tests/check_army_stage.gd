@@ -10,7 +10,7 @@ var viewport := SubViewport.new()
 var stage := Stage.new()
 var failures := 0
 var checks := 0
-var folder := ProjectSettings.globalize_path("res://../build/verify-v5-art")
+var folder := ProjectSettings.globalize_path("res://../build/verify-v06-art")
 
 
 class RenderLog extends Logger:
@@ -498,6 +498,10 @@ func _dense() -> void:
 	check(b.d.units.size() >= 30,"dense army")
 	_save("dense-battle",await _frame())
 	await _measure("dense")
+	_save("frontline-zero",await _frame())
+	stage.set_camera_x(stage.min_camera_x())
+	_save("citadel-blood-moon",await _frame())
+	stage.set_camera_x(0)
 	stage.set_overlay({"hide_text":true})
 	var gray := await _frame()
 	gray.convert(Image.FORMAT_L8)
@@ -519,7 +523,7 @@ func _measure(tag: String) -> void:
 			samples.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_CANVAS,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 	samples.sort()
 	print("DRAWS ",tag," ",viewport.size.x," units=",stage._state.units.size()," median=",samples[4]," samples=",samples)
-	check(samples[0] > 0 and samples[-1] < 120,"canvas draw budget "+tag)
+	check(samples[0] > 0 and samples[-1] <= (95 if tag in ["reference","dense"] else 100),"canvas draw budget "+tag)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -536,6 +540,230 @@ func _reference() -> void:
 	stage.consume_events(b.step())
 	stage.tick_visual(0.11,false)
 	await _measure("reference")
+
+
+
+const Citadel = preload("res://army/view/army_citadel.gd")
+
+
+func _paint_buildings(c: Node2D) -> void:
+	c.draw_rect(Rect2(0,0,1842,832),Color("091325"))
+	for i in 21:
+		var row := floori(i/6.0) if i < 18 else i-18
+		var col := i%6 if i < 18 else 6
+		var at := Vector2(132+col*263,242+row*276)
+		c.draw_set_transform(at,0,Vector2.ONE*1.51)
+		c.draw_rect(Rect2(-85,-157,170,178),Color("1c2b41"))
+		if i == 19:
+			for side in [-1,1]:
+				Citadel._piece(c,Vector2(side*28,-68),Rect2(side*65-21,-114,42,66))
+			continue
+		if i == 20:
+			Citadel._piece(c,Vector2(0,-97),Rect2(-35,-106,70,70))
+			Citadel._piece(c,Vector2(-30,-35),Rect2(-27,-32,54,39))
+			for side in [-1,1]:
+				Citadel._piece(c,Vector2(28+side*14,-35),Rect2(side*65-21,-41,42,48))
+			continue
+		var kind: String = Citadel.KINDS[col] if i < 18 else ""
+		Citadel.facade(c,Vector2(0,-55) if kind == "" else Vector2.ZERO,kind,row+1)
+		match kind:
+			"hall": Citadel._fire(c,Vector2(0,-13),35+row*7,0)
+			"barrack": Citadel._piece(c,Vector2(-53,-77),Rect2(-86,-114,42,66))
+			"mine": Citadel._piece(c,Vector2(16,-3),Rect2(-27,-32,54,39))
+			"altar": Citadel._piece(c,Vector2(0,-64),Rect2(-35,-106,70,70))
+			"morgue":
+				for j in row+1:
+					Citadel._piece(c,Vector2((j-row*0.5)*25,-5),Rect2(44,-41,42,48))
+
+
+func _building_sheet() -> void:
+	stage.hide()
+	viewport.size = Vector2i(1842,832)
+	var canvas := Node2D.new()
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	viewport.add_child(canvas)
+	canvas.draw.connect(_paint_buildings.bind(canvas))
+	var frame := await _frame()
+	check(frame.save_png(folder.path_join("buildings-sheet.png")) == OK,"building review")
+	canvas.queue_free()
+	stage.show()
+
+
+func _check_slots(city: Dictionary) -> void:
+	for id in city.buildings:
+		var b: Dictionary = city.buildings[id]
+		var box := stage.city_slot_screen_rect(id)
+		check(box.has_area() and box.position.x > 0 and box.end.x < viewport.size.x and
+			box.position.y >= 74 and box.end.y <= 560,"safe area "+id)
+		var which := stage.pick_city_slot(box.get_center())
+		var slot := -1
+		if b.kind == "barrack":
+			slot = int(id.trim_prefix("barrack_"))
+		check(which == {"type":"building","id":id,"kind":b.kind,"plot":b.plot_index,
+			"slot":slot,"screen_rect":box},"picked "+id)
+		if b.plot_index >= 0:
+			check(stage.city_slot_screen_rect("plot_%d" % b.plot_index) == box,"plot alias")
+	for i in city.plots.size():
+		if city.plots[i] == "":
+			var box := stage.city_slot_screen_rect("plot_%d" % i)
+			check(stage.pick_city_slot(box.get_center()) == {"type":"plot","plot":i,"screen_rect":box},"vacant")
+	check(stage.city_slot_screen_rect("missing") == Rect2(),"no phantom building")
+	check(stage.pick_city_slot(Vector2(10,90)).is_empty(),"street miss")
+
+
+func _city_fixture(third: bool) -> Battle:
+	var b := _fixture()
+	var city: Dictionary = b.d.city
+	city.gold = 500
+	city.cards.s1.grafts = {"bat_wing":"fixture","web_silk":"fixture","venom_sac":"fixture"}
+	city.cards.p2.grafts = {"bone_marrow":"fixture","giant_heart":"fixture"}
+	city.cards.a3 = U.card("a3","archer")
+	city.cards.a3.grafts = {"thorn_shell":"fixture","leech_fang":"fixture"}
+	city.cards.w4 = U.card("w4","wolf")
+	check(b.confirm_build(0,"mine").ok and b.confirm_build(1,"barrack" if third else "morgue").ok
+		and b.confirm_build(2,"altar").ok,"three free plots")
+	for id in ["hall","hall","barrack_0","barrack_0","barrack_1","plot_0","plot_2","plot_2"]:
+		check(b.confirm_upgrade(id).ok,"upgrade "+id)
+	if third:
+		check(b.confirm_assign_barrack(2,"a3",1).ok,"third barrack production")
+	else:
+		check(b.confirm_upgrade("plot_1").ok and b.confirm_upgrade("plot_1").ok,"three coffins")
+		for i in 2:
+			city.morgue.append({"id":"test%d" % i,"uid":i,"kind":"bone_guard","revive_kind":"skeleton",
+				"pool":["bone_marrow"],"roll":0,"wave_index":0})
+	for i in city.barracks.size():
+		city.barracks[i].next_tick = b.d.tick+roundi(b.barrack_interval_ticks(i)*[0.13,0.14,0.23][i])
+		check(b.ui_state().city.barracks[i].progress >= 0.65,"at rally threshold")
+	check(b.confirm_assign_barrack(0,"w4").ok,"queue next")
+	for lane in 2:
+		_place(b,"skeleton",lane,122,-8,"web_silk")
+		_place(b,"spider",lane,162,10,"bone_marrow")
+		_place(b,"armored",lane,189,10)
+		_place(b,"wolf",lane,218,-8)
+		_place(b,"archer",lane,310,5)
+	b._update_lines()
+	return b
+
+
+func _city_events() -> void:
+	var b := _fixture()
+	b.d.city.gold = 300
+	b.d.city.gate_hp -= 50
+	b.d.city.cards.a3 = U.card("a3","archer")
+	b.d.city.cards.w4 = U.card("w4","wolf")
+	stage.bind(b)
+	stage.set_overlay({})
+	check(b.confirm_build(1,"barrack").ok and b.confirm_upgrade("barrack_1").ok
+		and b.confirm_repair().ok,"city commands in one tick")
+	stage.consume_events(b.step())
+	for at in [Citadel.PLOTS[1],Citadel.FIXED.barrack_1,Stage.Effects.HOME]:
+		check(stage._fx.pool.any(func(f): return f.get("type") == "construction" and f.p == at),"construction at "+str(at))
+	stage.tick_visual(1,false)
+	var empty := await _frame()
+	_save("citadel-empty-barrack",empty)
+	var rect := Rect2i(stage.city_slot_screen_rect("barrack_2"))
+	check(b.confirm_assign_barrack(2,"a3",1).ok and b.confirm_assign_barrack(2,"w4",1).ok,"assign and queue")
+	stage.consume_events(b.step())
+	check(stage._fx.pool.any(func(f): return f.end > stage._fx.clock and f.get("p") == Citadel.PLOTS[1]),"assign flash")
+	stage.tick_visual(1,false)
+	var busy := await _frame()
+	check(empty.get_region(rect).get_data() != busy.get_region(rect).get_data(),"staffed barrack")
+	for i in 200:
+		var events := b.step()
+		stage.consume_events(events)
+		if events.any(func(e): return e.type == "barrack_switch"):
+			break
+	var slot: Dictionary = stage._state.city.barracks[2]
+	check(slot.card.kind == "wolf" and slot.pending_card.is_empty(),"queued production switched")
+	check(stage._fx.pool.any(func(f): return f.end > stage._fx.clock and f.get("p") == Citadel.PLOTS[1]),"switch flash")
+	check(stage._fx._home(b.d.city) == Stage.Effects.HOME,"no altar fallback")
+	# Real wave-end recycle events must reach the constructed plot, even after
+	# the stage has been moved and returned during production.
+	b = Battle.new()
+	b.d.city.gold = 100
+	stage.bind(b)
+	check(b.confirm_build(1,"altar").ok,"build recovery point")
+	var control := Battle.new()
+	control.d.city.gold = 100
+	control.confirm_build(1,"altar")
+	for i in C.WINDOW:
+		if i%47 == 0:
+			stage.pan_camera_by_screen_dx(-1100 if i%94 == 0 else 1100)
+		stage.consume_events(b.step())
+		control.step()
+		stage.tick_visual(C.STEP,false)
+		if b.d.result != "":
+			break
+	check(b.d.result != "" and b.state_hash() == control.state_hash(),"pan and stationary full wave hashes")
+	stage.set_camera_x(stage.min_camera_x())
+	var returns := stage._fx.pool.filter(func(f): return f.end > stage._fx.clock and f.type == "return")
+	check(not returns.is_empty() and returns.all(func(f): return f.q == Citadel.PLOTS[1]),"routed recycle")
+	stage.tick_visual(1.03,false)
+	_save("citadel-recycle",await _frame())
+
+
+func _citadel() -> void:
+	var b := _fixture()
+	var initial := b.state_hash()
+	stage.bind(b)
+	stage.set_overlay({"selected_city_plot":1})
+	var limit := stage.min_camera_x()
+	check(limit < 0 and stage.max_camera_x() == 0 and stage.camera_x() == 0,"camera bounds")
+	check(stage.pick_city_slot(stage.city_slot_screen_rect("hall").get_center()).is_empty(),"off screen")
+	stage.pan_camera_by_screen_dx(-114)
+	check(is_equal_approx(stage.camera_x(),-114/stage._projection.x.x),"swipe left")
+	stage.pan_camera_by_screen_dx(115)
+	check(stage.camera_x() == 0,"swipe right")
+	for i in 3:
+		for f in [0.30,0.43,0.32,0.479]:
+			stage.set_camera_x(limit*f)
+			check(not stage.in_city(),"hold outside")
+		for f in [0.48,0.39,0.47,0.301]:
+			stage.set_camera_x(limit*f)
+			check(stage.in_city(),"hold inside")
+		stage.set_camera_x(limit*0.30)
+		check(not stage.in_city(),"exit on line")
+	stage.set_camera_x(limit*2)
+	check(stage.camera_x() == limit and stage.in_city(),"left clamp")
+	_check_slots(b.d.city)
+	for lane in 2:
+		for x in [-760,-565,-385,-185,0,64.99,65.0,65.01,80]:
+			var p := Vector2(x,C.LANE_Y[lane])
+			var screen := stage.world_to_screen(p)
+			check(p.distance_to(stage.screen_to_world(screen)) < 0.001,"pan round trip")
+			check(stage.pick_lane(screen) == (lane if x >= 65 else -1),"no drops inside")
+	_save("citadel-empty-plots",await _frame())
+	check(b.state_hash() == initial,"camera read only")
+	await _city_events()
+	for third in [false,true]:
+		b = _city_fixture(third)
+		stage.bind(b)
+		var events := b.step()
+		stage.consume_events(events)
+		check(stage._fx.pool.any(func(f): return f.get("type") == "construction" and \
+			f.p == Citadel.PLOTS[1]),"build halo")
+		check(stage._fx._home(b.d.city) == Citadel.PLOTS[2],"altar destination")
+		stage.tick_visual(1.1,false)
+		stage.set_overlay({"selected_city_id":"barrack_2" if third else "plot_1"})
+		_check_slots(b.d.city)
+		var before := b.state_hash()
+		var frame := await _frame()
+		_save("citadel-full" if third else "citadel-morgue",frame)
+		await _measure("citadel" if third else "morgue")
+		stage.tick_visual(0.4,true)
+		var frozen := await _frame()
+		check(frame.get_data() == frozen.get_data(),"city pauses")
+		check(before == b.state_hash(),"no additional spawns or income")
+	stage.set_overlay({"hide_text":true})
+	var gray := await _frame()
+	gray.convert(Image.FORMAT_L8)
+	_save("citadel-gray",gray)
+	stage.set_camera_x(limit*0.39)
+	stage.tick_visual(0.04,false)
+	_save("wall-straddle",await _frame())
+	await _measure("wall")
+	stage.set_camera_x(0)
+	stage.set_overlay({})
 
 
 func _run() -> void:
@@ -556,6 +784,7 @@ func _run() -> void:
 	screen.texture = viewport.get_texture()
 	root.add_child(screen)
 
+	await _building_sheet()
 	await _portraits()
 	await _boards()
 	_atlas_edges()
@@ -574,9 +803,10 @@ func _run() -> void:
 				var p := Vector2(x,C.LANE_Y[lane])
 				var s := stage.world_to_screen(p)
 				check(p.distance_to(stage.screen_to_world(s)) < 0.001,"round-trip")
-				check(stage.pick_lane(s) == lane,"lane")
+				check(stage.pick_lane(s) == (lane if x > 0 else -1),"lane")
 		for p in [Vector2(-1,245),Vector2(500,350),Vector2(1001,455),Vector2(500,50),Vector2(500,650)]:
 			check(stage.pick_lane(stage.world_to_screen(p)) == -1,"outside")
+		await _citadel()
 		await _reference()
 		await _mid()
 		await _zones()

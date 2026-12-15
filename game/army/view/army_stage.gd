@@ -6,6 +6,8 @@ const Battle = preload("res://army/sim/army_battle.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const Effects = preload("res://army/view/army_fx.gd")
 const Landscape = preload("res://army/view/army_landscape.gd")
+const Citadel = preload("res://army/view/army_citadel.gd")
+const DISTRICT = preload("res://army/art/citadel_ground.png")
 const ROAD = preload("res://army/art/road1280.png")
 const WIDE_ROAD = preload("res://army/art/road1600.png")
 const CITY := preload("res://art/citadel.svg")
@@ -31,6 +33,8 @@ var _field := Node2D.new()
 var _projection: Transform2D
 var _width := 1280.0
 var _zoom := 1.0
+var _cam_x := 0.0
+var _in_city := false
 var _moving := {}
 var _font := WATCH_SANS.duplicate() as FontFile
 
@@ -59,8 +63,51 @@ func set_viewport_size(size: Vector2) -> void:
 	_ground.scale = Vector2.ONE*_zoom
 	_field.scale = _ground.scale
 	_projection = projection(_width)
+	_position_layers()
 	_ground.queue_redraw()
 	_field.queue_redraw()
+
+
+func min_camera_x() -> float:
+	return -760.0
+
+
+func max_camera_x() -> float:
+	return 0.0
+
+
+func camera_x() -> float:
+	return _cam_x
+
+
+func in_city() -> bool:
+	return _in_city
+
+
+func set_camera_x(x: float) -> void:
+	var old := _cam_x
+	_cam_x = clampf(x,min_camera_x(),max_camera_x())
+	if not _in_city and _cam_x <= min_camera_x()*0.48:
+		_in_city = true
+	elif _in_city and _cam_x >= min_camera_x()*0.30:
+		_in_city = false
+	if old == _cam_x:
+		return
+	if (old == 0) != (_cam_x == 0):
+		_ground.queue_redraw()
+	_position_layers()
+	_field.queue_redraw()
+
+
+func pan_camera_by_screen_dx(dx: float) -> void:
+	set_camera_x(_cam_x+dx/(_zoom*_projection.x.x))
+
+
+func _position_layers() -> void:
+	# A horizontal screen pan keeps the horizon level. Retain formation and
+	# attack positions in unscrolled space, even while the battle is paused.
+	_field.position = Vector2(-_cam_x*_projection.x.x*_zoom,0)
+	_ground.position = _field.position
 
 
 func _map(p: Vector2) -> Vector2:
@@ -68,21 +115,52 @@ func _map(p: Vector2) -> Vector2:
 
 
 func world_to_screen(pos: Vector2) -> Vector2:
-	return _map(pos)*_zoom
+	return _map(pos)*_zoom+_field.position
 
 
 func screen_to_world(screen_pos: Vector2) -> Vector2:
-	return _projection.affine_inverse()*(screen_pos/_zoom)
+	var p := _projection.affine_inverse()*((screen_pos-_field.position)/_zoom)
+	# At wide resolutions the inverse can round a tap exactly on the gate
+	# to 64.99994. Snap only the same projected pixel, never widen the lane.
+	var edge := C.GATE_X-15.0
+	if absf(p.x-edge) < 0.001 and world_to_screen(Vector2(edge,p.y)).x == screen_pos.x:
+		p.x = edge
+	return p
 
 
 func pick_lane(screen_pos: Vector2) -> int:
 	var p := screen_to_world(screen_pos)
-	if p.x < -0.001 or p.x > C.MAP_WIDTH+0.001:
+	if p.x < C.GATE_X-15.0 or p.x > C.MAP_WIDTH+0.001:
 		return -1
 	for lane in 2:
 		if absf(p.y-C.LANE_Y[lane]) <= LANE_HALF+0.001:
 			return lane
 	return -1
+
+
+func city_slot_screen_rect(key: String) -> Rect2:
+	if _state.is_empty():
+		return Rect2()
+	var city: Dictionary = _state.city
+	var point := Citadel.anchor(key,city)
+	if not point.is_finite():
+		return Rect2()
+	var building: Dictionary = city.buildings.get(key,{})
+	if building.is_empty() and key.begins_with("plot_"):
+		building = city.buildings.get(city.plots[Citadel.PLOTS.find(point)],{})
+	var box := Citadel.footprint(building.get("kind",""))
+	return Rect2(world_to_screen(point)+box.position*_zoom,box.size*_zoom)
+
+
+func pick_city_slot(screen_pos: Vector2) -> Dictionary:
+	if _state.is_empty() or not Rect2(Vector2.ZERO,Vector2(_width,720)*_zoom).has_point(screen_pos):
+		return {}
+	for place in Citadel.slots(_state.city):
+		var box := city_slot_screen_rect(Citadel.key_of(place))
+		if box.has_point(screen_pos):
+			place.screen_rect = box
+			return place
+	return {}
 
 
 func bind_battle(battle) -> void:
@@ -209,7 +287,11 @@ func _formation() -> void:
 
 
 func consume_events(events: Array) -> void:
-	_fx.consume(events)
+	# Events may refer to a plot built since the previous UI snapshot.
+	var city: Dictionary = _state.get("city",{})
+	if _battle != null and events.any(func(e): return e.type == "city_build"):
+		city = _battle.ui_state().city
+	_fx.consume(events,city)
 	_refresh()
 
 
@@ -250,6 +332,12 @@ func _gem(canvas: Node2D, p: Vector2, r: float, color: Color) -> void:
 
 
 func _terrain() -> void:
+	if _cam_x < 0:
+		var wide := _width > 1440
+		var span := 1200.0 if wide else 960.0
+		var w := _width*0.75
+		_ground.draw_texture_rect_region(DISTRICT,Rect2(-w,0,w,720),
+			Rect2(1200-span,888 if wide else 8,span,720))
 	# A retained CanvasItem still replays thousands of draw calls every frame on GLES.
 	if is_equal_approx(_width, 1280.0) or is_equal_approx(_width, 1600.0):
 		_ground.draw_texture(WIDE_ROAD if _width > 1440 else ROAD, Vector2.ZERO)
@@ -260,15 +348,17 @@ func _terrain() -> void:
 func _paint() -> void:
 	var c := _field
 	var time := _fx.clock
+	var left := -_field.position.x/_zoom
+	var visible_area := Rect2(left,0,_width,720)
 	if not _state.is_empty() and _state.wave.wave_type == "boss_hunt":
 		var moon := Vector2(_width/2-384,124)
-		_wash(c,Rect2(0,0,_width,263),Color("850d284d"),Color("cf173000"))
+		_wash(c,Rect2(left,0,_width,263),Color("850d284d"),Color("cf173000"))
 		_glow(c,moon,Vector2(340,260),Color("ff142998"))
 		for i in 4:
-			_glow(c,Vector2(_width*(i+0.5)/4+sin(time*0.22+i)*46,155),
+			_glow(c,Vector2(left+_width*(i+0.5)/4+sin(time*0.22+i)*46,155),
 				Vector2(640,96),Color("db29424d"))
 	for i in 7:
-		var mist := Vector2(_width*(i+0.5)/7+sin(time*0.27+i*6)*42,309+6*sin(time+i))
+		var mist := Vector2(left+_width*(i+0.5)/7+sin(time*0.27+i*6)*42,309+6*sin(time+i))
 		_glow(c,mist,Vector2(392,69),Color("76bfd363"))
 	var fireflies := []
 	for j in 22:
@@ -276,6 +366,8 @@ func _paint() -> void:
 		if x > 425 and x < 575:
 			continue
 		var p := _map(Vector2(x,344+fmod(j*13.6,29)))
+		if p.x > visible_area.end.x+20:
+			continue
 		var flicker := 0.5+0.5*sin(time*1.7+j)
 		Ink.line(c, p,p+Vector2(8+19*flicker,0),Color(0.69,1,0.99,0.43*flicker),1.5,true)
 		if j%3 == 0:
@@ -284,18 +376,29 @@ func _paint() -> void:
 			Ink.circle(c, p,1.3+flicker,Color("cbfff2"),true,-1,true)
 	for fly in fireflies:
 		_glow(c,fly[0],Vector2(32,41),Color(0.24,1,0.86,fly[1]*0.87))
+	var torches := []
 	for x in [443,556]:
 		for y in [293,404]:
-			_flame(_map(Vector2(x,y-26)),19)
+			var torch := _map(Vector2(x,y-26))
+			if torch.x < visible_area.end.x+36:
+				torches.append(torch)
+	_flames(torches,19)
 	for i in 54:
-		var p := Vector2(fposmod(i*317.4+time*5,_width),340+sin(i*8.3+time*0.5)*30)
+		var p := Vector2(left+fposmod(i*317.4+time*5,_width),340+sin(i*8.3+time*0.5)*30)
 		Ink.circle(c, p,1.2,Color(0.56,0.93,1,0.43+sin(i+time)*0.25),true,-1,true)
 	if _state.is_empty():
 		return
+	var queue := []
+	if _cam_x < 0:
+		queue = Citadel.paint(c,_projection,_state,_overlay,time,visible_area)
 	_castle()
-	_camp()
+	if not queue.is_empty():
+		Citadel.march(c,queue,time,visible_area)
+	if visible_area.end.x >= _map(Vector2(C.CAMP_X,350)).x-180:
+		_camp()
 	for lane in 2:
-		_post(lane)
+		if visible_area.end.x >= _map(Vector2(C.BARRACKS_X,C.LANE_Y[lane])).x-110:
+			_post(lane)
 		_lane_marks(lane)
 	_orders()
 	var counts := [0,0]
@@ -309,9 +412,11 @@ func _paint() -> void:
 			_transfer(lane,preview.get("count",0),true)
 		elif counts[lane] > 0:
 			_transfer(lane,counts[lane],false)
+	if _cam_x < 0:
+		units = units.filter(func(u): return u.feet.x < visible_area.end.x+130)
 	_fx.ground(c,_projection,units,_state.tick)
 	_actors.render_army(c,units,_state.tick,_moving,_fx)
-	_fx.draw(c,_map)
+	_fx.draw(c,_map,visible_area)
 	for lane in 2:
 		var line: Dictionary = _state.lanes[lane]
 		if line.command == Battle.HOLD:
@@ -319,17 +424,25 @@ func _paint() -> void:
 	_hover()
 
 
-func _flame(p: Vector2, size: float) -> void:
-	var wave := sin(_fx.clock*9+p.x)+0.45*sin(_fx.clock*17+p.y)
-	_glow(_field,p-Vector2(0,size*0.55),Vector2.ONE*size*3.6,Color(1,0.41,0.07,0.65+wave*0.14))
-	_field.draw_set_transform(p,wave*0.075)
-	var h := size*(1.25+wave*0.14)
-	_field.draw_texture_rect(EMBER,Rect2(-size*0.5,-h,size,h),false)
+func _flames(points: Array, size: float) -> void:
+	# Bridge torches do not overlap. Draw all of their halos, then all of
+	# their flames and finally the sparks, keeping texture changes constant.
+	var waves := []
+	for p: Vector2 in points:
+		var wave := sin(_fx.clock*9+p.x)+0.45*sin(_fx.clock*17+p.y)
+		waves.append(wave)
+		_glow(_field,p-Vector2(0,size*0.55),Vector2.ONE*size*3.6,Color(1,0.41,0.07,0.65+wave*0.14))
+	for i in points.size():
+		var wave: float = waves[i]
+		_field.draw_set_transform(points[i],wave*0.075)
+		var h := size*(1.25+wave*0.14)
+		_field.draw_texture_rect(EMBER,Rect2(-size*0.5,-h,size,h),false)
 	_field.draw_set_transform(Vector2.ZERO)
-	for j in 6:
-		var t := fposmod(_fx.clock*0.65+j/6.0,1)
-		var a := p+Vector2(sin(j*9+t*6)*size*0.36,-size*(0.7+t*1.7))
-		Ink.circle(_field, a,1.8*(1-t),Color(GOLD,1-t),true,-1,true)
+	for p: Vector2 in points:
+		for j in 6:
+			var t := fposmod(_fx.clock*0.65+j/6.0,1)
+			var a := p+Vector2(sin(j*9+t*6)*size*0.36,-size*(0.7+t*1.7))
+			Ink.circle(_field, a,1.8*(1-t),Color(GOLD,1-t),true,-1,true)
 
 
 func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
@@ -367,7 +480,7 @@ func _castle() -> void:
 	c.draw_set_transform(Vector2.ZERO)
 	c.draw_texture_rect(CITY,Rect2(center-Vector2(137,100),Vector2(274,202)),false)
 	_glow(c,center-Vector2(0,38),Vector2(252,206),Color("ff792177"))
-	_flame(center-Vector2(0,26),54)
+	_flames([center-Vector2(0,26)],54)
 	_glow(c,center+Vector2(0,55),Vector2(130,128),Color("ff82268c"))
 	_sally_port(_map(Vector2(C.GATE_X,C.LANE_Y[0]))+_fx.shake("gate"))
 	_sally_port(_map(Vector2(C.GATE_X,C.LANE_Y[1]))+_fx.shake("gate")+Vector2(-7,17))
@@ -595,6 +708,8 @@ func _post(lane: int) -> void:
 			due = batch.due_tick-_state.tick
 			break
 	_glow(c,p,Vector2(187,73),Color("0b0d28"))
+	if p.x+_field.position.x/_zoom > _width+59 and not locked:
+		return
 	for side in [-1,1]:
 		c.draw_set_transform(p,0,Vector2(side,1))
 		_poly(c,[0,9,54,3,41,-19,34,-12,23,-24,0,-15],Color("26152b"))

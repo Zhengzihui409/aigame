@@ -7,6 +7,7 @@ const WEB := preload("res://art/web.svg")
 const ICE := Color("a7ecff")
 const RED := Color("ff5745")
 const LIMIT := 256
+const Citadel = preload("res://army/view/army_citadel.gd")
 const HOME := Vector2(C.GATE_X-34,300)
 var pool: Array[Dictionary] = []
 var cursor := 0
@@ -60,7 +61,14 @@ func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE,
 	cursor = (cursor+1)%LIMIT
 
 
-func consume(events: Array) -> void:
+func _home(city: Dictionary) -> Vector2:
+	for id in city.get("plots",[]):
+		if city.buildings.get(id,{}).get("kind") == "altar":
+			return Citadel.anchor(id,city)
+	return HOME
+
+
+func consume(events: Array, city := {}) -> void:
 	# A casualty can also strike in this tick. Resolve all origins before releasing any.
 	var split := {}
 	var victims := {}
@@ -73,6 +81,20 @@ func consume(events: Array) -> void:
 		var id: int = e.get("uid",-1)
 		var lane: int = e.get("lane",0)
 		match e.type:
+			"city_build","city_upgrade","barrack_assign","barrack_switch","city_repair":
+				var pos := HOME
+				var tint := Color("ffd38a")
+				if e.type != "city_repair":
+					if city.is_empty():
+						continue
+					var key: String = e.get("instance_id","")
+					if e.has("slot"):
+						key = city.barracks[e.slot].instance_id
+						tint = ICE
+					pos = Citadel.anchor(key,city)
+					if not pos.is_finite():
+						continue
+				_add("construction",pos,0.84,Vector2.ZERO,tint)
 			"hit","gate_hit","post_hit","camp_hit":
 				attack[id] = clock+0.28
 				var impact: Vector2
@@ -123,7 +145,7 @@ func consume(events: Array) -> void:
 			"despawn","recycle":
 				if last_seen.has(id):
 					if e.get("eligible",false):
-						_add("return",_at(id),1.15+0.09*(id%7),HOME,ICE,id)
+						_add("return",_at(id),1.15+0.09*(id%7),_home(city),ICE,id)
 					else:
 						_add("mist",_at(id),1.15)
 			"wave_end":
@@ -228,7 +250,7 @@ func _leech(c: Node2D, start: Vector2, end: Vector2, t: float) -> void:
 	Ink.line(c,h-Vector2(0,6),h+Vector2(0,6),Color("84ffac",1-t),3,true)
 
 
-func draw(c: Node2D, project: Callable) -> void:
+func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 	var lights := []
 	for f in pool:
 		if f.end <= clock:
@@ -237,9 +259,22 @@ func draw(c: Node2D, project: Callable) -> void:
 		var p: Vector2 = project.call(f.p)
 		if f.type in ["plate_block","thorn_reflect","poison_apply","poison_tick"] and last_seen.has(f.seed_id):
 			p = project.call(_at(f.seed_id))
+		if f.type == "construction" and p.x < visible.position.x-96:
+			continue
+		if p.x > visible.end.x+160 and f.type not in ["return","shot","leech_heal"]:
+			continue
 		var fade := 1.0-t
 		var col := Color(f.tint,fade)
 		match f.type:
+			"construction":
+				c.draw_set_transform(p+Vector2(0,24),0,Vector2(1,0.36))
+				Ink.arc(c,Vector2.ZERO,42+51*(1-fade*fade),0,TAU,64,col,4*fade,true)
+				c.draw_set_transform(Vector2.ZERO)
+				for i in 15:
+					var q := p+Vector2(cos(i*2.4)*(43+t*31),24+sin(i*2.4)*17-t*(54+i%4*21))
+					Ink.line(c,q,q+Vector2(0,7*fade),col,2,true)
+					Ink.circle(c,q,1.8,Color(Color.WHITE,fade))
+				lights.append([Rect2(p-Vector2(83,67),Vector2(166,134)),Color(f.tint,fade*0.55)])
 			"poison_apply","poison_tick":
 				lights.append([Rect2(p-Vector2(44,77+t*30),Vector2(88,87)),Color(f.tint,fade*0.8)])
 				_poison(c,p,t,f.seed_id)

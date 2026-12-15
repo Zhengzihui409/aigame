@@ -293,3 +293,238 @@ func _foreground() -> void:
 				_sprig(p-Vector2(5,17),1)
 	_band(Vector2(-150,514),Vector2(1160,514),167,Color("06102200"),Color("061022"))
 	c.draw_rect(Rect2(-150,681,1320,170),Color("061022"))
+
+
+# Baked at both target widths. The right edge is the first column of the old
+# battlefield. Keep its canopy, road cuts and ground cover across the join.
+func district(canvas: Node2D, projection: Transform2D, origin: Vector2, road: Texture2D) -> void:
+	c = canvas
+	rng.seed = 8161
+	c.draw_set_transform(origin)
+	_band(Vector2(-1200,-6),Vector2(0,-6),300,Color("0b1632"),Color("567da2"))
+	for i in 132:
+		c.draw_circle(Vector2(rng.randf_range(-1200,0),rng.randf_range(0,142)),rng.randf_range(0.4,1.2),Color("d5ffff92"))
+	_light(Vector2(-496,148),Vector2(1136,252),Color("71bbbb88"))
+	var xf := projection.translated(origin)
+	c.draw_set_transform_matrix(xf)
+	for layer in 3:
+		var shade: Color = [Color("325373"),Color("1d405d"),Color("0c2439")][layer]
+		for i in range(-58,5):
+			var x := i*19
+			var y := 116+layer*18+sin(i*0.31+layer*3)*24
+			var p := Vector2(x,y)
+			var q := Vector2(x+19,116+layer*18+sin((i+1)*0.31+layer*3)*24)
+			_band(p,q,175,shade,Color("112438"))
+			_pine(p+Vector2(0,15),rng.randf_range(17,60),shade)
+		_light(Vector2(-441,128+layer*4),Vector2(920,89),Color("72d2df53"))
+	for x in [-820,-761,-709,-61,2]:
+		_pine(Vector2(x,142),rng.randf_range(87,148),Color("0a1d32"))
+	_band(Vector2(-1100,147),Vector2(90,147),420,Color("14213a"),Color("070f1e"))
+	for row in 18:
+		var y := 147+row*22
+		var x := -1040.0+rng.randf_range(-51,0)
+		while x < 72:
+			var length := rng.randf_range(32,69)
+			var a := Vector2(x,y)
+			var b := a+Vector2(length-1,0)
+			var shade := Color("283b51").lerp(Color("385061"),rng.randf())
+			_band(a,b,21,shade,shade.darkened(0.27))
+			c.draw_line(a+Vector2(1,1),b,Color("94bdce45"),1,true)
+			if rng.randf() < 0.17:
+				c.draw_polyline([a+Vector2(12,0),a+Vector2(18,7),a+Vector2(15,12),a+Vector2(22,20)],Color("08142686"),1,true)
+			x += length
+	for i in range(-33,3):
+		var p := Vector2(i*32,136)
+		_band(p,p+Vector2(31,0),25,Color("253b52"),Color("101829"))
+		_band(p+Vector2(0,-11),p+Vector2(17,-11),13,Color("516172"),Color("233449"))
+		c.draw_line(p,p+Vector2(31,0),Color("b4a27b"),1.7,true)
+	for y in C.LANE_Y:
+		_avenue(y)
+	# The middle road connects the free plots to the two gate approaches.
+	_avenue(350,-692,-105)
+	_band(Vector2(-131,235),Vector2(-73,235),225,Color("5365768e"),Color("66748676"))
+	for x in [-131,-73]:
+		c.draw_line(Vector2(x,236),Vector2(x,457),Color("b49c77"),2,true)
+	for i in 16:
+		var a := Vector2(-130,238+14*i)
+		c.draw_line(a,a+Vector2(56,0),Color("21313e"),1.3,true)
+	for i in 550:
+		var p := Vector2(rng.randf_range(-795,43),rng.randf_range(166,530))
+		c.draw_line(p,p+Vector2(rng.randf_range(1,8),0),Color("c9dcd43b") if i%3 else Color("0c182f66"),1.1,true)
+	_light(Vector2(-400,310),Vector2(767,430),Color("6bd2d332"))
+	_parapet()
+	for x in [-697,-477,-283,-72]:
+		for y in [175,303,414,533]:
+			if x == -72 and y in [303,414]:
+				continue
+			_lantern(Vector2(x,y))
+	for y in C.LANE_Y:
+		_light(Vector2(43,y),Vector2(238,108),Color("ff974a8d"))
+	_carapace()
+	c.draw_set_transform(origin)
+	var uv := Vector2(66,720)/road.get_size()
+	c.draw_polygon([Vector2(-66,0),Vector2.ZERO,Vector2(0,720),Vector2(-66,720)],
+		[Color.TRANSPARENT,Color.WHITE,Color.WHITE,Color.TRANSPARENT],
+		[Vector2(uv.x,0),Vector2.ZERO,Vector2(0,1),uv],road)
+	c.draw_set_transform(Vector2.ZERO)
+
+
+func _avenue(y: float, start := -794, end := 70) -> void:
+	for edge in [-1,1]:
+		var p := Vector2(start,y+edge*34)
+		var q := Vector2(end,p.y)
+		c.draw_line(p,q,Color("101727"),7,true)
+		c.draw_line(p,q,Color("a0866e"),1.6,true)
+		for i in range(start,end,43):
+			c.draw_circle(Vector2(i,p.y),2.1,Color("dbbd8f"),true,-1,true)
+	for row in 4:
+		for i in range(start,end,33):
+			var p := Vector2(i+row%2*15,y-31+row*16)
+			var tint := Color("435068").lerp(Color("62616b"),rng.randf())
+			_band(p,p+Vector2(32,0),15,tint,tint.darkened(0.24))
+			c.draw_line(p,p+Vector2(31,0),Color("dacdab57"),1,true)
+	for x in range(start+100,end,157):
+		_light(Vector2(x,y),Vector2(269,81),Color("a1c4c641"))
+
+
+func _lantern(p: Vector2) -> void:
+	_light(p,Vector2(99,49),Color("20cdff83"))
+	for j in 3:
+		var w := 10-2*j
+		_band(p+Vector2(-w,-4*j),p+Vector2(w,-4*j),4,Color("7195a4"),Color("0b162b"))
+	var top := p+Vector2(0,-37)
+	c.draw_line(top,p+Vector2(0,-9),Color("091125"),8,true)
+	c.draw_line(top,p+Vector2(0,-9),Color("7197a9"),2,true)
+	for side in [-1,1]:
+		c.draw_polyline([top+Vector2(8*side,-7),top+Vector2(6*side,3),top+Vector2(0,8)],Color("151725"),4,true)
+		c.draw_line(top+Vector2(7*side,-4),top+Vector2(5*side,4),Color("f9ba75"),1,true)
+	_light(top,Vector2(65,81),Color("00bfffcd"))
+	c.draw_colored_polygon([top+Vector2(-4,0),top+Vector2(1,-15),top+Vector2(4,0),top+Vector2(0,5)],Color("85fcff"))
+	c.draw_circle(top,2.7,Color.WHITE,true,-1,true)
+
+
+func _carapace() -> void:
+	# Tapered ribs under the black basalt plinth. Fanned joints flank a skull
+	# facing the two exits. Keep the foreground darker than playable silhouettes.
+	_band(Vector2(-1100,546),Vector2(42,546),244,Color("0c2436"),Color("050d1a"))
+	for i in range(-20,1):
+		var x := i*53
+		var p := Vector2(x,547)
+		_band(p,p+Vector2(51,0),36,Color("334158"),Color("0d1628"))
+		_band(p+Vector2(-2,-3),p+Vector2(52,-3),8,Color("577580"),Color("172537"))
+		c.draw_line(p+Vector2(0,-2),p+Vector2(49,-2),Color("b09162"),1.6,true)
+		c.draw_line(p+Vector2(0,16),p+Vector2(51,16),Color("101728"),2,true)
+		_light(p+Vector2(34,77),Vector2(62,124),Color("1694b68a"))
+	for i in range(-11,-2):
+		var x := -111+i*69
+		var p := Vector2(x,572+6*cos(i*0.8))
+		var bevel := rng.randf_range(0.72,1.0)
+		var sway := 0.43*sin(i*0.3+2)
+		_light(p+Vector2(20,42),Vector2(133,155),Color("16749564"))
+		var height := 105+29*cos(i*0.6+3)
+		for j in 18:
+			var a := j/18.0
+			var b := (j+1)/18.0
+			var u := p+Vector2(30*sin(a*3.6)+sway*height*a,height*a)
+			var v := p+Vector2(30*sin(b*3.6)+sway*height*b,height*b)
+			var r := Vector2(20-18*a,0)*bevel
+			var s := Vector2(20-18*b,0)*bevel
+			c.draw_polygon([u-r,u+r,v+s,v-s],[Color("34445a"),Color("839199"),Color("72818c"),Color("384854")])
+			c.draw_colored_polygon([u-r,u+r*0.24,v+s*0.24,v-s],Color("455260"))
+			c.draw_line(u+r*0.8,v+s*0.8,Color("c4bca6"),2,true)
+			c.draw_line(u-r*0.44,v-s*0.44,Color("7ca6be"),1,true)
+			if j == 5:
+				c.draw_line(u-r,u+r,Color("100e1e"),9,true)
+				c.draw_line(u-r,u+r,Color("997754"),5,true)
+				c.draw_line(u-r+Vector2.UP,u+r+Vector2.UP,Color("d5ba8c"),1,true)
+				c.draw_circle(u,2,Color("432f32"))
+		for j in 3:
+			var a := p+Vector2(j*3,-j*3)
+			c.draw_colored_polygon([a+Vector2(-33,-14),a+Vector2(9,-23),a+Vector2(32,-8),a+Vector2(20,11),a+Vector2(-6,19),a+Vector2(-31,9)],
+				[Color("101626"),Color("566271"),Color("74828a")][j])
+		c.draw_polyline([p+Vector2(-27,-18),p+Vector2(16,-29),p+Vector2(36,-11)],Color("b7b6a0"),2,true)
+		c.draw_colored_polygon([p+Vector2(-26,-18),p+Vector2(16,-28),p+Vector2(35,-11),p+Vector2(1,1)],Color("abb3aa"))
+		c.draw_colored_polygon([p+Vector2(-26,-18),p+Vector2(1,1),p+Vector2(-2,13),p+Vector2(-25,3)],Color("414c5d"))
+		var split := rng.randf_range(-8,12)
+		c.draw_polyline([p+Vector2(split-6,-19),p+Vector2(split+4,-8),p+Vector2(split+1,1),p+Vector2(split+10,6)],Color("25374c"),2,true)
+		if i%2:
+			var tip := p+Vector2(-38,-45)
+			c.draw_colored_polygon([p+Vector2(-20,1),tip,p+Vector2(10,-15)],Color("435567"))
+			c.draw_colored_polygon([p+Vector2(-6,-11),tip,p+Vector2(10,-15)],Color("b9bcb3"))
+		for j in 4:
+			var a := p+Vector2(rng.randf_range(-21,21),rng.randf_range(-14,4))
+			c.draw_line(a,a+Vector2(7,-3),Color("d1d7cd80"),1.2,true)
+	var skull := Vector2(-181,599)
+	var outline := PackedVector2Array([Vector2(-108,-71),Vector2(-58,-48),Vector2(-11,-44),Vector2(25,-32),
+		Vector2(54,-10),Vector2(92,2),Vector2(106,31),Vector2(82,43),Vector2(11,33),
+		Vector2(-41,48),Vector2(-86,23),Vector2(-60,9),Vector2(-84,-13),Vector2(-52,-19)])
+	for i in outline.size():
+		outline[i] += skull
+	c.draw_colored_polygon(outline,Color("86969a"))
+	c.draw_polyline(outline,Color("b5bda7"),3,true)
+	c.draw_colored_polygon([outline[0],outline[1],outline[4],outline[5],outline[6],skull+Vector2(60,14),skull,outline[13]],Color("536371"))
+	c.draw_colored_polygon([outline[5],outline[6],skull+Vector2(77,18)],Color("111a29"))
+	for i in 7:
+		var p := skull+Vector2(4+i*13,30+i)
+		c.draw_colored_polygon([p,p+Vector2(11,3),p+Vector2(7,17+i%3*6)],Color("b4b5a5"))
+	c.draw_colored_polygon([skull+Vector2(-40,-18),skull+Vector2(26,-2),skull+Vector2(9,21),skull+Vector2(-28,11)],Color("071629"))
+	_light(skull+Vector2(0,4),Vector2(93,64),Color("09c5e8"))
+	c.draw_line(skull+Vector2(-17,-2),skull+Vector2(9,6),Color("baffff"),4,true)
+	c.draw_polyline([outline[0],outline[13],skull+Vector2(-2,-8),outline[4]],Color("d4d3b8"),3,true)
+	c.draw_polyline([skull+Vector2(-9,-42),skull+Vector2(-3,-30),skull+Vector2(-9,-28),skull+Vector2(3,-18)],Color("263449"),3,true)
+	c.draw_colored_polygon([outline[10],skull+Vector2(-42,23),skull+Vector2(-28,17),skull+Vector2(-6,27),outline[9]],Color("415063"))
+	c.draw_colored_polygon([skull+Vector2(-69,4),skull+Vector2(-34,9),skull+Vector2(-59,15)],Color("101a2a"))
+	c.draw_colored_polygon([skull+Vector2(-30,44),skull+Vector2(14,57),skull+Vector2(79,64),skull+Vector2(50,76),skull+Vector2(-52,53)],Color("637689"))
+	for i in 5:
+		var p := skull+Vector2(9+i*13,58+i)
+		c.draw_colored_polygon([p,p+Vector2(9,3),p+Vector2(5,-13+i%3*3)],Color("959c93"))
+	for j in 3:
+		var p := skull+Vector2(-72-j*19,-8+j*14)
+		c.draw_polyline([p+Vector2(-31,-7),p+Vector2(-3,9),p+Vector2(19,4)],Color("0a1020"),9,true)
+		c.draw_polyline([p+Vector2(-31,-7),p+Vector2(-3,9),p+Vector2(19,4)],Color("98795d"),3,true)
+	for x in range(-840,-30,41):
+		var p := Vector2(x,544)
+		if x < -260:
+			_vine(p)
+		_tuft(p,9,Color("2e514d"))
+	_band(Vector2(-1100,563),Vector2(80,563),148,Color("06102300"),Color("061022"))
+	c.draw_rect(Rect2(-1100,711,1200,80),Color("061022"))
+
+
+func _parapet() -> void:
+	# The city ends on a sloping retaining wall, with two buttresses anchored
+	# to the same chains as the harness. Avoid filling the left margin with lots.
+	c.draw_rect(Rect2(-980,125,245,436),Color("0a1729"))
+	_band(Vector2(-850,128),Vector2(-728,128),415,Color("2d4a64"),Color("102436"))
+	for y in range(142,543,17):
+		var p := Vector2(-737,y)
+		c.draw_line(p-Vector2(88,0),p,Color("0b152a"),3,true)
+		c.draw_line(p+Vector2(0,-4),p+Vector2(0,15),Color("688c9b"),3,true)
+		c.draw_line(p+Vector2(-25 if y%2 else -58,0),p+Vector2(-25 if y%2 else -58,17),Color("0b152a"),2,true)
+		_tuft(p+Vector2(7,3),rng.randf_range(10,21),Color("23434a"))
+	for y in [192,348,501]:
+		var p := Vector2(-757,y)
+		_light(p,Vector2(155,67),Color("040c1fcd"))
+		for i in 3:
+			var q := p-Vector2(0,15*i)
+			_band(q-Vector2(26,0),q+Vector2(26,0),15,Color("44526a"),Color("101728"))
+			c.draw_line(q-Vector2(28,0),q+Vector2(28,0),Color("a68b65"),2,true)
+		var peak := p-Vector2(0,107)
+		c.draw_colored_polygon([p+Vector2(-31,-31),peak,p+Vector2(31,-31)],Color("0d2237"))
+		c.draw_colored_polygon([p+Vector2(-31,-31),peak,p+Vector2(4,-25)],Color("1c465b"))
+		c.draw_line(peak,p+Vector2(4,-25),Color("899ba4"),2,true)
+		c.draw_polyline([p+Vector2(-31,-31),p+Vector2(4,-25),p+Vector2(31,-31)],Color("b48b57"),2,true)
+		for i in 12:
+			var q := p+Vector2(-37+4*i,88-10*i)
+			c.draw_circle(q,6,Color("090f20"),false,4,true)
+			c.draw_arc(q,5,PI,TAU,10,Color("856c54"),1.5,true)
+		_light(p-Vector2(0,30),Vector2(54,52),Color("ff9f458d"))
+		c.draw_circle(p-Vector2(0,30),3,Color("f5e4a4"),true,-1,true)
+	for x in [-696,-478,-288,-69]:
+		for y in [154,522]:
+			for j in 8:
+				var p := Vector2(x+rng.randf_range(-36,39),y+rng.randf_range(-9,5))
+				_rock(p,rng.randf_range(4,12),Color("2d4349"))
+				_tuft(p,12,Color("255255"))
+	for i in 9:
+		_light(Vector2(-742,146+45*i),Vector2(258,192),Color("050d2040"))
