@@ -96,7 +96,7 @@ func advance(seconds: float) -> void:
 func run() -> void:
 	out = OS.get_environment("ARMY_UI_OUT")
 	if out == "":
-		out = ProjectSettings.globalize_path("res://../build/verify-v09-ui")
+		out = ProjectSettings.globalize_path("res://../build/verify-v10-ui")
 	DirAccess.make_dir_recursive_absolute(out)
 	for width in [1280, 1600]:
 		screen = width
@@ -104,7 +104,11 @@ func run() -> void:
 		root.size = Vector2i(width, 720)
 		await frame()
 		var legacy_slot := slot
-		slot += "_rogue"
+		slot += "_v10"
+		await _v10()
+		u.free()
+		cleanup(slot)
+		slot = legacy_slot+"_rogue"
 		await roguelike()
 		u.free()
 		cleanup(slot)
@@ -1217,12 +1221,19 @@ func _v09_archive() -> void:
 		check(entries.size()==(9 if key=="units" else 13) and u.hub.sheet==0,"atlas tab "+key)
 		await shot("v09-atlas-"+key)
 		for i in entries.size():
-			if i==10:
+			if i==(9 if key=="enemies" else 10):
 				await click("sheet/1",true)
-				check(not u.regions.has("entry/9"),"no stale hit regions")
-				await shot("v10-atlas-35")
+				check(not u.regions.has("entry/%d"%(i-1)),"no stale hit regions")
+				await shot("v10-atlas-"+key+"-p2")
+				if key=="enemies":
+					check("entry/12" in u.regions and "entry/9" in u.regions,"four stage bosses together")
+					await shot("v10-atlas-35")
 			await click("entry/%d"%i,true)
 			check(u.hub.detail.name==entries[i].name and u.regions.has("close"),"atlas detail "+entries[i].name)
+			if key=="enemies" and entries[i].kind in Units.STAGE_BOSSES:
+				var pool: Array = Units.REMAINS[entries[i].kind]
+				check(u.hub.detail.revive_kind==pool[0] and u.hub.detail.pool==pool[1],"full boss pool")
+				await shot("v10-atlas-"+entries[i].kind)
 			await click("close")
 			total += 1
 	check(total==35,"all entries reached")
@@ -1470,6 +1481,384 @@ func roguelike() -> void:
 	await _v09_prices()
 	await _v09_battle()
 	print("V09 UI ",screen," choices, discounts, lords, 35 entries and passive HUD complete")
+
+
+# Isolate choice receipts from the two complete V0.10 campaigns.
+func _v10_choices() -> void:
+	for id in ["lost_quiver","lost_fang","lost_silk"]:
+		var c := _fork(id)
+		check(c.choose_node("n1b").ok,"arrival gift")
+		c.d.roguelike.choice = Campaign.Rogue._event_offer(c.d,id)
+		c.d.roguelike.seen_events = [id]
+		await _show_run(c)
+		var offer := c.extra_choice()
+		check(offer.event_id==id and offer.has("organ") and "rogue/event/take" in u.regions,"legacy "+id)
+		if id=="lost_quiver":
+			await shot("v10-event-legacy")
+		await click("rogue/event/skip" if id=="lost_silk" else "rogue/event/take",true)
+		var saved := Campaign.new()
+		check(saved.restore(Store.load_run(slot).snapshot) and saved.extra_choice().resolved,"gift receipt saved")
+		if id=="lost_silk":
+			check(saved.d.city.materials.is_empty(),"leave gift")
+		else:
+			check(saved.d.city.materials.values()[0].organ==offer.organ and "入库" in u.message,"gift in stock")
+	var choice := _event_run("fog_lantern")
+	_breach(choice)
+	var before := choice.snapshot()
+	for action in ["rogue/keep","start"]:
+		check(choice.restore(before),"fresh choice fixture")
+		await _show_run(choice)
+		if action=="start":
+			await click("rogue/close")
+		await click(action,true)
+		var result: Dictionary = choice.d.roguelike.choice.result
+		check(result.option_id=="standard" and result.skipped==(action=="start"),"keep or implicitly skip")
+		check(choice.d.wave==choice.d.roguelike.choice.options[0].wave,"unmodified standard plan")
+		if action=="start":
+			check(u.phase==Main.BATTLE and u.view.wave.enemy_option=="standard","default deployment")
+
+
+func _v10_branch(id: String) -> void:
+	var original := u.run.snapshot()
+	for option in u.run.available_next_nodes():
+		await click("node/"+option,true)
+		var p: Dictionary = u.route.preview
+		check(p.waves.size()==(2 if option=="n3" else 3) and p.waves.back().boss_kind==p.node.stage_boss,
+			"variable branch and boss "+option)
+		if option.begins_with("n2"):
+			var target := "限时攻城 75s" if option=="n2a" else "极限坚守 55s"
+			check(u.route._goal(p.waves[1])==target and p.node.stage_trophy_gold==10,target)
+		elif option.begins_with("n1"):
+			check(p.node.blueprint_reward=="furnace" and p.node.stage_trophy_gold==8,"blueprint preview")
+		check(original==u.run.snapshot(),"map preview unchanged")
+	await click("node/"+id)
+	if id!="n3":
+		await shot({"n1a":"v10-branch-3wave","n1b":"v10-branch-nest",
+			"n2a":"v10-branch-siege","n2b":"v10-branch-hold"}[id])
+	await click("migrate",true)
+	await click("skip_migration")
+	check(u.run.d.current_node==id and u.phase==Main.PREP,"arrived "+id)
+
+
+func _v10_offer(blood: bool) -> void:
+	var offer := u.run.extra_choice()
+	match offer.kind:
+		"relic": await click("rogue/pick/"+offer.options[0])
+		"event":
+			if offer.has("organ"):
+				await shot("v10-event-"+offer.event_id)
+				await click("rogue/event/take")
+			else:
+				await click("rogue/event/skip")
+		"enemy_choice":
+			check(not offer.has("event_id") and "start" not in u.regions,"enemy modal isolation")
+			await shot("v10-enemy-nest" if blood else "v10-enemy-choice")
+			await click("rogue/close")
+			await click("page/city")
+			check(u.run.extra_choice()==offer,"browse with unchanged dossiers")
+			await click("rogue/show",true)
+			var selected: Dictionary = offer.options[0 if blood else 1]
+			await click("rogue/enemy/"+selected.option_id,true)
+			var saved := Campaign.new()
+			check(saved.restore(Store.load_run(slot).snapshot) and saved.d.wave==selected.wave,"locked plan persisted")
+			check(u.run.d.wave==selected.wave and u.workshop.page=="scout" and "rogue/show" not in u.regions,
+				"fresh scout after pick")
+			for row in selected.wave.plan:
+				check("enemy/%s/%d"%[row.kind,row.lane] in u.regions,"scout roster "+row.kind)
+			await shot("v10-scout-standard" if blood else "v10-scout-elite")
+
+
+# Spend a copy of the earned blueprint to test consecutive upgrades and all
+# three prices in both inspectors without changing the live chapter's economy.
+func _v10_furnace() -> void:
+	var live := u.run
+	for combat in [false,true]:
+		var c := Campaign.new()
+		check(c.restore(live.snapshot()),"fork furnace fixture")
+		c.d.city.gold = 66
+		if "blank_deed" not in c.d.roguelike.relics:
+			c.d.roguelike.relics.append("blank_deed")
+		c.d.roguelike.previous_vacant = true
+		await _show_run(c)
+		if u.rogue.expanded:
+			await click("rogue/close")
+		if combat:
+			await click("start")
+			await swipe(true)
+			await inspect_city("plot/2")
+			await advance(1)
+			check(u.view.tick==5 and u.is_in_city(),"quarter speed inspector")
+		else:
+			await click("page/city")
+			await click("plot/2")
+		var tag := "v10-battle-furnace" if combat else "v10-city-furnace"
+		var prefix := "city/" if combat else ""
+		await shot(tag)
+		for kind in Main.PrepUI.CityUI.OPTIONS:
+			check(prefix+"build/"+kind in u.regions,"offered "+kind)
+		await click(prefix+"build/furnace",true)
+		for level in range(1,4):
+			var s: Dictionary = u.view.city if combat else u.prep
+			check(s.furnace_mana==level and s.furnace_cap==[12,20,28][level-1] and s.gold==[48,26,0][level-1],
+				"paid full price Lv%d"%level)
+			var upgrade := "city/upgrade" if combat else "upgrade/plot_2"
+			check((upgrade in u.regions)==(level<3),"max furnace level")
+			await shot(tag+"-lv%d"%level)
+			if level<3:
+				await click(upgrade,true)
+		check("blank_deed" not in c.d.roguelike.prep_used,"special leaves deed unused")
+		var saved := Campaign.new()
+		check(saved.restore(Store.load_run(slot).snapshot) and saved.d.city.furnace_cap==28,"Lv3 checkpoint")
+	await _show_run(live)
+
+
+func _v10_prepare(n: int,card_id: String) -> void:
+	var s: Dictionary = u.prep
+	if n<=2:
+		if n==2:
+			check(City.confirm_build(s,1,"barrack").ok,"fourth camp")
+		check(Forge.assign(s,n+1,card_id) and Forge.set_main_lane(s,n+1,2-n),"balanced lanes")
+	elif n<=5:
+		for kind in ["archer","skeleton","wolf","spider","bat"]:
+			var i: int = s.barracks.find_custom(func(b): return s.cards[b.card_id].kind==kind and \
+				s.cards[b.card_id].grafts.is_empty() and s.cards[card_id].kind!=kind)
+			if i>=0:
+				check(u.run.confirm_fusion(s.barracks[i].card_id,card_id).ok,"chapter graft")
+				break
+	if n in [5,6,7]:
+		await click("page/city")
+		if n==5:
+			await click("plot/2")
+			await click("build/furnace")
+		else:
+			await click("upgrade/plot_2")
+		check(s.furnace_mana==n-4,"chapter furnace level")
+		await click("page/scout")
+	elif n>2:
+		City.confirm_upgrade(s,"barrack_%d"%((n-3)%4))
+	u.refresh()
+	await frame()
+
+
+func _v10_prize(n: int,blood: bool) -> String:
+	var h: Dictionary = u.run.d.history.back()
+	var reward: Dictionary = u.run.d.reward
+	if n==4 and not blood:
+		check(h.bounty_gold==6 and reward.remains.size()>0,"elite bounty")
+		await shot("v10-reward-elite")
+	if n in [5,8]:
+		check(h.stage_trophy_gold==(8 if n==5 else 10) and h.blueprint_unlocked==("furnace" if n==5 else ""),
+			"stage prize")
+		if not blood:
+			await shot("v10-reward-blueprint" if n==5 else "v10-reward-trophy")
+	var pick: String = reward.choices[0]
+	for kind in ["archer","skeleton","wolf","bat","spider"]:
+		if kind in reward.choices:
+			pick = kind
+			break
+	await click("pick/"+pick)
+	await click("claim")
+	var id: String = u.prep.cards.keys().back()
+	if reward.remains:
+		var remains: Dictionary = reward.remains[0]
+		if u.run.preview_remains(remains.id,"extract").ok:
+			await click("remain/"+remains.id+"/extract")
+			if n==5 and not blood:
+				check(remains.pool.size()==3,"boss three-part preview")
+				await shot("v10-boss-extract")
+			await click("accept")
+	await click("next")
+	if u.reward.modal=="skip":
+		await click("finish")
+	return id
+
+
+# Fast-forward between observations through Battle.step. The boss entrance,
+# hold timer and enrage are sampled with the real UI accumulator.
+func _v10_fight(n: int,blood: bool) -> void:
+	var wave: Dictionary = u.run.d.wave
+	var suffix := "-trial" if n==10 and blood else ""
+	if wave.boss_name:
+		var enemy: String = "enemy/%s/%d"%[wave.boss_kind,wave.boss_lane]
+		check(enemy in u.regions,"boss in correct lane")
+		await shot("v10-scout-"+wave.boss_kind+suffix)
+		await click(enemy,true)
+		await click("close")
+	elif wave.wave_type=="timed_hold":
+		await shot("v10-scout-hold")
+	await click("start",true)
+	var b := u.battle
+	if n==1:
+		await swipe(true)
+		await inspect_city("plot/0")
+		check("city/build/furnace" not in u.regions,"no blueprint in combat")
+		await shot("v10-battle-locked-trial" if blood else "v10-battle-locked")
+		await click("city/build/barrack")
+		await swipe(false)
+	if wave.wave_type=="timed_hold":
+		check(u.hud.hold_seconds(u.view)==55,"55 seconds")
+		await shot("v10-battle-hold")
+		await click("pause")
+		await advance(1)
+		check(u.view.tick==0,"paused hold")
+		await click("resume")
+		await swipe(true)
+		await advance(4)
+		check(u.hud.hold_seconds(u.view)==54 and u.view.tick==20,"slow hold")
+		await swipe(false)
+		await click("speed")
+		await advance(1)
+		check(u.hud.hold_seconds(u.view)==52,"2x hold")
+		await click("speed")
+		await shot("v10-battle-hold-ticking")
+	var rage_tick := -1
+	for tick in range(b.d.tick,4000):
+		if b.d.result:
+			break
+		if n in [8,10] and tick>=80 and tick%60==20:
+			var s: Dictionary = b.d.city
+			var i: int = s.barracks.find_custom(func(c): return s.cards[c.card_id].kind=="archer")
+			b.issue_summon(s.barracks[i if i>=0 else 1].card_id,wave.boss_lane,C.NEAR_END)
+		if wave.boss_name and tick==220:
+			u.refresh()
+			await shot("v10-arrival-"+wave.boss_kind+suffix)
+		if (wave.boss_name and tick in [240,300]) or (n==10 and tick>300):
+			u._process(C.STEP)
+		else:
+			b.step()
+		if wave.boss_name and tick==300:
+			var boss: Dictionary = u.view.units.filter(func(unit): return unit.is_boss)[0]
+			var hp := ceili(Units.stats(boss.kind).hp*(1.2 if blood else 1.0))
+			check(boss.kind==wave.boss_kind and boss.initial_max_hp==hp,"honest boss HP")
+			var fallback: bool = boss.kind not in Main.Actors.ROWS or ("furnace" not in Main.Citadel.KINDS and "furnace" in u.prep.blueprints)
+			check((u.stage._battle==b)!=fallback and b.d.wave.boss_name==wave.boss_name,"only adapt missing art")
+			var hash_before := b.state_hash()
+			await shot("v10-battle-"+boss.kind+suffix)
+			check(hash_before==b.state_hash(),"draw never changes combat")
+		if rage_tick>=0 and b.d.tick==rage_tick+45:
+			check(u.hud.enrage_left==0 and not b.paused,"enrage faded while fighting")
+		if u.hud.enrage_left>0 and rage_tick<0:
+			rage_tick = b.d.tick
+			check(is_equal_approx(u.hud.enrage_left,2.2) and not b.paused and "pause" in u.regions,
+				"nonmodal enrage")
+			await shot("v10-battle-boss-enrage" if blood else "v10-battle-enrage-normal")
+	check(b.d.result.begins_with("VICTORY") and (rage_tick>=0)==(n==10),"wave won and unique enrage "+wave.stage_wave_key)
+	if u.phase==Main.BATTLE:
+		u.refresh()
+		check(u.run.commit_battle_result(),"settle fast-forward")
+		u.transition()
+	if u.recycle_time>0:
+		await click("skip")
+	print("V10 UI ",screen," ",wave.difficulty," ",wave.stage_wave_key," ",b.d.result," tick=",b.d.tick)
+
+
+func _v10_route(blood: bool) -> void:
+	var diff := "blood_moon" if blood else "normal"
+	var path := ["n0","n1b","n2b","n3"] if blood else ["n0","n1a","n2a","n3"]
+	await click("depart")
+	if not blood:
+		await shot("v10-world-locked")
+		await click("difficulty/blood_moon")
+		await shot("v10-world-locked-hint")
+		check(u.message=="通关雾谷后解锁" and u.profile.d.selected_difficulty=="normal","locked trial")
+	else:
+		u.profile_slot = "unwritable-test"
+		await click("difficulty/blood_moon")
+		check(u.profile.d.selected_difficulty=="normal","failed choice write rolls back")
+		u.profile_slot = slot
+		await click("difficulty/blood_moon",true)
+		var profile := Main.Profile.new()
+		check(profile.load_profile(slot).ok and profile.d.selected_difficulty==diff and profile.chapter_clears("fog_valley")==1,
+			"trial persisted with victory seal")
+		await shot("v10-world-bloodmoon")
+		await click("difficulty/normal")
+		check(u.profile.d.selected_difficulty=="normal","return to normal")
+		await click("difficulty/blood_moon")
+	await click("embark")
+	check(u.run.d.difficulty==diff and u.run.d.chapter_map.total_waves==10,"new campaign difficulty")
+	var fixed := 1214 if blood else 1184898622
+	check(u.run.start(fixed,u.run.d.starter_id,"fog_valley",u.run.d.lord_id,null,diff),"fix seed")
+	u.transition()
+	await click("page/city")
+	await click("plot/0")
+	check("build/furnace" not in u.regions,"blueprint locked on restart")
+	await shot("v10-city-locked-trial" if blood else "v10-city-locked")
+	await click("close")
+	await click("page/scout")
+	for n in range(1,11):
+		check(u.run.d.wave_index==n and not u.sync_pending,"numbered wave")
+		await _v10_fight(n,blood)
+		if u.phase==Campaign.CAMPAIGN_LOSS:
+			return
+		if n==10:
+			break
+		var card := await _v10_prize(n,blood)
+		if n in [2,5,8]:
+			await _v10_branch(path[u.run.d.stage_index])
+		if n==5 and not blood:
+			await _v10_furnace()
+		if u.rogue.expanded:
+			await click("rogue/close")
+		await _v10_prepare(n,card)
+		if u.rogue.pending(u):
+			await click("rogue/show")
+			await _v10_offer(blood)
+	check(u.phase==Campaign.CAMPAIGN_WIN and u.run.d.report.route==path and u.run.d.report.waves.size()==10,"ten waves")
+	check(u.profile.d.runs[0].difficulty==diff and u.profile.d.runs[0].bosses_defeated.size()==3,"three bosses")
+	await shot("v10-recap-bloodmoon" if blood else "v10-recap-unlocked")
+	for i in 10:
+		await click("wave/%d"%i)
+		await click("close")
+	if not blood:
+		check("blood_moon" in u.run.d.meta_log.profile_receipt.new_difficulties,"first victory unlock")
+		await click("findings")
+		await shot("v10-findings")
+		await click("close")
+	await click("home")
+	if not blood:
+		await click("hall")
+		await click("lord/harbinger")
+		await click("hall_tab/starters")
+		await click("starter/archer_vanguard")
+		await click("close")
+
+
+func _v10() -> void:
+	await mount()
+	await click("creations")
+	await click("atlas")
+	await click("atlas_tab/enemies")
+	await click("sheet/1")
+	check("entry/9" not in u.regions,"unknown bosses disabled")
+	await shot("v10-atlas-locked")
+	await click("close")
+	await _v10_route(false)
+	await _v10_route(true)
+	await click("monument")
+	check(u.profile.d.medals.size()==8 and u.profile.d.runs.size()==2,"full monument")
+	await shot("v10-monument-8medals")
+	await click("recap")
+	var id: String = u.run.d.run_id
+	await click("retry")
+	check(u.run.d.run_id!=id and u.run.d.difficulty=="blood_moon" and u.run.d.run_seed==1214 and
+		u.prep.blueprints.is_empty(),"retry preserves trial and resets blueprint")
+	await click("menu")
+	await click("home")
+	await click("monument")
+	await click("replay/1")
+	await click("new")
+	check(u.run.d.difficulty=="normal" and u.run.d.run_seed==1184898622,"record overrides profile")
+	await click("menu")
+	await click("home")
+	await click("monument")
+	await click("replay/0")
+	await click("cancel")
+	check(u.run.d.difficulty=="normal","keep existing run")
+	await click("replay/0")
+	await click("new")
+	check(u.run.d.difficulty=="blood_moon" and u.run.d.run_seed==1214,"replay trial")
+	await _v10_choices()
+	print("V10 UI complete ",screen)
 
 
 func protect_saves() -> void:

@@ -17,6 +17,8 @@ const Sound = preload("res://army/view/army_sound.gd")
 const Stage = preload("res://army/view/army_stage.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const RogueUI = preload("res://army/view/army_roguelike_ui.gd")
+const Citadel = preload("res://army/view/army_citadel.gd")
+const Units = preload("res://army/data/units.gd")
 const RECYCLE_SECONDS := 1.8
 var SANS := preload("res://art/type/watch-sans.otf").duplicate() as FontFile
 var SERIF := preload("res://art/type/watch-serif.otf").duplicate() as FontFile
@@ -205,20 +207,25 @@ func route_text(record: Dictionary) -> String:
 	return " → ".join(names)
 
 
-func _depart(record := {}) -> void:
+func _depart(record := {}, retry := false) -> void:
 	if archive_error:
 		tell(archive_error)
 		return
 	if sync_pending and not checkpoint():
 		return
-	if record:
-		if not run.start(record.seed, record.starter_id, record.chapter_id, RogueUI.lord(record)):
+	if retry:
+		if not run.retry():
+			return
+	elif record:
+		if not run.start(record.seed, record.starter_id, record.chapter_id, RogueUI.lord(record),
+				null, record.get("difficulty","normal")):
 			return
 	elif world == null:
 		world = WorldUI.new()
 		return
 	elif not world.can_depart(self, world.selected) or not run.start(
-			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley", profile.d.selected_lord):
+			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley",
+			profile.d.selected_lord, null, profile.d.selected_difficulty):
 		return
 	world = null
 	in_hub = false
@@ -270,13 +277,48 @@ func transition() -> void:
 	_trace("transition")
 
 
+# Only older art packs need this adapter. Stage mutates its own detached UI
+# state for formation drawing. Orders and the HUD always see the real battle.
+class StagePreview:
+	const SHAPES := {"boss_alpha_wolf":"wolf","boss_broodmother":"enemy_spider",
+		"boss_iron_colossus":"enemy_brute","boss_crypt_lich":"enemy_mage"}
+	var source: Battle
+	var events: Array:
+		get: return source.events
+
+	func _init(b: Battle) -> void:
+		source = b
+
+	func ui_state() -> Dictionary:
+		var state := source.ui_state()
+		for unit in state.units:
+			if unit.kind in SHAPES and unit.kind not in Actors.ROWS:
+				unit.kind = SHAPES[unit.kind]
+		if "furnace" not in Citadel.KINDS:
+			for b in state.city.buildings.values():
+				if b.kind == "furnace":
+					b.kind = "altar"
+		return state
+
+	func preview_summon(card: String, lane: int, x: float) -> Dictionary:
+		return source.preview_summon(card,lane,x)
+
+
+func _stage_source():
+	var wave: Dictionary = view.wave
+	if (wave.get("boss_name","") and wave.boss_kind not in Actors.ROWS) or \
+			("furnace" not in Citadel.KINDS and "furnace" in view.city.blueprints):
+		return StagePreview.new(battle)
+	return battle
+
+
 func refresh(sync_stage := true) -> void:
 	stage.visible = phase == BATTLE or recycle_time > 0
 	if phase == BATTLE:
 		view = battle.ui_state()
 		if battle != bound_battle:
 			bound_battle = battle
-			stage.bind(battle)
+			stage.bind(_stage_source())
 		if sync_stage:
 			stage.tick_visual(0.0, battle.paused)
 		stage.set_overlay(hud.overlay(self))
@@ -410,6 +452,7 @@ func _process(delta: float) -> void:
 		next_sample_ms = Time.get_ticks_msec() + 1000
 		print("ARMY_PERF tick=%d fps=%d draws=%d" % [view.tick, Engine.get_frames_per_second(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+	hud.enrage_left = maxf(0,hud.enrage_left-delta)
 	accumulator += delta * eff
 	var events := []
 	var stepped := false
@@ -422,6 +465,8 @@ func _process(delta: float) -> void:
 		for event in batch:
 			if event.type == "summon_cancel":
 				tell("%s · 已退回 %d 灵" % [event.reason, event.cost])
+			if event.type == "boss_enrage":
+				hud.enrage_left = Hud.ENRAGE_SECONDS
 			if event.type == "wave_end":
 				view = battle.ui_state()
 				stage.set_overlay({})
@@ -581,6 +626,8 @@ func activate(action: String, pos: Vector2) -> void:
 			_depart()
 		elif action == "close":
 			world = null
+		elif action.begins_with("difficulty/"):
+			world.difficulty(self,action.get_slice("/",1))
 		elif action.begins_with("chapter/"):
 			world.selected = action.get_slice("/",1)
 	elif recycle_time > 0:
@@ -599,8 +646,7 @@ func activate(action: String, pos: Vector2) -> void:
 	elif action in ["again","depart"]:
 		_depart()
 	elif action == "retry":
-		_depart({"seed":run.d.run_seed, "starter_id":run.d.starter_id, "chapter_id":run.d.chapter_id,
-			"lord_id":RogueUI.lord(run.d)})
+		_depart({},true)
 	elif action.begins_with("replay/"):
 		var record: Dictionary = profile.d.runs[int(action.get_slice("/",1))]
 		if unfinished:
@@ -656,6 +702,11 @@ func activate(action: String, pos: Vector2) -> void:
 	_trace(action)
 
 
+func blood_tag(p: Vector2) -> void:
+	hud._plate(self,Rect2(p-Vector2(36,16),Vector2(72,32)),Color("411421"),Color("af5653"))
+	label("血月",p.x,p.y,18,RED,true)
+
+
 func tell(s: String) -> void:
 	message = s
 	message_time = 2.1
@@ -693,6 +744,8 @@ func _draw() -> void:
 	if confirm_reset:
 		dialog(590, 266)
 		label("重开将覆盖本局进度", width/2, 297, 28, RED, true)
+		if replay.get("difficulty","normal") == "blood_moon":
+			blood_tag(Vector2(width/2+209,297))
 		var id: String = replay.starter_id if replay else profile.d.selected_starter
 		var lord_id: String = RogueUI.lord(replay) if replay else profile.d.selected_lord
 		label("%s  ·  %s  ·  "%[RogueUI.Lords.DEFS[lord_id].name,Starters.DEF[id].name] +
@@ -819,6 +872,37 @@ func sigil(p: Vector2, radius: float, tint: Color) -> void:
 
 
 func _draw_portrait(canvas, kind: String, organs: Array, rect: Rect2, enemy := false, silhouette := false) -> void:
+	if kind in Units.STAGE_BOSSES and kind not in Actors.ROWS:
+		# Etched mask, with a different outline for each unavailable portrait.
+		var tone := EDGE if silhouette else RED
+		var bone := Color("182437") if silhouette else Color("c09d80")
+		var span := minf(rect.size.x,rect.size.y)
+		canvas.draw_set_transform(rect.get_center(),0,Vector2.ONE*span/100.0)
+		canvas.draw_circle(Vector2.ZERO,39,INK)
+		canvas.draw_arc(Vector2.ZERO,39,0,TAU,48,tone,1.4,true)
+		for sign_x in [-1,1]:
+			var side := Vector2(sign_x,1)
+			match kind:
+				"boss_alpha_wolf":
+					Ink.fill(canvas,[side*Vector2(30,-40),side*Vector2(26,13),Vector2(0,34),Vector2(0,-14)],bone)
+					Ink.fill(canvas,[side*Vector2(19,-11),side*Vector2(28,-29),side*Vector2(22,-7)],INK)
+				"boss_broodmother":
+					for i in 3:
+						Ink.polyline(canvas,[Vector2.ZERO,side*Vector2(31,-22+17*i),side*Vector2(46,-10+20*i)],bone,4,true)
+					canvas.draw_circle(Vector2(0,-8),20,bone)
+					Ink.fill(canvas,[Vector2.ZERO,side*Vector2(18,7),side*Vector2(9,30)],bone)
+				"boss_iron_colossus":
+					Ink.fill(canvas,[Vector2(0,-33),side*Vector2(26,-19),side*Vector2(32,19),Vector2(0,31)],bone)
+					for i in 3:
+						Ink.line(canvas,side*Vector2(5,8+i*5),side*Vector2(18,6+i*5),INK,2,true)
+				"boss_crypt_lich":
+					Ink.fill(canvas,[Vector2(0,-41),side*Vector2(19,-15),side*Vector2(33,30),Vector2(0,19)],bone)
+					Ink.line(canvas,side*Vector2(19,-12),side*Vector2(30,-26),tone,3,true)
+			Ink.fill(canvas,[side*Vector2(2,0),side*Vector2(22,-8),side*Vector2(15,5)],INK)
+			if not silhouette:
+				canvas.draw_circle(side*Vector2(12,0),2.6,tone)
+		canvas.draw_set_transform(Vector2.ZERO)
+		return
 	Actors.draw_portrait(canvas, kind, organs, rect, enemy, silhouette)
 
 

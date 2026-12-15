@@ -3,6 +3,7 @@ extends RefCounted
 const Chart = preload("res://army/view/army_world_ui.gd")
 const Ink = preload("res://army/view/army_ink.gd")
 const Lords = preload("res://army/data/lords.gd")
+const Units = preload("res://army/data/units.gd")
 const C = preload("res://army/data/config.gd")
 const SECONDS := 1.08
 const BRASS := Chart.BRASS
@@ -23,8 +24,9 @@ func select(u, id: String) -> void:
 
 func _goal(wave: Dictionary) -> String:
 	match wave.wave_type:
-		"timed_siege": return "%ds破垒" % (wave.get("time_limit_ticks",C.SIEGE_LIMIT)*C.STEP)
-		"boss_hunt": return "斩骨王"
+		"timed_siege": return "限时攻城 %ds" % (wave.get("time_limit_ticks",C.SIEGE_LIMIT)*C.STEP)
+		"timed_hold": return "极限坚守 %ds" % (wave.get("time_limit_ticks",C.HOLD_LIMIT)*C.STEP)
+		"boss_hunt": return "斩杀"+wave.get("boss_name","无冕骨王")
 	return "守城或破营"
 
 
@@ -41,7 +43,8 @@ func _header(u) -> void:
 	Ink.line(u,Vector2(0,78),Vector2(w,78),BRASS,1.6)
 	u.icon("tower",Vector2(54,38),62)
 	u.label("雾谷远征",163,37,30,u.GOLD,true)
-	u.label("已完成 %d/%d 关"%[d.stage_index,d.chapter_map.total_stages],337,38,20)
+	u.label("已完成 %d/%d 关"%[d.stage_index,d.chapter_map.total_stages],337,24,20)
+	u.label("%d / %d 波"%[d.history.size(),d.chapter_map.total_waves],337,53,18,u.ICE)
 	u.hud._bar(u,w/2-176,211,"城门",u.prep.gate_hp,C.GATE_HP,u.hud.FLAME)
 	u.icon("gold",Vector2(w/2+103,38),44)
 	u.label("%d 金"%u.prep.gold,w/2+164,38,21,u.GOLD)
@@ -122,23 +125,38 @@ func _node(u, node: Dictionary, p: Vector2, reachable: bool) -> void:
 			u.hud._mark(u,p+Vector2(0,20),"flag",u.GOLD,1.12)
 		return
 	# Distant nodes only advertise the fixed objective, never roll a future plan.
-	var last: Dictionary = waves[node.id].back() if reachable else u.Campaign.Waves.CHAPTER_WAVES["%s:%d"%[node.id,node.wave_count]]
-	var special: bool = last.get("wave_type","normal") != "normal"
-	for i in 2:
-		var x := p.x-74+49*i
-		u.glow(Vector2(x,p.y+1),79,Color("cf4d493c"))
-		u._draw_portrait(u,node.threats[i],[],Rect2(x-25,p.y-29,50,62),true)
-		u._draw_organ_badge(u,node.organs[i],Rect2(x+76,p.y-19,42,42))
-	Ink.line(u,p-Vector2(0,19),p+Vector2(0,21),BRASS,1.2)
-	if special:
-		u.label(_goal(last),p.x,p.y+52,19,u.RED,true)
+	var boss: String = node.get("stage_boss","boss_monarch" if node.is_boss_node else "")
+	var timed := {}
+	for i in node.wave_count:
+		var spec: Dictionary = waves[node.id][i] if reachable else u.Campaign.Waves.chapter_spec(
+			"%s:%d"%[node.id,i+1],u.run.d.rules_version)
+		if spec.get("wave_type","") in ["timed_siege","timed_hold"]:
+			timed = spec
+	var gold: int = node.get("stage_trophy_gold",0)
+	if boss:
+		u._draw_portrait(u,boss,[],Rect2(p.x-92,p.y-40,42,42),true)
+		u.label("首领 · "+Units.DEFS[boss].name,p.x+21,p.y-19,18,u.RED,true)
+	if timed:
+		u.hud._mark(u,p+Vector2(-79,15),"HOLD" if timed.wave_type=="timed_hold" else "ATTACK",u.ICE,0.65)
+		u.label(_goal(timed),p.x+15,p.y+15,19,u.ICE)
 	else:
+		var y := p.y+(17 if gold else (26 if boss else 0))
+		var size := 36 if gold else 48
+		for i in 2:
+			var x := p.x-74+49*i
+			u._draw_portrait(u,node.threats[i],[],Rect2(x-size/2.0,y-size/2.0,size,size),true)
+			u._draw_organ_badge(u,node.organs[i],Rect2(x+97-size/2.0,y-size/2.0,size,size))
+		Ink.line(u,Vector2(p.x,y-14),Vector2(p.x,y+14),BRASS,1.2)
+	if gold:
+		var blueprint := "血肉熔炉蓝图 · " if node.blueprint_reward=="furnace" else ""
+		u.label(blueprint+"+%d金"%gold,p.x,p.y+51,18,u.GOLD,true)
+	elif not boss and not timed:
 		u.label("敌军",p.x-50,p.y+52,18,u.MUTED)
 		u.label("可掉落",p.x+49,p.y+52,18,u.MUTED)
 	if chosen:
 		u.hud._gem(u,p-Vector2(0,84),10,u.GOLD)
 	if not reachable:
-		u.hud._plate(u,r.grow(-2),Color("040b184f"),Color("3f5066"),19)
+		u.hud._plate(u,r.grow(-2),Color("040b182c"),Color("3f5066"),19)
 
 
 func _details(u) -> void:
@@ -148,13 +166,17 @@ func _details(u) -> void:
 		u.hub._rule(u,x,585,218,BRASS)
 		u.label("选择下一关",x,633,26,u.GOLD,true)
 		return
-	u.label(preview.node.name,x-485,610,30,u.GOLD,true)
+	u.label(preview.node.name,x-485,586,28,u.GOLD,true)
+	for i in 2:
+		u._draw_portrait(u,preview.node.threats[i],[],Rect2(x-582+46*i,609,49,59),true)
+		u._draw_organ_badge(u,preview.node.organs[i],Rect2(x-481+46*i,618,42,42))
+	Ink.line(u,Vector2(x-485,620),Vector2(x-485,658),BRASS,1.2)
 	for i in preview.waves.size():
 		var wave: Dictionary = preview.waves[i]
-		var y: float = 585.0+i*50
-		u.hud._gem(u,Vector2(x-350,y),6,u.ICE)
-		u.label("%d  %s"%[i+1,wave.name],x-266,y,20,u.CREAM,true)
-		u.label(_goal(wave),x-110,y,20,u.RED if wave.wave_type!="normal" else u.MUTED)
+		var y: float = 611+(i-(preview.waves.size()-1)*0.5)*42
+		u.hud._gem(u,Vector2(x-373,y),6,u.ICE)
+		u.label("%d  %s"%[i+1,wave.name],x-355,y,20,u.CREAM,true,true)
+		u.label(_goal(wave),x-101,y,19,u.RED if wave.wave_type!="normal" else u.MUTED)
 	Ink.line(u,Vector2(x-14,564),Vector2(x-14,657),BRASS)
 	var m: Dictionary = preview.migration
 	var ratio: float = Lords.traits(u.run.d.lord_id).get("migration_ratio",C.MIGRATION_REPAIR_RATIO)

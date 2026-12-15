@@ -19,6 +19,21 @@ func can_depart(u, id: String) -> bool:
 	return Chapters.playable(id) and id in u.profile.d.unlocked_chapters
 
 
+func difficulty(u, id: String) -> void:
+	if u.archive_error:
+		u.tell(u.archive_error)
+		return
+	var previous: String = u.profile.d.selected_difficulty
+	if not u.profile.select_difficulty(id):
+		u.tell("通关雾谷后解锁")
+	elif not u.profile.save(u.profile_slot):
+		u.profile.select_difficulty(previous)
+		u.tell("难度未能保存")
+	else:
+		u.message_time = 0
+		u.sound.play("relic")
+
+
 static func _peak(u, p: Vector2, h: float, tone: Color) -> void:
 	var a := p-Vector2(h*0.89,0)
 	var b := p+Vector2(h*0.94,0)
@@ -165,6 +180,15 @@ func _badge(u,id: String,p: Vector2) -> void:
 	for r in [radius,radius-5]:
 		u.draw_arc(p,r,0,TAU,72,tint,1.8,true)
 	seal(u,id,p,1.22 if open else 0.88,shade if active or open or home else shade.darkened(0.30))
+	if id == "fog_valley" and u.profile.chapter_clears(id)>0:
+		var mark := p+Vector2(49,-47)
+		u.glow(mark,96,Color(u.GOLD,0.5))
+		u.draw_circle(mark,23,DARK,true,-1,true)
+		u.draw_arc(mark,22,0,TAU,40,u.GOLD,1.8,true)
+		Ink.fill(u,[mark+Vector2(-13,-6),mark+Vector2(-6,-1),mark+Vector2(0,-12),
+			mark+Vector2(6,-1),mark+Vector2(13,-6),mark+Vector2(10,7),mark+Vector2(-10,7)],BRASS)
+		Ink.line(u,mark+Vector2(-9,10),mark+Vector2(9,10),u.GOLD,2,true)
+		u.diamond(mark,4,u.GOLD)
 	if not home and not open:
 		u.hub._lock(u,p+Vector2(28,28))
 	var y := p.y+radius+25
@@ -179,19 +203,42 @@ func _detail(u,x: float) -> void:
 	var d: Dictionary = u.profile.d
 	var info: Dictionary = Chapters.WORLD_CHAPTERS[selected]
 	var tone: Color = TONES[selected]
-	u.hub._frame(u,Rect2(x-175,104,350,586),BRASS)
-	u.sigil(Vector2(x,193),57,tone)
-	seal(u,selected,Vector2(x,193),1.24,tone)
-	u.label(info.name,x,287,34,u.GOLD,true)
-	u.hub._rule(u,x,322,126,BRASS)
+	u.hub._frame(u,Rect2(x-187,104,374,586),BRASS)
+	var blood: bool = selected=="fog_valley" and d.selected_difficulty=="blood_moon"
+	if blood:
+		tone = u.RED
+		u.glow(Vector2(x,180),280,Color("b720333f"))
+	u.sigil(Vector2(x,181),48,tone)
+	seal(u,selected,Vector2(x,181),1.04,tone)
+	u.label(info.name,x,254,32,u.GOLD,true)
+	u.hub._rule(u,x,284,126,BRASS)
 	if not can_depart(u,selected):
 		u.label(info.subtitle,x,408,22,tone,true)
 		u.hub._lock(u,Vector2(x,516))
 		u.label("即将开放" if info.coming_soon else "尚未解锁",x,575,21,u.MUTED)
 		return
-	u.label("%d 关分支远征  ·  通关 %d 次"%[Chapters.STAGES,u.profile.chapter_clears(selected)],x,351,20,u.CREAM)
-	u.Actors.draw_lord_crest(u,d.selected_lord,Rect2(x-108,375,62,62))
-	u.label(u.RogueUI.Lords.DEFS[d.selected_lord].name,x+42,405,23,u.GOLD,true)
-	u.hub._pair(u,x,491,d.selected_starter,0.61)
-	u.label(Starters.DEF[d.selected_starter].name,x,575,21,u.ICE,true)
+	u.label("%d关%d波远征 · 通关 %d 次"%[Chapters.STAGES,Chapters.wave_offset(Chapters.STAGES,10),
+		u.profile.chapter_clears(selected)],x,310,20,u.CREAM)
+	u.Actors.draw_lord_crest(u,d.selected_lord,Rect2(x-121,338,60,60))
+	u.label(u.RogueUI.Lords.DEFS[d.selected_lord].name,x+35,368,22,u.GOLD,true)
+	for i in 2:
+		u._draw_portrait(u,Starters.DEF[d.selected_starter].units[i],[],Rect2(x-139+i*51,399,56,59))
+	u.label(Starters.DEF[d.selected_starter].name,x+51,431,21,u.ICE,true)
+	var locked: bool = "blood_moon" not in d.unlocked_difficulties
+	for id in ["normal","blood_moon"]:
+		var trial: bool = id == "blood_moon"
+		var active: bool = id == d.selected_difficulty
+		var r := Rect2(x-31,480,178,52) if trial else Rect2(x-147,480,110,52)
+		var tint: Color = u.RED if trial else u.GOLD
+		var fill := Color("481823") if trial else Color("382818")
+		u.regions["difficulty/"+id] = r
+		u.hud._plate(u,r,fill if active else DARK,tint if active else u.EDGE,18)
+		if locked and trial:
+			u.hub._lock(u,r.position+Vector2(34,23))
+		u.label(u.C.DIFFICULTIES[id].name,r.get_center().x+(19 if locked and trial else 0),
+			506,21,tint if active else u.MUTED,true)
+	if blood:
+		var diff: Dictionary = u.C.DIFFICULTIES.blood_moon
+		u.hud._plate(u,Rect2(x-174,550,348,39),Color("30161c"),BRASS)
+		u.label("敌军+%d%% · 首领+%d%%血 · 金币+%d%%"%[diff.threat-100,diff.boss_hp-100,diff.income-100],x,569,18,u.GOLD)
 	u.button("embark",Rect2(x-145,605,290,60),"启程远征","gold",25)

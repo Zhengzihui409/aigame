@@ -23,6 +23,8 @@ var legend := false
 var was_paused := false
 var transfer_rect := Rect2()
 var pulse := 0.0
+const ENRAGE_SECONDS := 2.2
+var enrage_left := 0.0
 
 
 func close_legend(battle: Battle) -> void:
@@ -155,6 +157,13 @@ func draw(u) -> void:
 		_guidance(u)
 	elif not menu and not legend and u.message_time <= 0 and u.finger < 0:
 		_hover(u, v)
+	if enrage_left > 0:
+		var p := Vector2(w/2,105)
+		u.glow(p,237,Color("eb142c49"))
+		_plate(u,Rect2(p-Vector2(178,24),Vector2(356,48)),Color("420e1af5"),CRIMSON,19)
+		for side in [-1,1]:
+			_gem(u,p+Vector2(side*144,0),7,u.RED)
+		u.label("血月狂怒 · 禁卫现身",p.x,p.y,23,u.RED,true)
 	u.city.draw(u)
 	_edges(u, v, w)
 	if menu:
@@ -361,6 +370,10 @@ func _fronts(u, v: Dictionary, x: float, end: float) -> void:
 			_gem(u, p, 7, CRIMSON)
 
 
+func hold_seconds(v: Dictionary) -> int:
+	return ceili(maxi(0,v.wave.time_limit_ticks-v.tick)/float(C.TICK_HZ))
+
+
 func _top(u, v: Dictionary, w: float) -> void:
 	u.draw_rect(Rect2(0,0,w,74), Color("070d18fa"))
 	u.draw_rect(Rect2(0,70,w,4),Color("423329"))
@@ -369,14 +382,19 @@ func _top(u, v: Dictionary, w: float) -> void:
 	u.label(u.wave_position(v.wave), 129, 20, 18, RIM, true)
 	u.label("%s   %02d:%02d" % [v.wave.name if v.window_open else "尾段清场",floori(secs/60.0),secs%60],129,48)
 	_bar(u, 263, 148, "城门", v.city.gate_hp, C.GATE_HP, FLAME)
-	_bar(u, w - 455, 167, "要塞" if v.wave.wave_type=="timed_siege" else "敌大营", v.camp_hp, v.wave.camp_hp, CRIMSON)
+	var hold: bool = v.wave.wave_type=="timed_hold"
+	if hold:
+		var remaining := hold_seconds(v)
+		u.label("坚守 %ds"%remaining,w-372,35,30,u.RED if remaining<=10 else u.ICE,true)
+	else:
+		_bar(u, w - 455, 167, "要塞" if v.wave.wave_type=="timed_siege" else "敌大营", v.camp_hp, v.wave.camp_hp, CRIMSON)
 	var skull := Vector2(w - 492,36)
 	_coin(u, Vector2(444,23), v.city.gold)
 	u.glow(skull, 86, Color(CRIMSON,0.36))
 	Ink.circle(u, skull,25,BLACK)
 	Ink.arc(u, skull,25,0,TAU,36,BRONZE,2,true)
 	u.diamond(skull + Vector2(0,25),4,RIM)
-	_mark(u, skull, "skull", CRIMSON, 0.95)
+	_mark(u,skull,"HOLD" if hold else "skull",CYAN if hold else CRIMSON,0.95)
 	if v.wave.wave_type == "timed_siege":
 		var left: float = maxf(0,v.wave.time_limit_ticks-v.tick)*C.STEP
 		var tint := CRIMSON.lightened(0.18+sin(v.tick*0.38)*0.18 if left<=15 else 0.17)
@@ -384,21 +402,23 @@ func _top(u, v: Dictionary, w: float) -> void:
 		u.label("破垒",w/2-97,35,23,RIM,true)
 		u.label("%.1fs"%left,w/2+14,34,37,tint,true)
 	elif v.wave.wave_type == "boss_hunt":
+		var title: String = v.wave.get("boss_name","无冕骨王")
+		var lane_name: String = u.LANES[v.wave.boss_lane]
 		var boss := {}
 		for unit in v.units:
 			if unit.is_boss:
 				boss = unit
 				break
 		if boss:
-			var warning: bool = boss.slam_tick-v.tick<=C.SLAM_WARNING
+			var lead := C.COLOSSUS_WARNING if boss.kind=="boss_iron_colossus" else C.SLAM_WARNING
+			var warning: bool = boss.kind in C.SLAM_BOSSES and boss.slam_tick-v.tick<=lead
 			var tint := CRIMSON.lightened(0.34+sin(v.tick)*0.27) if warning else Color("c23348")
-			_bar(u,w/2-161,265,"无冕骨王",boss.hp,boss.initial_max_hp,tint)
-			if warning:
-				u.label("重击",w/2-43,21,18,tint)
+			_bar(u,w/2-163,269,title+" · "+("重击" if warning else lane_name),boss.hp,boss.initial_max_hp,tint)
 		else:
 			for row in v.wave.plan:
-				if row.kind=="boss_monarch":
-					u.label("骨王 %ds 降临 · "%ceili((row.due_tick-v.tick)*C.STEP)+u.LANES[row.lane],w/2-28,36,24,u.RED,true)
+				if row.kind in Units.BOSSES:
+					u.label("%s  %ds · %s"%[title,ceili((row.due_tick-v.tick)*C.STEP),lane_name],w/2-28,36,23,u.RED,true)
+					break
 	else:
 		_fronts(u, v, 509, skull.x - 37)
 	for i in 4:
@@ -501,6 +521,8 @@ func _mana(u, v: Dictionary, w: float) -> void:
 	u.label("%d / %d" % [v.available_mana,v.city.mana_cap],x,650,25,u.ICE)
 	if v.reserved:
 		u.label("预留 %d" % v.reserved,x,684,18,Color("ccaff9"))
+	elif v.city.get("furnace_cap",0):
+		u.label("熔炉 %d/%d"%[v.furnace_mana_gained,v.city.furnace_cap],x,684,18,RIM)
 	else:
 		Ink.line(u, Vector2(x-33,684),Vector2(x+33,684),BRONZE)
 		_gem(u,Vector2(x,684),5,CYAN)
@@ -693,7 +715,7 @@ func _legend(u) -> void:
 				_mark(u, p + Vector2(17, 0), Battle.HOLD, CYAN, 0.78)
 		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
 		u.label(rows[i][1], x - 165, p.y, 18, u.CREAM, false, true)
-	u.label("攻城须限时破垒   ·   斩王须击杀骨王，红闪预警重击", x, 491, 19, u.RED)
+	u.label("攻城须限时破垒   ·   坚守须守到计时结束   ·   讨伐须击杀首领", x, 491, 19, u.RED)
 	u.label("菱形为增援费，蓝条为自动出兵进度",x,519,18,u.MUTED)
 	u.label("左划入城（0.25× 可建/升/调产）· 右划或点告警回防",x,550,18,u.ICE)
 	for i in 4:

@@ -87,7 +87,7 @@ func draw(u) -> void:
 	var v: Dictionary = u.view
 	var slot := _slot(v.city)
 	var b: Dictionary = v.city.buildings.get(id,{})
-	var height := 220
+	var height := 308
 	if slot >= 0:
 		var camp: Dictionary = v.city.barracks[slot]
 		height = 170
@@ -115,6 +115,8 @@ func draw(u) -> void:
 			u.label("整备期缝魂",x+114,y+66,19,u.MUTED,false,true)
 			return
 		var note := "寄存 %d/%d · 战后处理"%[v.city.morgue.size(),v.city.morgue_capacity] if b.kind == "morgue" else ""
+		if b.kind=="furnace" and b.next_grades:
+			note = "地契不减免"
 		if note:
 			u.label(note,x+355,y+31,18,u.MUTED)
 		_upgrade(u,x,y,b)
@@ -137,9 +139,27 @@ func _upgrade(u,x: float,y: float,b: Dictionary) -> void:
 
 func _build(u,x: float,y: float) -> void:
 	u.label("空地 %d"%(plot+1),x+27,y+34,23,u.GOLD,true,true)
-	for i in Buildings.FREE.size():
-		var kind: String = Buildings.FREE[i]
+	for i in u.workshop.city.OPTIONS.size():
+		var kind: String = u.workshop.city.OPTIONS[i]
 		var p: Dictionary = u.battle.preview_build(plot,kind)
+		if kind in Buildings.SPECIAL:
+			var card := Rect2(x+17,y+211,510,80)
+			var locked := not p.has("after")
+			u.hud._plate(u,card,Color("101f2c") if not locked else u.INK,u.EDGE if locked else u.GOLD)
+			u.workshop.city.furnace_icon(u,Vector2(x+64,y+251),66)
+			if locked:
+				u.draw_rect(card.grow(-3),Color("060c1eb8"))
+				u.hub._lock(u,Vector2(x+64,y+249))
+				u.label(Buildings.NAMES[kind],x+151,y+251,20,u.MUTED,true)
+				u.label(p.reason,x+386,y+251,19,u.MUTED)
+			else:
+				u.label(Buildings.NAMES[kind],x+151,y+235,20,u.GOLD,true)
+				u.label(u.workshop.city._effect(p.after),x+200,y+266,18,u.ICE)
+				var price := "%d金  %s"%[p.cost,_balance(p,u.view.city.gold)]
+				u.button("city/build/"+kind,Rect2(x+332,y+224,179,54),price,"gold" if p.ok else "off",19)
+				if p.ok:
+					u.regions["city/build/"+kind] = card
+			continue
 		var r := Rect2(x+17+i*129,y+65,123,138)
 		var cx := r.get_center().x
 		var active: bool = p.ok and r.has_point(u.pointer)

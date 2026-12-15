@@ -8,7 +8,7 @@ const Campaign = preload("res://army/sim/army_campaign.gd")
 const Hub = preload("res://army/view/army_hub_ui.gd")
 const Starters = preload("res://army/data/starters.gd")
 const RESULTS := {"VICTORY_BREACH":"提前破营","VICTORY_DEFEND":"守城功成","VICTORY_SIEGE":"攻破要塞",
-	"VICTORY_BOSS":"骨王伏诛","DEFEAT":"城门失守","DEFEAT_TIMEOUT":"破垒超时"}
+	"VICTORY_HOLD":"坚守功成","VICTORY_BOSS":"骨王伏诛","DEFEAT":"城门失守","DEFEAT_TIMEOUT":"破垒超时"}
 var selected := ""
 var modal := ""
 var target := ""
@@ -84,8 +84,9 @@ static func remains(u,item: Dictionary,r: Rect2,stored := false) -> void:
 	u.hud._plate(u,r,u.INK,u.hud.BRONZE)
 	u._draw_portrait(u,item.kind,[],Rect2(x+14,y+9,86,79),true)
 	u.label(Units.DEFS[item.kind].name,x+164,y+48,19,u.CREAM,true)
+	var span := 36 if stored and item.pool.size()>2 else 48
 	for i in item.pool.size():
-		u._draw_organ_badge(u,item.pool[i],Rect2(x+(223 if stored else 333)+i*57,y+24,48,48))
+		u._draw_organ_badge(u,item.pool[i],Rect2(x+(213 if stored else 333)+i*(span+4),y+48-span/2.0,span,span))
 	var actions := ["revive","extract","abandon"] if stored else ["revive","extract","store","abandon"]
 	for i in actions.size():
 		var key: String = actions[i]
@@ -104,7 +105,10 @@ static func confirm(u,id: String,action: String) -> void:
 	var text := ""
 	match action:
 		"extract":
-			text = "随机获得  "+Organs.DEFS[p.pool[0]].name+"  或  "+Organs.DEFS[p.pool[1]].name
+			var names := PackedStringArray()
+			for part in p.pool:
+				names.append(Organs.DEFS[part].name)
+			text = "随机获得  "+" / ".join(names)
 		"revive": text = "获得 "+Units.DEFS[p.revive_kind].name
 		"store": text = "停尸 %d / %d"%[u.prep.morgue.size()+1,u.prep.morgue_capacity]
 		"abandon": text = "放弃遗骸"
@@ -113,6 +117,12 @@ static func confirm(u,id: String,action: String) -> void:
 		u.label("余 %d 灵"%(u.prep.mana-p.cost),x,382,19,u.ICE)
 	u.button("close",Rect2(x-268,431,240,60),"取消")
 	u.button("accept",Rect2(x+28,431,240,60),fee(u,action,p),"gold" if p.ok else "off",22)
+
+
+func _outcome(h: Dictionary) -> String:
+	if h.result=="VICTORY_BOSS" and h.get("boss_kind","") in Units.STAGE_BOSSES:
+		return h.boss_name+"伏诛"
+	return RESULTS[h.result]
 
 
 func _first(r: Dictionary) -> String:
@@ -153,7 +163,7 @@ func draw(u) -> void:
 		"wave":
 			var r: Dictionary = d.history[int(target)]
 			u.dialog(650,532)
-			u.label(r.name+" · "+RESULTS[r.result],x,156,27,u.GOLD,true)
+			u.label(r.name+" · "+_outcome(r),x,156,27,u.GOLD,true)
 			u.label("上路 %d    下路 %d    首损 %s"%[r.gate_damage_by_lane[0],r.gate_damage_by_lane[1],_first(r)],x,218,21)
 			var kinds: Array = r.gate_damage_by_kind.keys()
 			for i in kinds.size():
@@ -177,15 +187,31 @@ func _ledger(h: Dictionary) -> String:
 func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 	u.draw_rect(Rect2(0,0,u.width,100),Color("080f1bf2"))
 	u.label(u.wave_position(h),x-469,26,20,u.CREAM,true)
-	u.label(RESULTS[h.result],x-469,66,27,u.GOLD,true)
+	u.label(_outcome(h),x-469,66,27,u.GOLD,true)
 	var ledger := _ledger(h)
-	u.label("+%d金"%h.gold_income,x-237,50,25,u.GOLD)
+	var prize := ""
+	if h.get("stage_trophy_gold",0)>0:
+		prize = "关末赏金 +%d金"%h.stage_trophy_gold
+	elif h.get("bounty_gold",0)>0:
+		prize = "强袭赏金 +%d金"%h.bounty_gold
+	u.label("+%d金"%h.gold_income,x-239,31 if prize else 50,25,u.GOLD)
+	if prize:
+		u.label(prize,x-239,70,18,u.GOLD,true)
 	if ledger:
 		u.label(ledger,x+243,74,18,u.GOLD)
 	u.button("ledger",Rect2(x-157,23,157,54),"回灵 +%d  ?"%h.recycle.received,"ice",20)
 	u.label("门伤 %d    首损 %s    击杀 %d"%[h.gate_damage_by_lane[0]+h.gate_damage_by_lane[1],_first(h),h.kills],x+243,31 if ledger else 49,20)
 	u.button("menu",Rect2(x+538,23,74,53),"菜单")
-	u.label("援军 · 三选一",x-261,149,25,u.GOLD,true)
+	if h.get("blueprint_unlocked","")=="furnace":
+		u.label("援军 · 三选一",x-515,147,24,u.GOLD,true)
+		u.hud._plate(u,Rect2(x-410,110,481,69),Color("102438"),u.GOLD,20)
+		u.glow(Vector2(x-347,143),161,Color("73cfee57"))
+		u.workshop.city.furnace_icon(u,Vector2(x-354,144),63)
+		u.label("解锁蓝图 · 血肉熔炉",x-133,131,23,u.GOLD,true)
+		u.label("可在空地建造",x-133,160,18,u.ICE)
+		u.hud._gem(u,Vector2(x+26,144),10,u.ICE)
+	else:
+		u.label("援军 · 三选一",x-261,149,25,u.GOLD,true)
 	u.label("遗骸  %d"%r.remains.size(),x+220,149,25,u.GOLD,true)
 	u.label("%d 金"%u.prep.gold,x+414,149,19,u.GOLD)
 	u.label("%d / %d 灵"%[u.prep.mana,u.prep.mana_cap],x+546,149,19,u.ICE)
@@ -235,6 +261,8 @@ func _recap(u,x: float,d: Dictionary) -> void:
 	u.sigil(Vector2(x-548,67),39,tint)
 	u.hud._mark(u,Vector2(x-548,67),"HOLD" if won else "skull",tint,1.25)
 	u.label("雾谷通关" if won else RESULTS[d.waves.back().result],x-383,63,39,tint,true)
+	if d.get("difficulty","normal")=="blood_moon":
+		u.blood_tag(Vector2(x-237,63))
 	var progress: String = d.stages_cleared+(" 关" if chapter else " 波")
 	u.label("通过 %s     耗时 %.1fs     击杀 %d     城门 %d / %d"%[progress,d.total_ticks*C.STEP,d.kills,d.city.gate_hp,C.GATE_HP],x+161,44 if chapter else 63,22)
 	if chapter:
@@ -244,17 +272,18 @@ func _recap(u,x: float,d: Dictionary) -> void:
 	u.label("首损",x-348,159,19,u.MUTED)
 	u.label("门伤   上 / 下",x-192,159,19,u.MUTED)
 	u.label("首要威胁",x-23,159,19,u.MUTED)
+	var stride := minf(39.0,307.0/d.waves.size())
 	for i in d.waves.size():
 		var r: Dictionary = d.waves[i]
-		var y: float = 196+i*39
+		var y: float = 178+(i+0.5)*stride
 		var a: Dictionary = r.gate_damage_by_kind
 		var top := ""
 		for k in a:
 			if a[k]>a.get(top,0):
 				top = k
-		u.regions["wave/%d"%i] = Rect2(x-589,y-19,661,39)
+		u.regions["wave/%d"%i] = Rect2(x-589,y-stride/2,661,stride)
 		var number: String = "%d-%d"%[r.stage_index,r.stage_wave] if chapter else str(i+1)
-		u.label("%s   %s"%[number,r.name],x-514,y,19,u.CREAM,true)
+		u.label("%s   %s"%[number,r.name.trim_prefix("血月 · ")],x-514,y,19,u.CREAM,true)
 		u.label(_first(r),x-348,y,18,u.MUTED)
 		u.label("%d / %d"%r.gate_damage_by_lane,x-192,y,19,u.RED if top else u.MUTED)
 		u.label("%s %d"%[Units.DEFS[top].name,a[top]] if top else "无",x-23,y,18,u.RED if top else u.MUTED)
@@ -302,7 +331,8 @@ func _discoveries(u,x: float) -> void:
 	var medals: Array = receipt.get("new_medals",[])
 	var starters: Array = receipt.get("new_unlocks",[])
 	var lords: Array = receipt.get("new_lords",[])
-	if not (keys or medals or starters or lords):
+	var blood: bool = "blood_moon" in receipt.get("new_difficulties",[])
+	if not (keys or medals or starters or lords or blood):
 		return
 	var r := Rect2(x-604,595,1208,46)
 	u.hud._plate(u,r,Color("112236"),u.GOLD)
@@ -315,15 +345,19 @@ func _discoveries(u,x: float) -> void:
 		u.label("新领主",x-285,617,18,u.ICE)
 		for i in lords.size():
 			u.Actors.draw_lord_crest(u,lords[i],Rect2(x-246+i*43,597,40,40))
-	if starters:
+	if blood:
+		u.blood_tag(Vector2(x-70,617))
+		u.label("新解锁：血月试炼",x+64,617,20,u.GOLD,true)
+	elif starters:
 		var names := []
 		for id in starters:
 			names.append(Starters.DEF[id].name)
 		u.label("解锁  "+" / ".join(names),x+10,616,20,u.GOLD,true)
 	if medals:
 		u.label("勋章  %d"%medals.size(),x+230,617,19,u.ICE)
+		var step := minf(44,244.0/maxi(1,medals.size()-1))
 		for i in medals.size():
-			Hub.badge(u,Vector2(x+291+i*44,617),medals[i],true,0.43)
+			Hub.badge(u,Vector2(x+287+i*step,617),medals[i],true,minf(0.43,step/98))
 	u.label("?",x+572,617,22,u.GOLD,true)
 
 
@@ -346,14 +380,16 @@ func _findings(u,x: float) -> void:
 		u.label(card.name,cx,y+53,18,u.CREAM)
 	var medals: Array = receipt.get("new_medals",[])
 	for i in medals.size():
-		var cx := x+(i-(medals.size()-1)*0.5)*153
+		var cx := x+(i-(medals.size()-1)*0.5)*minf(153,947.0/medals.size())
 		Hub.badge(u,Vector2(cx,433),medals[i],true,0.87)
-		u.label(Starters.MEDALS[medals[i]].name,cx,492,19,u.GOLD,true)
+		u.label(Starters.medals()[medals[i]].name,cx,492,19,u.GOLD,true)
 	var names := []
 	for id in receipt.get("new_unlocks",[]):
 		names.append(Starters.DEF[id].name)
+	if "blood_moon" in receipt.get("new_difficulties",[]):
+		names.append(C.DIFFICULTIES.blood_moon.name)
 	if names:
-		u.label("解锁  "+" / ".join(names),x,538,21,u.ICE)
+		u.label("新解锁："+" / ".join(names),x,538,21,u.ICE)
 	u.button("close",Rect2(x-110,573,220,51),"返回","ice",21)
 	if keys.size()>12:
 		for side in [-1,1]:
