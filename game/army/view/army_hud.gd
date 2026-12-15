@@ -144,6 +144,7 @@ func draw(u) -> void:
 	var w: float = u.width
 	transfer_rect = Rect2()
 	_top(u, v, w)
+	u.rogue.strip(u,v.roguelike,Vector2(w-216,81),true)
 	if not u.is_in_city():
 		for i in 2:
 			_badge(u, v, i)
@@ -619,14 +620,35 @@ func _transfer(u) -> void:
 	var y := 352
 	for key in RATIOS:
 		var p: Dictionary = u.battle.preview_transfer(lane, key)
-		var desc: String = "调 %d   留 %d     %.1fs 抵达" % [p.count, p.left, p.eta_sec] if p.ok else p.reason
+		var desc := transfer_text(p)
 		u.button("ratio/" + key, Rect2(x+21, y, 500, 57), "%s      %s" % [RATIOS[key], desc], "ice" if p.ok else "off", 19)
 		y += 67
+
+
+static func transfer_text(p: Dictionary) -> String:
+	if not p.ok:
+		return p.reason
+	var bell := "渡魂铃 · " if p.get("soul_bell",false) else ""
+	return "调 %d   留 %d     %s%.1fs 抵达" % [p.count, p.left, bell, p.eta_sec]
+
+
+func lantern_hint(u) -> String:
+	var to: int = u.pick(u.pointer)
+	if mode != "summon" or to < 0:
+		return ""
+	var p: Dictionary = u.battle.preview_summon(summon,to,u.world_x(u.pointer))
+	if not p.get("lantern_path",false):
+		return ""
+	return "异路灯 · %.1fs   失控退灵不返灯"%[p.channel_ticks*C.STEP]
 
 
 func _guidance(u) -> void:
 	var hint: String = "控区落点" if mode == "summon" else u.LANES[lane] + "插旗"
 	u.button("cancel", Rect2(u.width / 2 - 85, 81, 170, 42), hint + " · 取消", "ice")
+	var lamp := lantern_hint(u)
+	if lamp:
+		_plate(u,Rect2(u.width/2-412,81,313,42),BLACK,RIM)
+		u.label(lamp,u.width/2-256,102,18,RIM)
 
 
 func _legend(u) -> void:

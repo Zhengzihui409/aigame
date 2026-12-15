@@ -1,14 +1,14 @@
 extends RefCounted
 const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
+const City = preload("res://army/sim/army_city.gd")
+const Lords = preload("res://army/data/lords.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Campaign = preload("res://army/sim/army_campaign.gd")
 const Hub = preload("res://army/view/army_hub_ui.gd")
 const Starters = preload("res://army/data/starters.gd")
 const RESULTS := {"VICTORY_BREACH":"提前破营","VICTORY_DEFEND":"守城功成","VICTORY_SIEGE":"攻破要塞",
 	"VICTORY_BOSS":"骨王伏诛","DEFEAT":"城门失守","DEFEAT_TIMEOUT":"破垒超时"}
-const FEES := {"revive":"复活 %d灵"%C.REVIVE,"extract":"提取 %d灵"%C.EXTRACT,
-	"abandon":"放弃 +%d金"%C.ABANDON,"store":"寄存"}
 var selected := ""
 var modal := ""
 var target := ""
@@ -70,6 +70,14 @@ static func receipt(p: Dictionary) -> String:
 	return "+%d金"%p.gold_gain
 
 
+static func fee(u,action: String,p: Dictionary) -> String:
+	match action:
+		"revive": return "复活 "+u.RogueUI.price(p,"灵")
+		"extract": return "提取 "+u.RogueUI.price(p,"灵")
+		"abandon": return "放弃 +%d金"%p.gold_gain
+	return "寄存"
+
+
 static func remains(u,item: Dictionary,r: Rect2,stored := false) -> void:
 	var x := r.position.x
 	var y: float = r.position.y
@@ -82,8 +90,10 @@ static func remains(u,item: Dictionary,r: Rect2,stored := false) -> void:
 	for i in actions.size():
 		var key: String = actions[i]
 		var p: Dictionary = u.run.preview_remains(item.id,key)
-		var rect := Rect2(x+339+128*i,y+22,121,55) if stored else Rect2(x+13+121*i,y+102,114,51)
-		u.button("remain/"+item.id+"/"+key,rect,FEES[key],("ice" if i<2 else "") if p.ok else "off")
+		var rect := Rect2(x+13+121*i,y+102,114,51)
+		if stored:
+			rect = Rect2(x+333+[0,157,274][i],y+22,[150,110,112][i],55)
+		u.button("remain/"+item.id+"/"+key,rect,fee(u,key,p),("ice" if i<2 else "") if p.ok else "off")
 
 
 static func confirm(u,id: String,action: String) -> void:
@@ -102,7 +112,7 @@ static func confirm(u,id: String,action: String) -> void:
 	if p.cost:
 		u.label("余 %d 灵"%(u.prep.mana-p.cost),x,382,19,u.ICE)
 	u.button("close",Rect2(x-268,431,240,60),"取消")
-	u.button("accept",Rect2(x+28,431,240,60),FEES[action],"gold" if p.ok else "off",22)
+	u.button("accept",Rect2(x+28,431,240,60),fee(u,action,p),"gold" if p.ok else "off",22)
 
 
 func _first(r: Dictionary) -> String:
@@ -145,20 +155,35 @@ func draw(u) -> void:
 			u.dialog(650,532)
 			u.label(r.name+" · "+RESULTS[r.result],x,156,27,u.GOLD,true)
 			u.label("上路 %d    下路 %d    首损 %s"%[r.gate_damage_by_lane[0],r.gate_damage_by_lane[1],_first(r)],x,218,21)
-			var y: float = 266
-			for kind in r.gate_damage_by_kind:
-				u.label(Units.DEFS[kind].name+"    门伤 %d"%r.gate_damage_by_kind[kind],x,y,20,u.RED)
-				y += 38
+			var kinds: Array = r.gate_damage_by_kind.keys()
+			for i in kinds.size():
+				var kind: String = kinds[i]
+				var cx := x if kinds.size()<=5 else x+(i%2-0.5)*265
+				var row := i if kinds.size()<=5 else floori(i/2.0)
+				u.label(Units.DEFS[kind].name+"    门伤 %d"%r.gate_damage_by_kind[kind],cx,266+row*38,20,u.RED)
+			u.label(_ledger(r),x,487,20,u.GOLD)
 			u.button("close",Rect2(x-110,542,220,54),"返回")
+
+
+func _ledger(h: Dictionary) -> String:
+	var r: Dictionary = h.get("roguelike",{})
+	var e: Dictionary = r.get("effect",{})
+	match e.get("event_id",""):
+		"mine_iou": return "借据 +%d金   ·   偿还 %d金   ·   本波收入 %d金"%[e.advance,-r.mine_iou,h.gold_income]
+		"gatekeeper_bet": return "押 %d金   ·   返 %d金   ·   本波收入 %d金"%[e.stake,r.gatekeeper_bet,h.gold_income]
+	return ""
 
 
 func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 	u.draw_rect(Rect2(0,0,u.width,100),Color("080f1bf2"))
 	u.label(u.wave_position(h),x-469,26,20,u.CREAM,true)
 	u.label(RESULTS[h.result],x-469,66,27,u.GOLD,true)
+	var ledger := _ledger(h)
 	u.label("+%d金"%h.gold_income,x-237,50,25,u.GOLD)
+	if ledger:
+		u.label(ledger,x+243,74,18,u.GOLD)
 	u.button("ledger",Rect2(x-157,23,157,54),"回灵 +%d  ?"%h.recycle.received,"ice",20)
-	u.label("门伤 %d    首损 %s    击杀 %d"%[h.gate_damage_by_lane[0]+h.gate_damage_by_lane[1],_first(h),h.kills],x+243,49,20)
+	u.label("门伤 %d    首损 %s    击杀 %d"%[h.gate_damage_by_lane[0]+h.gate_damage_by_lane[1],_first(h),h.kills],x+243,31 if ledger else 49,20)
 	u.button("menu",Rect2(x+538,23,74,53),"菜单")
 	u.label("援军 · 三选一",x-261,149,25,u.GOLD,true)
 	u.label("遗骸  %d"%r.remains.size(),x+220,149,25,u.GOLD,true)
@@ -167,7 +192,7 @@ func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 	for i in r.choices.size():
 		var k: String = r.choices[i]
 		var cx: float = x-496+229*i
-		var card := Units.resolve_card(Units.card("",k))
+		var card := City.resolve_card(u.prep,Units.card("",k))
 		var active: bool = k == (r.picked if r.picked else selected)
 		var rect := Rect2(cx-109,189,218,360)
 		u.hud._plate(u,rect,Color("132d41") if active else Color("0f1729"),u.GOLD if active else u.hud.BRONZE,23)
@@ -244,8 +269,9 @@ func _recap(u,x: float,d: Dictionary) -> void:
 		u.label("暂无记录",x+360,339,20,u.MUTED)
 	for i in ids.size():
 		var id: String = ids[i]
-		var cx: float = x+145+floori(i/5.0)*226
-		var y: float = 232+(i%5)*54
+		var rows := maxi(5,ceili(ids.size()/2.0))
+		var cx: float = x+145+floori(float(i)/rows)*226
+		var y: float = 209+(i%rows+0.5)*270/rows
 		u._draw_organ_badge(u,id,Rect2(cx,y-17,34,34))
 		u.label(Organs.DEFS[id].name,cx+88,y)
 		u.label(str(stats[id]),cx+173,y,19,u.ICE)
@@ -261,7 +287,10 @@ func _recap(u,x: float,d: Dictionary) -> void:
 		else:
 			u.label("空营",cx,542,21,u.MUTED,true)
 	_discoveries(u,x)
-	u.label("种子 %d"%u.run.d.run_seed,x-479,673,19,u.MUTED)
+	var lord_id: String = u.RogueUI.lord(u.run.d)
+	u.RogueUI.emblem(u,lord_id,Rect2(x-596,649,54,54))
+	u.label(Lords.DEFS[lord_id].name,x-443,662,19,u.GOLD,true)
+	u.label("种子 %d"%u.run.d.run_seed,x-443,689,18,u.MUTED)
 	u.button("home",Rect2(x-325,648,310,56),"返回主城","gold",24)
 	u.button("retry",Rect2(x+8,648,256,56),"同种子重试","",21)
 	u.button("again",Rect2(x+288,648,283,56),"再来一局","",21)
@@ -272,20 +301,25 @@ func _discoveries(u,x: float) -> void:
 	var keys: Array = receipt.get("new_creations",[])
 	var medals: Array = receipt.get("new_medals",[])
 	var starters: Array = receipt.get("new_unlocks",[])
-	if not (keys or medals or starters):
+	var lords: Array = receipt.get("new_lords",[])
+	if not (keys or medals or starters or lords):
 		return
 	var r := Rect2(x-604,595,1208,46)
 	u.hud._plate(u,r,Color("112236"),u.GOLD)
 	u.regions.findings = r
 	if keys:
 		u.label("新造物  %d"%keys.size(),x-532,617,19,u.ICE,true)
-		for i in mini(5,keys.size()):
+		for i in mini(3,keys.size()):
 			u.face(u.profile.d.creations[keys[i]],x-447+i*46,617,37)
+	if lords:
+		u.label("新领主",x-285,617,18,u.ICE)
+		for i in lords.size():
+			u.RogueUI.emblem(u,lords[i],Rect2(x-246+i*43,597,40,40))
 	if starters:
 		var names := []
 		for id in starters:
 			names.append(Starters.DEF[id].name)
-		u.label("解锁  "+"  /  ".join(names),x-17,616,21,u.GOLD,true)
+		u.label("解锁  "+" / ".join(names),x+10,616,20,u.GOLD,true)
 	if medals:
 		u.label("勋章  %d"%medals.size(),x+230,617,19,u.ICE)
 		for i in medals.size():
@@ -295,8 +329,13 @@ func _discoveries(u,x: float) -> void:
 
 func _findings(u,x: float) -> void:
 	u.dialog(1000,584)
-	u.label("本局新发现",x,123,29,u.GOLD,true)
 	var receipt: Dictionary = u.run.d.meta_log.profile_receipt
+	var lords: Array = receipt.get("new_lords",[])
+	u.label("本局新发现",x-318 if lords else x,123,29,u.GOLD,true)
+	for i in lords.size():
+		var cx := x+46+i*236
+		u.RogueUI.emblem(u,lords[i],Rect2(cx-109,89,58,58))
+		u.label(Lords.DEFS[lords[i]].name,cx+21,120,21,u.GOLD,true)
 	var keys: Array = receipt.get("new_creations",[])
 	for index in range(discovery_page*12,mini(keys.size(),(discovery_page+1)*12)):
 		var i := index%12

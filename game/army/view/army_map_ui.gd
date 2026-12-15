@@ -2,8 +2,7 @@ extends RefCounted
 ## Only the selected destination and animation clock live here. Campaign owns the route.
 const Chart = preload("res://army/view/army_world_ui.gd")
 const Ink = preload("res://army/view/army_ink.gd")
-const Actors = preload("res://army/view/army_actors.gd")
-const Waves = preload("res://army/data/waves.gd")
+const Lords = preload("res://army/data/lords.gd")
 const C = preload("res://army/data/config.gd")
 const SECONDS := 1.08
 const BRASS := Chart.BRASS
@@ -24,7 +23,7 @@ func select(u, id: String) -> void:
 
 func _goal(wave: Dictionary) -> String:
 	match wave.wave_type:
-		"timed_siege": return "%ds破垒" % (wave.time_limit_ticks*C.STEP)
+		"timed_siege": return "%ds破垒" % (wave.get("time_limit_ticks",C.SIEGE_LIMIT)*C.STEP)
 		"boss_hunt": return "斩骨王"
 	return "守城或破营"
 
@@ -66,10 +65,8 @@ func draw(u) -> void:
 		if not rows.has(node.depth):
 			rows[node.depth] = []
 		rows[node.depth].append(id)
-		if not waves.has(id):
-			waves[id] = []
-			for i in node.wave_count:
-				waves[id].append(Waves.chapter_wave(d.chapter_id,id,i+1,d.run_seed))
+		if id in options and not waves.has(id):
+			waves[id] = u.run.preview_node(id).waves
 	for id in nodes:
 		var node: Dictionary = nodes[id]
 		var siblings: Array = rows[node.depth]
@@ -124,13 +121,14 @@ func _node(u, node: Dictionary, p: Vector2, reachable: bool) -> void:
 			u.sigil(p+Vector2(0,20),33,BRASS)
 			u.hud._mark(u,p+Vector2(0,20),"flag",u.GOLD,1.12)
 		return
-	var last: Dictionary = waves[node.id].back()
-	var special: bool = last.wave_type != "normal"
+	# Distant nodes only advertise the fixed objective, never roll a future plan.
+	var last: Dictionary = waves[node.id].back() if reachable else u.Campaign.Waves.CHAPTER_WAVES["%s:%d"%[node.id,node.wave_count]]
+	var special: bool = last.get("wave_type","normal") != "normal"
 	for i in 2:
 		var x := p.x-74+49*i
 		u.glow(Vector2(x,p.y+1),79,Color("cf4d493c"))
-		Actors.draw_portrait(u,node.threats[i],[],Rect2(x-25,p.y-29,50,62),true)
-		Actors.draw_organ_icon(u,node.organs[i],Rect2(x+76,p.y-19,42,42))
+		u._draw_portrait(u,node.threats[i],[],Rect2(x-25,p.y-29,50,62),true)
+		u._draw_organ_badge(u,node.organs[i],Rect2(x+76,p.y-19,42,42))
 	Ink.line(u,p-Vector2(0,19),p+Vector2(0,21),BRASS,1.2)
 	if special:
 		u.label(_goal(last),p.x,p.y+52,19,u.RED,true)
@@ -150,17 +148,17 @@ func _details(u) -> void:
 		u.hub._rule(u,x,585,218,BRASS)
 		u.label("选择下一关",x,633,26,u.GOLD,true)
 		return
-	var id: String = preview.node.id
 	u.label(preview.node.name,x-485,610,30,u.GOLD,true)
-	for i in waves[id].size():
-		var wave: Dictionary = waves[id][i]
+	for i in preview.waves.size():
+		var wave: Dictionary = preview.waves[i]
 		var y: float = 585.0+i*50
 		u.hud._gem(u,Vector2(x-350,y),6,u.ICE)
 		u.label("%d  %s"%[i+1,wave.name],x-266,y,20,u.CREAM,true)
 		u.label(_goal(wave),x-110,y,20,u.RED if wave.wave_type!="normal" else u.MUTED)
 	Ink.line(u,Vector2(x-14,564),Vector2(x-14,657),BRASS)
 	var m: Dictionary = preview.migration
-	u.label("整城随行" + ("  ·  修复损伤 %d%%" % roundi(C.MIGRATION_REPAIR_RATIO*100) if m.repair else ""),
+	var ratio: float = Lords.traits(u.run.d.lord_id).get("migration_ratio",C.MIGRATION_REPAIR_RATIO)
+	u.label("整城随行" + ("  ·  修复损伤 %d%%" % roundi(ratio*100) if m.repair else ""),
 		x+154,584,20,u.CREAM,true)
 	u.label(_repair(m),x+154,632,21,u.ICE)
 	u.button("migrate",Rect2(x+322,575,256,72),"迁城启程","gold",26)

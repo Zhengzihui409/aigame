@@ -180,16 +180,18 @@ func _detail(u,x: float) -> void:
 	var info: Dictionary = Chapters.WORLD_CHAPTERS[selected]
 	var tone: Color = TONES[selected]
 	u.hub._frame(u,Rect2(x-175,104,350,586),BRASS)
-	u.sigil(Vector2(x,205),63,tone)
-	seal(u,selected,Vector2(x,205),1.36,tone)
-	u.label(info.name,x,312,34,u.GOLD,true)
-	u.hub._rule(u,x,354,126,BRASS)
+	u.sigil(Vector2(x,193),57,tone)
+	seal(u,selected,Vector2(x,193),1.24,tone)
+	u.label(info.name,x,287,34,u.GOLD,true)
+	u.hub._rule(u,x,322,126,BRASS)
 	if not can_depart(u,selected):
 		u.label(info.subtitle,x,408,22,tone,true)
 		u.hub._lock(u,Vector2(x,516))
 		u.label("即将开放" if info.coming_soon else "尚未解锁",x,575,21,u.MUTED)
 		return
-	u.label("%d 关分支远征  ·  通关 %d 次"%[Chapters.STAGES,u.profile.chapter_clears(selected)],x,392,20,u.CREAM)
-	u.hub._pair(u,x,477,d.selected_starter,0.69)
+	u.label("%d 关分支远征  ·  通关 %d 次"%[Chapters.STAGES,u.profile.chapter_clears(selected)],x,351,20,u.CREAM)
+	u.RogueUI.emblem(u,d.selected_lord,Rect2(x-108,375,62,62))
+	u.label(u.RogueUI.Lords.DEFS[d.selected_lord].name,x+42,405,23,u.GOLD,true)
+	u.hub._pair(u,x,491,d.selected_starter,0.61)
 	u.label(Starters.DEF[d.selected_starter].name,x,575,21,u.ICE,true)
 	u.button("embark",Rect2(x-145,605,290,60),"启程远征","gold",25)
