@@ -7,9 +7,10 @@
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
 | `game/army/art/road1280.png`、`road1600.png` | 项目内军团战场代码，由 [Godot 烘焙脚本](../game/army/tools/bake_army.gd) 生成 | 项目自制，复用本表中的山谷与光效 | 无外部底图，按下方命令重建 | 两档古道背景 |
-| `game/army/art/poses.png`、`organs.png` | [角色造型与挂点](../game/army/view/army_actors.gd)和[器官烘焙代码](../game/army/tools/bake_army.gd)，Godot 4.8 离线生成 | 项目自制，复用本表光晕 | 无外部底图。保留 mipmaps，按原画布尺寸重绘旧区 | V0.9 的 19 种造型各 14 帧，4032×4104。原 15 行后追加死灵术士、幽冥怨灵、敌亡灵法师、敌寒霜怨灵。13 列挂件与圆章，2496×384，原 10 列后追加噬魂提灯、寒霜触手、爆裂骨核 |
+| `game/army/art/poses.png`、`organs.png` | [角色造型与挂点](../game/army/view/army_actors.gd)和[器官烘焙代码](../game/army/tools/bake_army.gd)，Godot 4.8 离线生成 | 项目自制，复用本表光晕 | 无外部底图。保留 mipmaps，按原画布尺寸重绘旧区 | V0.10 主图集 4032×3240，保留原 15 行角色，每行 9 帧行进、5 帧攻击。13 列挂件与圆章，2496×384 |
+| `game/army/art/poses_ext.png` | [首领与施法者绘制代码](../game/army/view/army_actors.gd)，由 Godot 4.8 离线烘焙 | 项目自制，复用本表光晕 | 无外部底图，启用 mipmaps | V0.10 扩展图集 4032×1728，8 行 × 14 帧。前四行沿用死灵术士、幽冥怨灵、敌亡灵法师、敌寒霜怨灵，后四行依次为朝左的噬月狼王、毒巢蛛后、黑铁巨像、墓园巫妖。肖像统一调用 `Actors.draw_portrait` |
 | `game/army/art/relics.png` | [Godot 烘焙脚本](../game/army/tools/bake_army.gd)内原创轮廓、魂火与缝线 | 项目自制，复用本表光晕 | 无外部底图。保留 mipmaps | V0.9 的 6 件遗物圆章与 3 位领主纹章，1728×192，每格 192×192。按 `Actors.RELICS`、`Actors.LORDS` 顺序排列，界面调用 `draw_relic_icon` 与 `draw_lord_crest` |
-| `game/army/art/citadel_ground.png`、`buildings.png` | [城内街区](../game/army/view/army_landscape.gd)与[建筑分层绘图](../game/army/tools/bake_army.gd)，Godot 4.8 离线生成 | 项目自制，沿用本表山谷古道、光晕与阴影 | 无外部底图或新增字体。与军团贴图一起重建，保留两张图的 mipmaps | 两档城墙内侧石街与骸骨城基、六类建筑各三级、地基、营旗、魂晶、矿车和棺盖。工坊二、三级仅为图集预留 |
+| `game/army/art/citadel_ground.png`、`buildings.png` | [城内街区](../game/army/view/army_landscape.gd)与[建筑分层绘图](../game/army/tools/bake_army.gd)，Godot 4.8 离线生成 | 项目自制，沿用本表山谷古道、光晕与阴影 | 无外部底图或新增字体。保留两张图的 mipmaps | 两档城墙内侧石街与骸骨城基。V0.10 建筑图集 2688×3600，4 列 × 6 行，格 0–19 保留六类建筑、地基、营旗、魂晶、矿车和棺盖。格 20–22 为三级血肉熔炉，23 留空。工坊二、三级仅为图集预留。图标调用 `Citadel.draw_building_icon` |
 | `game/art/valley.svg`、`citadel.svg`、`beacon.svg`、`halo.svg`、`ember.svg`、`shadow.svg`、`web.svg` | 项目原创 SVG 路径、渐变与光效 | 项目自制 | 无外部底图或图像模型输入 | 军团版主场景、战场、应用图标与特效复用 |
 | `game/art/units/bone.svg`、`iron.svg`、`mint.svg`、`watchtower.svg` | 项目原创矢量图标 | 项目自制 | 无外部底图 | 军团版城建与界面复用图标 |
 | `game/army/view/army_sound.gd` | 项目原创运行时合成音效（正弦波与固定种子噪声） | 项目自制 | 无采样音频 | 军团版程序化音效 |
@@ -19,4 +20,5 @@
 
 - **字体子集**：源文件取自 Noto CJK SC（本机 `build/` 下已有 `NotoSerifCJKsc-Bold.otf`、`NotoSansCJKsc-Medium.otf` 与 `Serif-OFL.txt`）。修改中文文本后，在仓库根目录运行 `python tools/subset_fonts.py` 校验 SHA-256 并重建字库。
 - **军团贴图**：修改角色/器官绘制或 `game/army/tools/bake_army.gd` 后，使用带图形设备的 Godot 4.8 执行 `--path game --script res://army/tools/bake_army.gd` 并运行 `--headless --path game --import`。
-- **图集验收**　在已导入的工程运行 `--path game --audio-driver Dummy --script res://army/tests/check_army_stage.gd`，默认在 `build/verify-v09-art/` 输出肖像、器官与纹章总览、移植矩阵及双画幅战斗截图。图形窗口会检查图集边缘、寒霜恢复和 32 人骨王战的绘制调用。
+- **第一章局部烘焙**　在脚本命令末尾加 `-- --chapter`，只生成两张角色图集及建筑图集，直接沿用旧版或现有扩展图集前四行的抗锯齿像素。修改这四种造型时使用完整烘焙。
+- **图集验收**　在已导入的工程运行 `--path game --audio-driver Dummy --script res://army/tests/check_army_stage.gd`，默认在 `build/verify-v10-art/` 输出肖像、器官与纹章总览、移植矩阵及双画幅战斗截图。图形窗口会检查全部军团贴图尺寸、图集边缘、寒霜恢复和 32 人首领战的绘制调用。在输出目录的 `base/` 下解出 `git archive f4617cb game/army/art` 后还会逐像素比对迁移前的角色和建筑。

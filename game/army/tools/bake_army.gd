@@ -9,14 +9,15 @@ func _initialize() -> void:
 	_bake.call_deferred()
 
 
-func _poses(c: Node2D) -> void:
+func _poses(c: Node2D, first: int, count: int) -> void:
 	var actor := Actors.new()
 	actor.c = c
-	for row in Actors.ROWS.size():
-		var kind: String = Actors.ROWS[row]
+	for row in count:
+		var kind: String = Actors.ROWS[first+row]
+		var scale := Vector2(-1 if kind in Actors.Units.STAGE_BOSSES else 1,1)*Actors.RES
 		for frame in 14:
 			var origin := Actors.CELL * Vector2(frame, row) + Actors.pivot(kind)
-			c.draw_set_transform(origin * Actors.RES, 0, Vector2.ONE * Actors.RES)
+			c.draw_set_transform(origin * Actors.RES, 0, scale)
 			var step := (frame - 4) / 4.0 if frame < 9 else 0.0
 			var strike := (frame - 8) * 0.23 if frame >= 9 else 0.0
 			actor._body(kind, step, strike)
@@ -416,15 +417,42 @@ func _render(size: Vector2i, path: String, paint: Callable, original := Vector2i
 
 
 func _bake() -> void:
-	var size := Vector2i(Actors.CELL * Actors.RES * Vector2(14, Actors.ROWS.size()))
-	var ok := await _render(size, "poses", _poses,Vector2i(Actors.CELL*Actors.RES)*Vector2i(14,15))
+	var cell := Vector2i(Actors.CELL*Actors.RES)
+	var extra := Actors.ROWS.size()-Actors.SPLIT
+	var base := func(c): _poses(c,0,Actors.SPLIT)
+	var extension := func(c): _poses(c,Actors.SPLIT,extra)
+	var chapter := "--chapter" in OS.get_cmdline_user_args()
+	var expanded := await _raster(cell*Vector2i(14,extra),extension)
+	if chapter:
+		# The four migrated rows were anti-aliased on a 4104px canvas. Keep
+		# their original samples in a chapter-only bake without ever creating
+		# an oversized render target. A full bake redraws every pose.
+		var prior := Image.new()
+		if prior.load_png_from_buffer(FileAccess.get_file_as_bytes("res://army/art/poses.png")) != OK:
+			quit(1)
+			return
+		var offset := cell.y*Actors.SPLIT
+		if prior.get_height() == offset:
+			if prior.load_png_from_buffer(FileAccess.get_file_as_bytes("res://army/art/poses_ext.png")) != OK:
+				quit(1)
+				return
+			offset = 0
+		expanded.blit_rect(prior,Rect2i(0,offset,cell.x*14,cell.y*4),Vector2i.ZERO)
+	print("poses_ext ",expanded.get_size())
+	var ext_ok := expanded.save_png("res://army/art/poses_ext.png") == OK
+	var ok := await _render(cell*Vector2i(14,Actors.SPLIT),"poses",base)
+	ok = ok and ext_ok
+	var grid := Vector2i(224,200)*3
+	ok = await _render(grid*Vector2i(4,6),"buildings",_buildings,grid*Vector2i(4,5)) and ok
+	if chapter:
+		quit(0 if ok else 1)
+		return
 	ok = await _render(Vector2i(Actors.PARTS.size(),2)*Actors.TILE,"organs",_organs,Vector2i(10,2)*Actors.TILE) and ok
 	ok = await _render(Vector2i(Actors.RELICS.size()+Actors.LORDS.size(),1)*Actors.TILE,"relics",_relics) and ok
 	for w in [1280,1600]:
 		var paint := func(canvas): Landscape.new().paint(canvas, Stage.projection(w), w)
 		ok = await _render(Vector2i(w,720), "road%d" % w, paint) and ok
 	ok = await _render(Vector2i(1200,1616), "citadel_ground", _district) and ok
-	ok = await _render(Vector2i(224,200)*Vector2i(4,5)*3, "buildings", _buildings) and ok
 	quit(0 if ok else 1)
 
 
@@ -746,6 +774,70 @@ func _morgue(lv: int) -> void:
 	_shine(0,-h,54,Color("2cc7ff80"))
 
 
+# A cast-iron reliquary. Each upgrade opens another flue and adds a rune hoop.
+func _furnace(lv: int) -> void:
+	var soot := Color("1b1b2a")
+	var rim := Color("b3b6b3")
+	var brass := Color("a35b3a")
+	var h := 66+5*lv
+	_stairs(52)
+	for i in lv:
+		var x := (i-(lv-1)*0.5)*30
+		var y := -76-10*lv-7*(1-absf(x)/30)
+		var tint := BLUE if i%2 == 0 else FIRE
+		_panel(x-10,y,20,-y-27,SLATE,BLACK)
+		_panel(x-6,y,12,-y-30,BLACK,soot)
+		_line([x-9,y,x-9,-45],rim,1.8)
+		for k in 3:
+			_face([x-13,y+12*k,x+13,y+12*k,x+11,y+12*k+5,x-11,y+12*k+5],ROCK,1.6)
+			_line([x-12,y+12*k,x+10,y+12*k],BRASS,1.4)
+		_fire(x,y,15+lv*3,tint)
+		for side in [-1,1]:
+			_face([x+side*12,y+2,x+side*15,y-11,x+side*8,y-1],brass,1.3)
+	for side in [-1,1]:
+		var x: int = 53*side
+		_line([x,-6,x,-38,x-13*side,-59,x-21*side,-59],BLACK,15)
+		_line([x,-6,x,-38,x-13*side,-59,x-21*side,-59],SLATE,9)
+		_face([x-7,-3,x-7,-40,x,-57,x+7,-40,x+7,-3],soot,2)
+		_jewel(x,-34,7,BLUE if side < 0 else FIRE)
+		_panel(x-9,-14,18,13,SLATE,BLACK)
+	_face([-46,0,-44,-46,-32,-h+11,0,-h-13,32,-h+11,44,-46,46,0],soot,4)
+	_face([-33,-4,-32,-40,-20,-h+15,0,-h,20,-h+15,32,-40,33,-4],Color("511e22"),3)
+	_panel(-27,-39,54,34,Color("150e27"),Color("ff4b19"))
+	_shine(0,-26,111,Color("ff7227a3"),0.85)
+	for i in 5:
+		var x := (i-2)*10
+		_fire(x,-6,(1-absf(i-2)*0.21)*(29+lv*8),BLUE if i <= 2 else FIRE)
+	for side in [-1,1]:
+		var s: int = side
+		_face([s*42,-6,s*40,-47,s*29,-h+13,0,-h-7,0,-h+4,s*25,-h+17,s*33,-38,s*34,-6],SLATE,2)
+		for i in 4:
+			var y := -h+18+i*13
+			var a := s*(30+i*2)
+			var b := s*(17-i*2)
+			_face([a,y,a+s*6,y+6,b,y+16,b-s*2,y+22,b-s*3,y+11],ROCK,1.6)
+			_line([a,y+1,b-s*2,y+12,b-s*2,y+17],rim,1.7)
+			pen.draw_circle(Vector2(a,y+4),2,BRASS)
+		var hue := Color("1ddcff") if side < 0 else Color("ff781c")
+		_fire(s*6,-7,19+lv*6,hue)
+		_shine(s*9,-21,31,Color(hue,0.76),1.6)
+	for i in lv:
+		var y := -h+4-i*7
+		var r := 40-i*4
+		var color := BLUE if i%2 == 0 else GOLD
+		_line([-r,y-7,-r+7,y,0,y+6,r-7,y,r,y-7],BLACK,7)
+		_line([-r,y-7,-r+7,y,0,y+6,r-7,y,r,y-7],brass,4)
+		for j in range(-3,4):
+			var x := j*(r-8)/3.0
+			var q := y+6-absf(j)*2
+			_line([x-2,q-1,x,q+1,x+2,q-2],color,1.3)
+	_face([-16,-h+4,0,-h-10,16,-h+4,7,-h+20,0,-h+24,-7,-h+20],soot,2)
+	_jewel(0,-h+8,12,GOLD)
+	_shine(0,-h+7,38,FIRE)
+	_line([-43,-3,43,-3],BLACK,6)
+	_line([-43,-5,43,-5],BRASS,1.8)
+
+
 func _plots() -> void:
 	for j in [9,5,0]:
 		_face([-69,6+j,-44,-36+j,55,-36+j,68,6+j,52,16+j,-54,16+j],ROCK if j == 0 else BLACK,2)
@@ -804,7 +896,7 @@ func _parts() -> void:
 
 func _buildings(canvas: Node2D) -> void:
 	pen = canvas
-	for index in 20:
+	for index in 23:
 		var at := Vector2(index%4,floori(index/4.0))*Vector2(224,200)+Vector2(112,161)
 		pen.draw_set_transform(at*3,0,Vector2.ONE*3)
 		if index == 19:
@@ -814,6 +906,8 @@ func _buildings(canvas: Node2D) -> void:
 		_shine(0,1,187,Color("02060e"),0.25)
 		if index == 18:
 			_plots()
+		elif index >= 20:
+			_furnace(index-19)
 		else:
 			var draw_building: Callable = [_hall,_workshop,_barrack,_mine,_altar,_morgue][floori(index/3.0)]
 			draw_building.call(1+index%3)

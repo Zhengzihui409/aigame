@@ -16,6 +16,7 @@ var pool: Array[Dictionary] = []
 var cursor := 0
 var clock := 0.0
 var attack := {}
+var slam := {}
 var hurt := {}
 var shakes := {}
 var suppressed := [-1,-1]
@@ -30,7 +31,7 @@ func _init() -> void:
 
 func advance(delta: float) -> void:
 	clock += delta
-	for table in [attack,hurt,shakes]:
+	for table in [attack,slam,hurt,shakes]:
 		for id in table.keys():
 			if table[id] <= clock:
 				table.erase(id)
@@ -64,9 +65,9 @@ func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE,
 	cursor = (cursor+1)%LIMIT
 
 
-func _home(city: Dictionary) -> Vector2:
+func _home(city: Dictionary, kind := "altar") -> Vector2:
 	for id in city.get("plots",[]):
-		if city.buildings.get(id,{}).get("kind") == "altar":
+		if city.buildings.get(id,{}).get("kind") == kind:
 			return Citadel.anchor(id,city)
 	return HOME
 
@@ -112,16 +113,41 @@ func consume(events: Array, city := {}) -> void:
 					impact = Vector2(x,C.LANE_Y[lane])
 					shakes[key+str(lane) if key == "post" else key] = clock+0.24
 				_add("spark",impact,0.31,Vector2.ZERO,RED,id)
-				if last_seen.has(id) and last_seen[id].kind in ["spider","enemy_spider","archer"]:
+				if last_seen.has(id) and last_seen[id].kind == "boss_broodmother":
+					_add("shot",_at(id),0.23,impact,Color("b2ff58"))
+				elif last_seen.has(id) and last_seen[id].kind in ["spider","enemy_spider","archer"]:
 					_add("shot",_at(id),0.21,impact,RED if last_seen[id].enemy else ICE)
-				elif last_seen.has(id) and last_seen[id].kind in ["necromancer","enemy_mage"]:
+				elif last_seen.has(id) and last_seen[id].kind in ["necromancer","enemy_mage","boss_crypt_lich"]:
 					_add("shot",_at(id),0.21,impact,RED if last_seen[id].enemy else MINT)
+			"furnace_distill":
+				_add(e.type,Vector2(e.x,e.y),1.1,_home(city,"furnace"),FROST)
+			"boss_enrage":
+				_add(e.type,Vector2(e.x,e.y),0.85,Vector2.ZERO,RED,id)
+			"boss_summon":
+				if not last_seen.has(id):
+					continue
+				# The event's lane is the destination. The monarch can call
+				# into both lanes while standing in just one of them.
+				var kind: String = last_seen[id].kind
+				var tint: Color = {"boss_broodmother":Color("a1ff50"),"boss_crypt_lich":FROST}.get(kind,RED)
+				if not pool.any(func(f): return f.end > clock and f.type == e.type and f.seed_id == id):
+					_add(e.type,_at(id),0.72,Vector2.ZERO,tint,id)
+				if kind in ["boss_crypt_lich","boss_broodmother"]:
+					attack[id] = clock+0.28
+				for uid in e.uids:
+					if last_seen.has(uid):
+						_add("summon_link",_at(id),0.49,_at(uid),tint,uid,id)
 			"boss_warning":
-				warnings[id] = e
+				if last_seen.has(id) and last_seen[id].kind in C.SLAM_BOSSES:
+					warnings[id] = e.duplicate()
 			"boss_slam":
+				if not last_seen.has(id) or last_seen[id].kind not in C.SLAM_BOSSES:
+					continue
+				var locked: Dictionary = warnings.get(id,e)
 				warnings.erase(id)
 				attack[id] = clock+0.28
-				_add(e.type,Vector2(e.x,e.y),0.62,Vector2(e.radius,0),RED,id)
+				slam[id] = attack[id]
+				_add(e.type,Vector2(locked.x,locked.y),0.62,Vector2(locked.radius,0),RED,id)
 				for target in e.targets:
 					hurt[target] = clock+0.2
 			"poison_apply","poison_tick":
@@ -178,14 +204,23 @@ func _curve(a: Vector2, b: Vector2, t: float, height: float) -> Vector2:
 
 
 func sync_warnings(units: Array, tick: int) -> void:
-	# tick is the number of completed steps. The warning is visible on the
-	# twenty snapshots after the warning event, through the one before impact.
+	# tick counts completed steps. Rebuild a paused warning from the snapshot
+	# without replaying the burst or expanding a pre-enrage telegraph.
+	var active := {}
 	for u in units:
-		if u.is_boss and tick > u.slam_tick-C.SLAM_WARNING and tick <= u.slam_tick:
-			if not warnings.has(u.uid):
-				warnings[u.uid] = {"x":u.x,"y":u.y,"radius":C.SLAM_RADIUS,"due_tick":u.slam_tick}
-			return
-	warnings.clear()
+		if not u.is_boss or u.kind not in C.SLAM_BOSSES:
+			continue
+		var duration := C.COLOSSUS_WARNING if u.kind == "boss_iron_colossus" else C.SLAM_WARNING
+		if tick <= u.slam_tick-duration or tick > u.slam_tick:
+			continue
+		var locked: Dictionary = warnings.get(u.uid,{})
+		if locked.get("due_tick",-1) != u.slam_tick:
+			locked = {"x":u.x,"y":u.y,"due_tick":u.slam_tick}
+		var radius := C.ENRAGE_RADIUS if u.get("enraged",false) else C.SLAM_RADIUS
+		locked.radius = u.get("warned_radius",locked.get("radius",radius))
+		locked.duration = duration
+		active[u.uid] = locked
+	warnings = active
 
 
 func ground(c: Node2D, projection: Transform2D, units: Array, tick: int) -> void:
@@ -194,6 +229,18 @@ func ground(c: Node2D, projection: Transform2D, units: Array, tick: int) -> void
 			continue
 		var p: Vector2 = u.feet
 		c.draw_texture_rect(GLOW,Rect2(p-Vector2(106,140),Vector2(212,197)),false,Color("ff0429bf"))
+		if u.kind == "boss_monarch" and u.get("enraged",false):
+			c.draw_texture_rect(GLOW,Rect2(p-Vector2(128,204),Vector2(256,256)),false,Color("f8002a"))
+	for u in units:
+		if not u.is_boss:
+			continue
+		var p: Vector2 = u.feet
+		if u.kind == "boss_monarch" and u.get("enraged",false):
+			var moon := p-Vector2(0,69)
+			var r := 62+3*sin(clock*7)
+			Ink.circle(c,moon,r,Color("770321cc"))
+			Ink.arc(c,moon,r,0,TAU,72,Color("ff2037"),4,true)
+			Ink.arc(c,moon,r-5,clock,clock+PI,40,Color("ffb059"),2,true)
 		c.draw_set_transform(p,0,Vector2(1,0.3))
 		for j in 2:
 			Ink.arc(c,Vector2.ZERO,48+j*8,0,TAU,64,Color("ab102e"),4,true)
@@ -202,7 +249,7 @@ func ground(c: Node2D, projection: Transform2D, units: Array, tick: int) -> void
 			Ink.fill(c,[v.rotated(-0.09)*51,v*(66+j%2*7),v.rotated(0.09)*51],Color("f43539"))
 		c.draw_set_transform(Vector2.ZERO)
 	for event in warnings.values():
-		var t: float = 1.0-(event.due_tick-tick)/float(C.SLAM_WARNING)
+		var t: float = 1.0-(event.due_tick-tick)/float(event.duration)
 		var r: float = event.radius
 		c.draw_set_transform_matrix(projection.translated_local(Vector2(event.x,event.y)))
 		Ink.circle(c,Vector2.ZERO,r,Color(0.72,0.01,0.05,0.18+0.2*t))
@@ -220,9 +267,20 @@ func ground(c: Node2D, projection: Transform2D, units: Array, tick: int) -> void
 			if not u.enemy and Vector2(u.x-event.x,u.y-event.y).length() <= r:
 				Ink.arc(c,u.feet,22,0.1,PI-0.1,24,Color("ff5839"),3,true)
 	for f in pool:
-		if f.end <= clock or f.type != "boss_slam":
+		if f.end <= clock or f.type not in ["boss_slam","boss_enrage","boss_summon"]:
 			continue
 		var t: float = (clock-f.start)/(f.end-f.start)
+		if f.type == "boss_summon":
+			_ritual(c,projection*f.p,f.tint,t)
+			continue
+		if f.type == "boss_enrage":
+			c.draw_set_transform_matrix(projection.translated_local(f.p))
+			for j in 2:
+				var ring := (163-j*40)*(1-pow(1-t,3))
+				Ink.arc(c,Vector2.ZERO,ring,0,TAU,80,Color("eb0026",1-t),10-j*4,true)
+				Ink.arc(c,Vector2.ZERO,ring+4,0,TAU,80,Color("ffd183",1-t),2,true)
+			c.draw_set_transform(Vector2.ZERO)
+			continue
 		var r: float = f.q.x
 		c.draw_set_transform_matrix(projection.translated_local(f.p))
 		var radius: float = r*(1-pow(1-t,4))
@@ -233,10 +291,66 @@ func ground(c: Node2D, projection: Transform2D, units: Array, tick: int) -> void
 			var d := v.rotated(-0.05)*(radius*(0.7+i%4*0.1))
 			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("4a0018",1-t),7,true)
 			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("ff5f35",1-t),2,true)
-			Ink.fill(c,[b,b+v*14,b+Vector2(3,-28*(1-t))],Color("f8d6ad",1-t))
+			var rock := b-Vector2(0,sin(t*PI)*(26+i%4*9))
+			var normal := v.orthogonal()
+			Ink.fill(c,[rock-v*7,rock+normal*6,rock+v*9,rock-normal*4],Color("33283d",1-t))
+			Ink.fill(c,[rock-v*7,rock+normal*6,rock+v*9],Color("f8bd87",1-t))
 		Ink.arc(c,Vector2.ZERO,radius,0,TAU,96,Color("af0b2e",1-t),15,true)
 		Ink.arc(c,Vector2.ZERO,radius,0,TAU,96,Color("ffd399",1-t),3,true)
 		c.draw_set_transform(Vector2.ZERO)
+
+
+func _ritual(c: Node2D, p: Vector2, tint: Color, t: float) -> void:
+	c.draw_set_transform(p,0,Vector2(1,0.37))
+	var r := 40+36*sin(t*PI*0.65)
+	var light := Color(tint,1-t*t)
+	for i in 2:
+		Ink.arc(c,Vector2.ZERO,r-i*13,0,TAU,60,light,3-i,true)
+	for i in 12:
+		var axis := Vector2.from_angle(t*1.7+i*TAU/12)
+		var side := axis.orthogonal()
+		var q := axis*(r-6)
+		Ink.polyline(c,[q-side*5,q+axis*7,q+side*5],light,2,true)
+		Ink.line(c,q,q-axis*7,Color(Color.WHITE,1-t),2,true)
+	c.draw_set_transform(Vector2.ZERO)
+
+
+func _summon_link(c: Node2D, a: Vector2, b: Vector2, t: float, tint: Color, lights: Array) -> void:
+	var height := 51+a.distance_to(b)*0.21
+	var last := a
+	var alpha := 1.0-t*t
+	for i in range(1,19):
+		var f := minf(t*3,1)*i/18.0
+		var q := _curve(a,b,f,height)
+		Ink.line(c,last,q,Color(tint,0.52*alpha),6,true)
+		Ink.line(c,last,q,Color(tint.lightened(0.65),alpha),1.6,true)
+		last = q
+	lights.append([Rect2(last-Vector2(25,25),Vector2(50,50)),Color(tint,alpha)])
+	Ink.circle(c,last,3.3,Color(Color.WHITE,alpha))
+
+
+func _distill(c: Node2D, a: Vector2, b: Vector2, t: float, lights: Array) -> void:
+	# One bead per casualty regardless of how many furnaces were aggregated.
+	var time := minf(t/0.87,1)
+	var fade := minf((1-t)/0.13,1)
+	var lift := clampf(a.distance_to(b)*0.23,100,186)
+	var head := _curve(a,b,time*(0.48+0.52*time),lift)
+	var prev := head
+	var amber := Color("ffae41")
+	for i in range(1,21):
+		var k := 1-i/21.0
+		var f := maxf(0,time-0.19*(1-k))
+		var q := _curve(a,b,f*(0.48+0.52*f),lift)
+		Ink.line(c,prev,q,Color(amber.lerp(FROST,k),k*fade),7*k,true)
+		Ink.line(c,prev,q,Color(Color.WHITE,k*fade),1.8*k,true)
+		if i%4 == 0:
+			Ink.circle(c,q+Vector2(0,sin(i+t*10)*8),1.8,Color(amber,k*fade))
+		prev = q
+	lights.append([Rect2(head-Vector2(40,40),Vector2(80,80)),Color(FROST,fade)])
+	Ink.circle(c,head,7,Color(amber,fade),true,-1,true)
+	Ink.circle(c,head,5,Color(Color.WHITE,fade),true,-1,true)
+	if time >= 1:
+		Ink.arc(c,b,5+24*(1-fade),0,TAU,32,Color(ICE,fade),3,true)
 
 
 func _poison(c: Node2D, p: Vector2, t: float, seed_id: int) -> void:
@@ -362,6 +476,7 @@ func _blast(c: Node2D, project: Callable, origin: Vector2, radius: float, t: flo
 
 func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 	var lights := []
+	var webs := []
 	for f in pool:
 		if f.end <= clock:
 			continue
@@ -371,11 +486,24 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 			p = project.call(_at(f.seed_id))
 		if f.type == "construction" and p.x < visible.position.x-96:
 			continue
-		if p.x > visible.end.x+160 and f.type not in ["return","shot","leech_heal","siphon_heal"]:
+		if p.x > visible.end.x+160 and f.type not in ["return","shot","leech_heal","siphon_heal","furnace_distill"]:
 			continue
 		var fade := 1.0-t
 		var col := Color(f.tint,fade)
 		match f.type:
+			"furnace_distill":
+				_distill(c,p-Vector2(0,22),project.call(f.q)-Vector2(0,18),t,lights)
+			"summon_link":
+				var dest: Vector2 = _at(f.seed_id) if last_seen.has(f.seed_id) else f.q
+				_summon_link(c,p,project.call(dest),t,f.tint,lights)
+			"boss_enrage":
+				for j in 26:
+					var rise := fposmod(t*1.6+j*0.43,1)
+					var dx := cos(j*2.4)*(51+rise*53)
+					var shard := p+Vector2(dx,-rise*(95+j%5*19)+sin(j)*16)
+					var tip := shard+Vector2(dx*0.12,-23*fade)
+					Ink.fill(c,[shard-Vector2(4,0),tip,shard+Vector2(4,2)],Color("fa002e",fade))
+					Ink.line(c,shard,shard.lerp(tip,0.54),Color("ffbc63",fade),1.8,true)
 			"siphon_heal":
 				if last_seen.has(f.source):
 					p = project.call(_at(f.source))
@@ -443,7 +571,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 					Ink.line(c, center,center+Vector2(1,7),Color(fog,fade),2,true)
 			"net":
 				var size := 40+55*t
-				c.draw_texture_rect(WEB,Rect2(p-Vector2(size*0.5,size*0.5+20),Vector2.ONE*size),false,Color(ICE,fade))
+				webs.append([Rect2(p-Vector2(size*0.5,size*0.5+20),Vector2.ONE*size),Color(ICE,fade)])
 			"split","land":
 				var white: bool = f.type == "split"
 				if white:
@@ -467,5 +595,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 					var head := p+dir*t+Vector2(0,t*t*size*0.7)
 					Ink.line(c, head,head-dir*0.31,Color("ffb047",fade) if i%2 else col,2.5,true)
 					Ink.circle(c, head,1.5,Color(Color.WHITE,fade))
+	for web in webs:
+		c.draw_texture_rect(WEB,web[0],false,web[1])
 	for light in lights:
 		c.draw_texture_rect(GLOW,light[0],false,light[1])

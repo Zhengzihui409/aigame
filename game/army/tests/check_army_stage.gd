@@ -10,7 +10,7 @@ var viewport := SubViewport.new()
 var stage := Stage.new()
 var failures := 0
 var checks := 0
-var folder := ProjectSettings.globalize_path("res://../build/verify-v09-art")
+var folder := ProjectSettings.globalize_path("res://../build/verify-v10-art")
 
 
 class RenderLog extends Logger:
@@ -386,17 +386,62 @@ func _check_fusions() -> void:
 	c.queue_free()
 
 
+func _raw_png(path: String) -> Image:
+	var img := Image.new()
+	check(img.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) == OK,path)
+	return img
+
+
 func _atlas_edges() -> void:
 	var image := Actors.POSES.get_image()
 	var cell := Vector2i(Actors.CELL*Actors.RES)
+	var min_edge := cell.y
 	for row in Actors.ROWS.size():
+		if row == Actors.SPLIT:
+			image = Actors.POSES_EXT.get_image()
 		for frame in 14:
-			var bounds := image.get_region(Rect2i(cell*Vector2i(frame,row),cell)).get_used_rect()
-			check(bounds.has_area() and bounds.position.x > 0 and bounds.position.y > 0
-				and bounds.end.x < cell.x and bounds.end.y < cell.y,
+			var bounds := image.get_region(Rect2i(cell*Vector2i(frame,row%Actors.SPLIT),cell)).get_used_rect()
+			var edge := mini(mini(bounds.position.x,bounds.position.y),mini(cell.x-bounds.end.x,cell.y-bounds.end.y))
+			if row >= Actors.SPLIT:
+				min_edge = mini(min_edge,edge)
+			if frame == 4:
+				var key: String = Actors.ROWS[row]
+				var inset := Rect2(Vector2(bounds.position)/Actors.RES-Actors.pivot(key),
+					Vector2(bounds.size)/Actors.RES)
+				check(Actors._bounds(key).grow(3).encloses(inset),"whole neutral pose "+key)
+			check(bounds.has_area() and edge >= (2 if row >= Actors.SPLIT else 1),
 				"clear frame border %s %d %s" % [Actors.ROWS[row],frame,bounds])
+	print("POSES_EXT min gutter=",min_edge)
+	check(Actors.ROWS.slice(15) == ["necromancer","wraith","enemy_mage","enemy_wraith"]+U.STAGE_BOSSES,
+		"chapter pose order")
+	for id in U.ENEMIES:
+		check(Actors._row(id,true) in Actors.ROWS,"enemy "+id)
 	check(Actors.ORGANS.get_size() == Vector2(Actors.PARTS.size(),2)*Actors.TILE,"organ atlas")
-	check(Actors.POSES.get_size() == Vector2(cell)*Vector2(14,19),"19 complete pose rows")
+	check(Actors.POSES.get_size() == Vector2(cell)*Vector2(14,15),"15 base rows")
+	check(Actors.POSES_EXT.get_size() == Vector2(cell)*Vector2(14,8) and image.has_mipmaps(),"8 extension rows")
+	check(Citadel.SHEET.get_size() == Vector2(2688,3600),"building grid 4 by 6")
+	var buildings := Citadel.SHEET.get_image()
+	var size := Vector2i(Citadel.CELL)*3
+	for i in 3:
+		var tile := buildings.get_region(Rect2i(Vector2i(i,5)*size,size))
+		var used := tile.get_used_rect()
+		check(used.has_area() and Rect2i(Vector2i.ZERO,size).grow(-2).encloses(used),"furnace gutter")
+	for file in DirAccess.get_files_at("res://army/art"):
+		if file.ends_with(".png"):
+			var png := _raw_png("res://army/art/"+file)
+			print("ATLAS ",file," ",png.get_size())
+			check(not png.is_empty() and maxi(png.get_width(),png.get_height()) <= 4096,file+" texture limit")
+	# Optional reference directory extracted with git archive f4617cb game/army/art.
+	for row in [["poses","poses",0,3240],["poses","poses_ext",3240,864],["buildings","buildings",0,3000]]:
+		var path := folder.path_join("base/game/army/art/%s.png" % row[0])
+		if not FileAccess.file_exists(path):
+			continue
+		var before := _raw_png(path)
+		var after := _raw_png("res://army/art/%s.png" % row[1])
+		var region := Rect2i(0,row[2],before.get_width(),row[3])
+		var identical := before.get_region(region).get_data() == after.get_region(Rect2i(Vector2i.ZERO,region.size)).get_data()
+		check(identical,"legacy RGBA "+row[1])
+		print("LEGACY ",row[1]," ",region," identical=",identical)
 	check(Actors.INSIGNIA.get_size() == Vector2(9,1)*Actors.TILE,"relic and crest atlas")
 	for tex in [Actors.INSIGNIA,Actors.ORGANS]:
 		var pixels: Image = tex.get_image()
@@ -715,7 +760,7 @@ func _measure(tag: String) -> void:
 			samples.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_CANVAS,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 	samples.sort()
 	print("DRAWS ",tag," ",viewport.size.x," units=",stage._state.units.size()," median=",samples[4]," samples=",samples)
-	var limit := 85 if tag.begins_with("dense") else (95 if tag=="reference" else 100)
+	var limit := 86 if tag == "v10-dense-32" else (85 if tag.begins_with("dense") else (95 if tag=="reference" else 100))
 	check(samples[0] > 0 and samples[-1] <= limit,"canvas draw budget "+tag)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -740,7 +785,9 @@ const Citadel = preload("res://army/view/army_citadel.gd")
 
 
 func _paint_buildings(c: Node2D) -> void:
-	c.draw_rect(Rect2(0,0,1842,832),Color("091325"))
+	c.draw_rect(Rect2(0,0,2104,832),Color("091325"))
+	for lv in 3:
+		Citadel.draw_building_icon(c,"furnace",lv+1,Rect2(1842,lv*276,262,276))
 	for i in 21:
 		var row := floori(i/6.0) if i < 18 else i-18
 		var col := i%6 if i < 18 else 6
@@ -771,7 +818,7 @@ func _paint_buildings(c: Node2D) -> void:
 
 func _building_sheet() -> void:
 	stage.hide()
-	viewport.size = Vector2i(1842,832)
+	viewport.size = Vector2i(2104,832)
 	var canvas := Node2D.new()
 	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	viewport.add_child(canvas)
@@ -959,6 +1006,246 @@ func _citadel() -> void:
 	stage.set_overlay({})
 
 
+func _chapter_board(c: Control) -> void:
+	c.draw_rect(Rect2(0,0,2000,900),Color("080d19"))
+	var colors := ["ff634b","adff68","8db5db","86ffd3","ff3856","70efd8","65ebf9","ff6754","df5365"]
+	var ids := U.BOSSES+Actors.ROWS.slice(15,19)
+	for i in ids.size():
+		var box := Rect2(12+i*395,12,394,456) if i < 5 else Rect2(12+(i-5)*494,476,493,408)
+		var tint := Color(colors[i])
+		_niche(c,box,tint)
+		var face := box.grow_individual(-14,-37,-14,-44)
+		Actors.draw_portrait(c,ids[i],[],face)
+		var center := box.get_center()
+		var y := box.end.y-28
+		c.draw_colored_polygon([Vector2(center.x-5,y),Vector2(center.x,y-6),
+			Vector2(center.x+5,y),Vector2(center.x,y+6)],tint)
+
+
+func _chapter_portraits() -> void:
+	stage.hide()
+	viewport.size = Vector2i(2000,900)
+	var c := Control.new()
+	viewport.add_child(c)
+	c.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	c.draw.connect(_chapter_board.bind(c))
+	var frame := await _frame()
+	check(frame.save_png(folder.path_join("v10-bosses-portraits.png")) == OK,"chapter portraits")
+	c.queue_free()
+	await _check_icons()
+	stage.show()
+
+
+func _check_icons() -> void:
+	# Transparent margins expose any spill, including a mirrored pivot error.
+	var cell := Vector2i(144,144)
+	viewport.size = cell*Vector2i(11,4)
+	viewport.transparent_bg = true
+	var c := Control.new()
+	c.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	viewport.add_child(c)
+	for size in [Vector2i(108,60),Vector2i(60,108),Vector2i(84,84)]:
+		var rect := Rect2i((cell-size)/2,size)
+		c.draw.connect(_icon_grid.bind(c,cell,rect),CONNECT_ONE_SHOT)
+		c.queue_redraw()
+		var frame := await _frame()
+		for i in 44:
+			var tile := Rect2i(Vector2i(i%11,floori(i/11.0))*cell,cell)
+			var used := frame.get_region(tile).get_used_rect()
+			check(used.has_area() and rect.encloses(used),"icon %d %s inside %s" % [i,used,rect])
+		c.draw.connect(_icon_grid.bind(c,cell,rect,true),CONNECT_ONE_SHOT)
+		c.queue_redraw()
+		var enemies := await _frame()
+		for id in U.STAGE_BOSSES:
+			var i := Actors.ROWS.find(id)
+			var tile := Rect2i(Vector2i(i%11,floori(i/11.0))*cell,cell)
+			check(frame.get_region(tile).get_data() == enemies.get_region(tile).get_data(),"left-facing "+id)
+	c.queue_free()
+	viewport.transparent_bg = false
+
+
+func _icon_grid(c: Control, cell: Vector2i, rect: Rect2i, enemy := false) -> void:
+	for i in Actors.ROWS.size()+Citadel.KINDS.size()*3:
+		var box := Rect2(rect)
+		box.position += Vector2(Vector2i(i%11,floori(i/11.0))*cell)
+		var j := i-Actors.ROWS.size()
+		if j < 0:
+			Actors.draw_portrait(c,Actors.ROWS[i],[],box,enemy)
+		else:
+			Citadel.draw_building_icon(c,Citadel.KINDS[floori(j/3.0)],j%3+1,box)
+
+
+func _chapter_battle(node: String, wave: int) -> Battle:
+	var b := Battle.new(Forge.City.initial_state("default","warden",true),
+		Waves.chapter_wave("fog_valley",node,wave,1214))
+	b.d.tick = 200
+	for slot in b.d.city.barracks:
+		slot.next_tick = C.WINDOW
+	for row in b.d.wave.plan:
+		if row.due_tick <= b.d.tick+50:
+			row.actual_tick = row.due_tick
+	return b
+
+
+func _furnaces(b: Battle) -> void:
+	b.d.city.gold = 250
+	b.d.city.mana = 0
+	b.d.city.blueprints.append("furnace")
+	for i in 3:
+		check(b.confirm_build(i,"furnace").ok,"build furnace")
+		for j in i:
+			check(b.confirm_upgrade("plot_%d" % i).ok,"upgrade furnace")
+	check(b.d.city.furnace_mana == 6,"all three grades")
+
+
+func _chapter_city(render: bool) -> void:
+	var b := _chapter_battle("n2a",3)
+	_furnaces(b)
+	stage.bind_battle(b)
+	stage.set_camera_x(stage.min_camera_x())
+	stage.set_overlay({"selected_city_id":"plot_1"})
+	stage.tick_visual(0.36,false)
+	_check_slots(b.d.city)
+	if render:
+		var first := await _frame()
+		_save("v10-furnace-city",first)
+		stage.tick_visual(0.34,false)
+		var next := await _frame()
+		var crop := Rect2i(stage.city_slot_screen_rect("plot_1"))
+		check(first.get_region(crop).get_data() != next.get_region(crop).get_data(),"animated furnace")
+	stage.set_camera_x(0)
+	stage.set_overlay({})
+
+
+func _effects(tag: String) -> Array:
+	return stage._fx.pool.filter(func(f): return f.end > stage._fx.clock and f.type == tag)
+
+
+# Isolated pressure fixture. The four branch encounters never coincide in the
+# campaign. Spawn the roster here and let Battle.step produce all combat events.
+func _chapter_combat(render: bool, dense: bool) -> void:
+	var b := _chapter_battle("n2b",3)
+	_furnaces(b)
+	var alpha := _place(b,"boss_alpha_wolf",0,429,-4)
+	var brood := _place(b,"boss_broodmother",0,628,9)
+	var iron := _place(b,"boss_iron_colossus",1,423,5)
+	var lich := _place(b,"boss_crypt_lich",1,624,-12)
+	for u in [alpha,brood,lich]:
+		u.call_tick = b.d.tick
+		u.slam_tick = b.d.tick+6
+	iron.slam_tick = b.d.tick
+	iron.hp -= 100
+	_place(b,"armored",1,535,12).hp -= 70
+	_place(b,"enemy_mage",0,528,-16)
+	for lane in 2:
+		for j in (7 if dense else 4):
+			var kind: String = ["iron_guard","wraith","necromancer","bat","archer","spider","skeleton"][j]
+			var ally := _place(b,kind,lane,364-j*(42 if dense else 59),(j%2-0.5)*22,"thorn_shell" if j == 0 else "")
+			ally.hp -= 10
+	# The wounded lower wraith falls to the hammer. Keep marrow split out
+	# of this count so one casualty produces exactly one return.
+	_place(b,"brute",1,256 if dense else 157,-12)
+	if dense:
+		var king := _place(b,"boss_monarch",0,751,7)
+		king.hp = floori(king.hp*0.5)
+		king.slam_tick = b.d.tick+9
+		king.warned_radius = C.SLAM_RADIUS
+		_place(b,"enemy_wraith",1,745,9)
+	b._update_lines()
+	stage.bind_battle(b)
+	check(stage._fx.warnings.size() == (2 if dense else 1) and stage._fx.warnings.has(iron.uid),
+		"only slam bosses telegraph")
+	check(stage._fx.warnings[iron.uid].duration == C.COLOSSUS_WARNING,"colossus countdown 24 ticks")
+	var events := b.step()
+	stage.consume_events(events)
+	check(_effects("boss_slam").size() == 1 and _effects("boss_slam")[0].q.x == 125,"colossus strike")
+	check(_effects("boss_summon").size() == (4 if dense else 3),"one ritual per caster")
+	check(_effects("summon_link").size() == (10 if dense else 6),"link every guard")
+	for link in _effects("summon_link"):
+		var guard: Dictionary = stage._fx.last_seen[link.seed_id]
+		check(guard.parent_uid == link.source and guard.is_summoned_minion,"arc to guard UID")
+	check(_effects("siphon_heal").size() >= 2,"lich mass heal")
+	print("COMBAT ",b.d.units.size()," active, effects=",stage._fx.pool.filter(func(f): return f.end > 0).size())
+	check(_effects("furnace_distill").size() == 1 and b.d.furnace_mana_gained == 6,"single aggregate return")
+	check(_effects("furnace_distill")[0].q == Citadel.PLOTS[0],"soul returns to a real furnace")
+	check(stage._fx.warnings.size() == int(dense),"no false warnings")
+	var before := b.state_hash()
+	stage.tick_visual(0.18,false)
+	var tag := "v10-dense-32" if dense else "v10-stage-bosses-combat"
+	if dense:
+		check(b.d.units.size() == 32 and _effects("boss_enrage").size() == 1,"32 with all five bosses")
+		check(stage._fx.warnings.values()[0].radius == 125,"existing warning cannot grow on enrage")
+	if render:
+		_save(tag,await _frame())
+		await _measure(tag)
+	stage.tick_visual(1.3,false)
+	check(_effects("furnace_distill").is_empty() and _effects("boss_enrage").is_empty(),"end transient FX")
+	check(before == b.state_hash(),"chapter effects never touch simulation")
+
+
+func _chapter_monarch(render: bool) -> void:
+	var b := _chapter_battle("n3",2)
+	var king := _place(b,"boss_monarch",1,536,0)
+	king.hp = floori(king.hp*0.5)
+	king.slam_tick = b.d.tick+C.SLAM_WARNING+1
+	for lane in 2:
+		_place(b,"iron_guard",lane,448,3)
+		_place(b,"skeleton",lane,362,-11)
+		_place(b,"necromancer",lane,281,8)
+		_place(b,"enemy_wraith",lane,706,7)
+	b._update_lines()
+	stage.bind_battle(b)
+	stage.consume_events(b.step())
+	check(king.enraged and _effects("boss_enrage").size() == 1 and _effects("summon_link").size() == 4,
+		"enrage and both lanes")
+	for link in _effects("summon_link"):
+		check(link.p.y == king.y,"cross-lane ritual begins at caster")
+	for i in 9:
+		stage.consume_events(b.step())
+		stage.tick_visual(C.STEP,false)
+	var warning: Dictionary = stage._fx.warnings[king.uid]
+	check(warning.radius == 145 and warning.radius == king.warned_radius and warning.duration == 20,
+		"enlarged locked radius")
+	if render:
+		var frame := await _frame()
+		_save("v10-monarch-enrage",frame)
+		stage.tick_visual(0.99,true)
+		var frozen := await _frame()
+		check(frame.get_data() == frozen.get_data(),"freeze enrage and telegraph")
+	stage.bind_battle(b)
+	check(stage._fx.warnings[king.uid].radius == 145 and _effects("boss_enrage").is_empty(),
+		"rebuild warning without replaying enrage")
+	for i in C.SLAM_WARNING:
+		if b.d.tick > warning.due_tick or not b.d.result.is_empty():
+			break
+		stage.consume_events(b.step())
+	var impacts := _effects("boss_slam")
+	check(impacts.size() == 1 and impacts[0].q.x == 145 and impacts[0].p == Vector2(warning.x,warning.y),
+		"telegraph locks impact center and radius")
+
+
+func _chapter_hold(render: bool) -> void:
+	var b := _chapter_battle("n2b",2)
+	check(b.d.wave.camp_invulnerable and b.d.wave.time_limit_ticks == 55*C.TICK_HZ,"night hold")
+	for lane in 2:
+		_place(b,"iron_guard",lane,332,-3)
+		_place(b,"wraith",lane,248,12)
+		_place(b,"armored",lane,410,-3)
+		_place(b,"enemy_wraith",lane,548,9)
+		_place(b,"bone_guard",lane,629,-8)
+	b._update_lines()
+	stage.bind_battle(b)
+	stage.tick_visual(0.47,false)
+	if render:
+		var frame := await _frame()
+		_save("v10-hold-barrier",frame)
+		b.d.wave.camp_invulnerable = false
+		stage.sync_state()
+		var unshielded := await _frame()
+		var camp := Rect2i(viewport.size.x-210,117,202,345)
+		check(frame.get_region(camp).get_data() != unshielded.get_region(camp).get_data(),"hold barrier only")
+
+
 func _run() -> void:
 	# The dummy renderer cannot read pixels or measure draw calls. Run the actual
 	# projection, picking and simulation-isolation checks on both drivers.
@@ -980,6 +1267,7 @@ func _run() -> void:
 		await _portraits()
 		await _boards()
 		_atlas_edges()
+		await _chapter_portraits()
 	check(not stage._font.allow_system_fallback,"bundled font only")
 	for code in "封锁中即时灵·× +0123456789.s".to_utf32_buffer().to_int32_array():
 		check(stage._font.has_char(code),"stage glyph U+%04X" % code)
@@ -990,6 +1278,11 @@ func _run() -> void:
 		print("WINDOW ",root.size," stage=",viewport.size," driver=",DisplayServer.get_name())
 		check(root.size == viewport.size,"window size")
 		stage.set_viewport_size(viewport.size)
+		await _chapter_city(renders)
+		await _chapter_combat(renders,false)
+		await _chapter_monarch(renders)
+		await _chapter_hold(renders)
+		await _chapter_combat(renders,true)
 		if renders and width == 1600:
 			await _reviews()
 		await _new_combat(renders)

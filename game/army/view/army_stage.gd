@@ -265,7 +265,7 @@ func _formation() -> void:
 					var delta := (q-trial).abs()
 					if delta.y > 90 or delta.x > 70:
 						continue
-					var heavy: bool = other.kind in ["brute","enemy_brute","boss_monarch"] or u.kind in ["brute","enemy_brute"]
+					var heavy: bool = other.is_boss or other.kind in ["brute","enemy_brute"] or u.kind in ["brute","enemy_brute"]
 					var gap := 68.0 if heavy else 54.0
 					cost += maxf(0,gap-delta.x-delta.y*0.52)
 					cost += maxf(0,30-delta.length())*3
@@ -624,7 +624,8 @@ func _camp() -> void:
 	var p := _map(Vector2(C.CAMP_X,350))+_fx.shake("camp")+Vector2(16,83)
 	_glow(c,p,Vector2(330,93),Color("110e23"))
 	var broken: bool = _state.camp_hp <= 0
-	if _overlay.get("show_world_bars",true):
+	var protected_camp: bool = _state.wave.get("camp_invulnerable",false)
+	if _overlay.get("show_world_bars",true) and not protected_camp:
 		_meter(Vector2(p.x+3,121),142,float(_state.camp_hp)/_state.wave.camp_hp,RED)
 	if not broken and _state.wave.wave_type == "timed_siege":
 		_fortress(p,float(_state.camp_hp)/_state.wave.camp_hp)
@@ -666,6 +667,54 @@ func _camp() -> void:
 		var f := fposmod(i/18.0+_fx.clock*0.32,1)
 		var a := p+Vector2(sin(i*13.5+f*3)*59,-35-193*f)
 		Ink.line(c, a,a+Vector2(2,-6),Color(RED,1-f),2,true)
+	if protected_camp:
+		_barrier(p)
+
+
+func _barrier(base: Vector2) -> void:
+	var c := _field
+	var time := _fx.clock
+	var center := base-Vector2(3,80)
+	var radius := Vector2(120,174)
+	var cold := Color("86e5ff")
+	var pulse := 0.6+0.14*cos(time*3)
+	var last := center+Vector2(radius.x,0)
+	# A shaded dome with a bright rim, built as a fan of untextured quads.
+	for i in range(1,73):
+		var v := Vector2.from_angle(i*TAU/72)
+		var q := center+v*radius
+		var shade := Color("8241e4",0.41+0.12*v.y)
+		c.draw_primitive([center,last,q,center],[Color("2010446a"),shade,shade,Color("2010446a")],[])
+		Ink.line(c,last,q,Color("9664ff",pulse),9,true)
+		Ink.line(c,last,q,Color(cold,0.92),2.4,true)
+		last = q
+	for row in range(-3,4):
+		for col in range(-3,4):
+			var offset := Vector2(col*33,row*38+absf(col%2)*19)
+			var d := (offset/radius).length()
+			if d > 0.80:
+				continue
+			var alpha := 0.11+0.13*d+0.07*sin(time*2+row-col)
+			Ink.arc(c,center+offset,22,0,TAU,7,Color(cold,alpha),1.3,true)
+	var ring := base+Vector2(0,9)
+	var width := Vector2(121,33)
+	for i in 24:
+		var angle := i*TAU/24+time*0.28
+		var v := Vector2.from_angle(angle)
+		var q := ring+v*width
+		var end := ring+Vector2.from_angle(angle+TAU/24)*width
+		Ink.line(c,q,end,Color("ba93ff"),2.2,true)
+		Ink.polyline(c,[q+Vector2(-3,-8),q+Vector2(0,-16),q+Vector2(3,-8)],cold,1.6,true)
+		Ink.line(c,q-Vector2(0,4),q-Vector2(0,10),Color.WHITE,1.6,true)
+	# A padlock takes the place of the damageable camp's health meter.
+	var lock := center-Vector2(0,170)
+	Ink.circle(c,lock,22,INK)
+	Ink.arc(c,lock,22,0,TAU,42,cold,2,true)
+	Ink.arc(c,lock-Vector2(0,4),7,PI,TAU,18,cold,3,true)
+	c.draw_primitive([lock+Vector2(-10,-4),lock+Vector2(10,-4),lock+Vector2(10,10),
+		lock+Vector2(-10,10)],[cold],[])
+	Ink.circle(c,lock+Vector2(0,2),2.4,INK)
+	Ink.line(c,lock+Vector2(0,3),lock+Vector2(0,7),INK,2,true)
 
 
 func _damage(p: Vector2, health: float, scale: float) -> void:

@@ -6,7 +6,7 @@ const Actors = preload("res://army/view/army_actors.gd")
 const Ink = preload("res://army/view/army_ink.gd")
 const SHEET = preload("res://army/art/buildings.png")
 const FLAME = preload("res://art/ember.svg")
-const KINDS := ["hall","workshop","barrack","mine","altar","morgue"]
+const KINDS := ["hall","workshop","barrack","mine","altar","morgue","furnace"]
 const FIXED := {"hall":Vector2(-565,225),"workshop":Vector2(-550,445),
 	"barrack_0":Vector2(-185,240),"barrack_1":Vector2(-185,455)}
 const PLOTS := [Vector2(-385,195),Vector2(-370,345),Vector2(-385,495)]
@@ -59,6 +59,7 @@ static func footprint(kind: String) -> Rect2:
 	match kind:
 		"hall": return Rect2(-82,-111,164,174)
 		"workshop": return Rect2(-77,-76,154,134)
+		"furnace": return Rect2(-76,-92,152,148)
 		"": return Rect2(-69,-39,138,78)
 		_: return Rect2(-76,-80,152,148)
 
@@ -67,9 +68,24 @@ static func _src(index: int) -> Vector2:
 	return Vector2(index%4,floori(index/4.0))*CELL
 
 
+static func _facade_region(kind: String, level: int) -> Rect2:
+	var index := 18
+	if kind in KINDS:
+		# Tiles 18 and 19 are reserved for the plot and animated props.
+		index = (20 if kind == "furnace" else KINDS.find(kind)*3)+clampi(level,1,3)-1
+	return Rect2(_src(index)*3,CELL*3)
+
+
 static func facade(c: CanvasItem, p: Vector2, kind: String, level: int) -> void:
-	var index := 18 if kind.is_empty() else KINDS.find(kind)*3+level-1
-	c.draw_texture_rect_region(SHEET,Rect2(p-PIVOT,CELL),Rect2(_src(index)*3,CELL*3))
+	c.draw_texture_rect_region(SHEET,Rect2(p-PIVOT,CELL),_facade_region(kind,level))
+
+
+static func draw_building_icon(canvas: CanvasItem, kind: String, level: int, rect: Rect2) -> void:
+	if kind not in KINDS or not rect.has_area():
+		return
+	var scale := minf(rect.size.x/CELL.x,rect.size.y/CELL.y)
+	canvas.draw_texture_rect_region(SHEET,Rect2(rect.get_center()-CELL*scale/2,CELL*scale),
+		_facade_region(kind,level))
 
 
 static func _piece(c: CanvasItem, center: Vector2, box: Rect2) -> void:
@@ -223,6 +239,8 @@ static func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictio
 							flames.append([p+Vector2(41*side,-22),18,time+side])
 			"mine":
 				_piece(c,p+Vector2(40*sin(time*1.65),-3),Rect2(-27,-32,54,39))
+			"furnace":
+				animated.append([kind,p,level])
 			"altar":
 				_piece(c,p+Vector2(0,-64+4*sin(time*2)),Rect2(-35,-106,70,70))
 				animated.append([kind,p])
@@ -248,6 +266,20 @@ static func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictio
 				for i in 3:
 					var q := p+Vector2(0,-63)+Vector2.from_angle(time+i*TAU/3)*27
 					Ink.circle(c,q,2.1,Color.WHITE)
+			"furnace":
+				var lv: int = item[2]
+				var pulse := sin(time*5+lv)
+				for side in [-1,1]:
+					var center := p+Vector2(side*9,-28+3*pulse)
+					var tint := ICE if side < 0 else Color("ff9c32")
+					c.draw_texture_rect(Actors.HALO,Rect2(center-Vector2(22,33),Vector2(44,66)),
+						false,Color(tint,0.39+0.19*sin(time*7+side)))
+				for j in 5*lv:
+					var x := (j%lv-(lv-1)*0.5)*30
+					var t := fposmod(time*0.62+j*0.37,1)
+					var spark := p+Vector2(x+5*sin(j+5*t),-87-10*lv-33*t)
+					var tint := ICE if (j%lv)%2 == 0 else GOLD
+					Ink.line(c,spark,spark+Vector2(1,5),Color(tint,1-t),2,true)
 			"altar":
 				_ring(c,p+Vector2(0,-25),39+5*sin(time*2),Color(ICE,0.78),time*0.52)
 			"":
