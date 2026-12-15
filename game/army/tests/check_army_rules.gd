@@ -359,7 +359,107 @@ func _save() -> void:
 			DirAccess.remove_absolute(path + suffix)
 
 
+func _organs() -> void:
+	var b := quiet()
+	var card := U.card("test", "iron_guard")
+	card.grafts = {"thorn_shell":"a", "venom_sac":"b", "leech_fang":"c", "bat_wing":"d",
+		"giant_heart":"e"}
+	var resolved := U.resolve_card(card)
+	var raw := U.stats("iron_guard")
+	check(resolved.speed == raw.speed * 1.25 and resolved.hp == 343 and
+		resolved.stable_ticks == raw.stable_ticks + 160, "wing and heart")
+	var archer := U.resolve_card(U.card("a","archer"))
+	check(archer.cooldown == 20 and archer.reach == 190 and archer.stable_ticks > 0, "keen eye")
+	var u := b._spawn(resolved, 0, 300, false, 0)
+	u.current_max_hp = 100
+	u.hp = 98
+	var v := b._spawn(U.stats("armored"), 0, 300, true, 0)
+	v.organs = ["thorn_shell"]
+	var events := b.step()
+	check(count(events,"thorn_reflect") == 2 and count(events,"leech_heal") == 1 and
+		u.hp == 100 - 15 - 6 and v.hp == 185 - 24 - 4, "plate, nonrecursive thorns and leech cap")
+	check(b.d.report.organ_amounts.leech_fang == 2 and b.d.report.organ_amounts.iron_plate == 5,
+		"effective healing and mitigation")
+	v.ready_tick = 200
+	u.ready_tick = 10
+	advance(b, 10)
+	u.ready_tick = 200
+	advance(b, 9)
+	check(count(b.step(), "poison_tick") == 1 and v.poison_until == 70, "refresh preserves cadence")
+	advance(b, 60)
+	check(b.battle_summary().organ_triggers.venom_sac == 3 and v.hp == 185 - 48 - 4 - 21,
+		"poison expires after three ticks")
+	b = quiet()
+	u = b._spawn(resolved, 0, 300, false, 0)
+	b._spawn(U.stats("archer"), 0, 390, true, 0)
+	check(count(b.step(), "thorn_reflect") == 0, "ranged immune to thorns")
+
+
+func _objectives() -> void:
+	for outcome in [B.DEFEAT_TIMEOUT, B.VICTORY_SIEGE, B.DEFEAT]:
+		var b := B.new(F.initial_state(), B.Waves.fog_wave(4))
+		b.d.wave.plan.clear()
+		b.d.city.barracks.clear()
+		b.d.tick = 1498
+		b.step()
+		check(b.d.result == "", "clearing siege enemies insufficient")
+		if outcome != B.DEFEAT_TIMEOUT:
+			b.d.lanes[0].post_hp = 0
+			b.d.camp_hp = 1
+			b._produce("s1", 0, C.CAMP_X, "active")
+		if outcome == B.DEFEAT:
+			b.d.city.gate_hp = 1
+			b._batch(U.stats("wolf"), 1, C.GATE_X, "enemy", 1)
+		b.step()
+		check(b.d.result == outcome and b.d.tick == 1500, "deadline priority " + outcome)
+		if outcome != B.VICTORY_SIEGE:
+			check(b.d.report.recycle.is_empty(), "no defeat recycle")
+	var hunt := B.new(F.initial_state(), B.Waves.fog_wave(5))
+	hunt.d.city.barracks.clear()
+	hunt.d.camp_hp = 0
+	hunt.d.lanes[0].post_hp = 0
+	hunt._suppress(0)
+	advance(hunt, 240)
+	check(hunt.d.result == "", "broken buildings do not skip monarch")
+	hunt.step()
+	var boss: Dictionary = hunt.d.units.back()
+	check(boss.is_boss and boss.kind == "boss_monarch", "monarch punctual")
+	hunt.d.units = [boss]
+	boss.speed = 0
+	boss.ready_tick = 999
+	hunt._produce("s1", 0, boss.x, "auto")
+	for u in hunt.d.units:
+		u.ready_tick = 999
+	advance(hunt, 79)
+	check(count(hunt.step(), "boss_warning") == 1, "one second warning")
+	advance(hunt, 19)
+	check(count(hunt.step(), "boss_slam") == 1 and hunt.d.units[1].hp == 81 and
+		hunt.d.units[2].hp == 81, "slam area")
+	boss.hp = 0
+	hunt.step()
+	check(hunt.d.result == B.VICTORY_BOSS, "monarch dead")
+	var b := quiet()
+	b._produce("s1", 0, 400, "auto")
+	b.issue_transfer(0,"half")
+	b.d.units[1].engaged = true
+	var p := b.preview_transfer(0,"all")
+	check(not p.ok and p.lane_total == 2 and p.eligible_count == 0 and p.blocked_count == 2,
+		"engaged and in transit")
+	b.d.units[1].engaged = false
+	p = b.preview_transfer(0,"all")
+	check(p.ok and p.eligible_count == 1 and p.blocked_count == 1, "eligible denominator")
+	b._batch(U.stats("wolf"), 0, C.GATE_X, "enemy", 1)
+	b._batch(U.stats("armored"), 1, C.GATE_X, "enemy", 1)
+	b.d.city.gate_hp = 19
+	b.step()
+	var r := b.battle_summary()
+	check(r.first_gate_hit_tick == 0 and r.gate_damage_by_lane == [13,6] and
+		r.gate_damage_by_kind == {"wolf":13,"armored":6}, "gate ledger excludes overkill")
+
+
 func _initialize() -> void:
+	_organs()
+	_objectives()
 	var b := B.new()
 	b.set_lane_command(1, B.HOLD)
 	var damage := 0
@@ -370,7 +470,7 @@ func _initialize() -> void:
 				damage += event.amount
 		if b.d.result != "":
 			break
-	check(b.d.result == B.VICTORY_BREACH and damage == 208 and
+	check(b.d.result == B.VICTORY_BREACH and damage == 0 and
 		b.d.city.gate_hp == C.GATE_HP - damage, "split no rescue gate ledger")
 	_forge()
 	_summons()

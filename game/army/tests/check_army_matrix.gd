@@ -75,7 +75,7 @@ func run(formation: String, rescue: String, path: String) -> Dictionary:
 	if path == "attack":
 		check(r.result == B.VICTORY_BREACH and r.tick < C.WINDOW and r.cancelled_enemies > 0,
 			"breach before window " + formation + rescue)
-	elif (formation == "split" and rescue != "none") or (formation == "web" and rescue == "mana"):
+	elif formation == "split" or rescue == "mana":
 		check(r.result == B.VICTORY_DEFEND and r.kills == r.plan_total and r.tick >= C.WINDOW,
 			"defend full wave " + formation + rescue)
 	else:
@@ -93,8 +93,8 @@ func _initialize() -> void:
 				rows[path][formation][rescue] = run(formation, rescue, path)
 	var attack: Dictionary = rows.attack
 	var split: Dictionary = attack.split
-	check(split.none.gate_hp >= 500 and split.none.gate_hp <= 700 and
-		split.none.wolf_gate == C.GATE_HP - split.none.gate_hp, "split takes visible wolf damage")
+	check(split.none.gate_hp == C.GATE_HP and split.none.wolves == 8 and
+		split.none.wolf_gate == C.GATE_HP - split.none.gate_hp, "split intercepts both wolf packs")
 	check(split.bridge.gate_hp == C.GATE_HP and split.bridge.arrived == 4 and
 		split.bridge.tick > split.none.tick and split.bridge.mana_spent == 0, "free rescue costs time")
 	check(split.mana.gate_hp == C.GATE_HP and split.mana.tick == split.none.tick and
@@ -104,8 +104,8 @@ func _initialize() -> void:
 		attack.web.none.front > attack.bone.none.front + 50, "three distinct fronts")
 	check(attack.web.bridge.gate_hp > attack.web.none.gate_hp + 200 and
 		attack.web.bridge.wolves >= 5 and attack.web.none.roots > 0, "web intercepts after crossing")
-	check(attack.bone.bridge.arrived == 1 and attack.bone.bridge.gate_hp < attack.bone.none.gate_hp and
-		attack.bone.none.children > 0, "splitting alone cannot cover the vacant lane")
+	check(attack.bone.bridge.arrived == 2 and attack.bone.bridge.gate_hp > attack.bone.none.gate_hp and
+		attack.bone.none.children > 0, "bone rescue reduces damage")
 	for key in ["web", "bone"]:
 		var a: Dictionary = attack[key]
 		check(a.none.gate_hp < C.GATE_HP / 2.0 and a.none.wolf_gate > 200, "exposed gate " + key)

@@ -4,13 +4,11 @@ const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 
+const City = preload("res://army/sim/army_city.gd")
+
 
 static func initial_state() -> Dictionary:
-	return {"phase": "prep", "next_id": 3, "mana": C.START_MANA, "mana_cap": C.MANA_CAP,
-		"gold": 0, "gate_hp": C.GATE_HP, "materials": {},
-		"cards": {"s1": Units.card("s1", "skeleton"), "p2": Units.card("p2", "spider")},
-		"barracks": [{"card_id": "s1", "lane": 0, "next_tick": 0},
-			{"card_id": "p2", "lane": 1, "next_tick": 0}]}
+	return City.initial_state()
 
 
 static func slot_of(state: Dictionary, id: String) -> int:
@@ -101,7 +99,7 @@ static func preview_detach(state: Dictionary, id: String, organ: String) -> Dict
 	if state.phase != "prep" or not state.cards.has(id):
 		return _reject("仅可整备已有卡")
 	var product: Dictionary = state.cards[id].duplicate(true)
-	if not product.grafts.has(organ):
+	if organ == Units.DEFS[product.kind].native or not product.grafts.has(organ):
 		return _reject("只能拆卸移植器官")
 	if state.mana < C.REMOVE_COST:
 		return _reject("灵力不足")

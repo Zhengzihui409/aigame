@@ -1,5 +1,5 @@
 extends RefCounted
-## 雾谷首场试算。所有时间以模拟步计，位置以逻辑像素计。
+## 雾谷五波试算。所有时间以模拟步计，位置以逻辑像素计。
 const TICK_HZ := 20 # 步/秒
 const STEP := 1.0 / TICK_HZ # 秒/步
 const WINDOW := 60 * TICK_HZ # 步，生产窗右开
@@ -50,12 +50,71 @@ const SPLIT_COUNT := 2 # 只/次
 # 射程（像素）、稳定时间（秒）、每秒衰败（初始生命比例，0 表示无衰败）。
 const STATS := {
 	"skeleton": [125, 25, 18, 48.0, MELEE, 30, 0.10],
-	# 每秒伤害 50.6 → 47.7。脆弱的后排需要保护，白骨蜘蛛近身战死可裂生拦截。
-	"spider": [13, 31, 13, 44.0, 155.0, 34, 0.10],
+	"spider": [42, 31, 13, 44.0, 155.0, 34, 0.10],
 	"bone_thrall": [34, 12, 18, 55.0, MELEE, 9, 0.25],
 	"bone_guard": [65, 10, 22, 28.0, MELEE, 0, 0.0],
 	"armored": [185, 20, 25, 25.0, MELEE, 0, 0.0],
 	"archer": [60, 15, 23, 32.0, 145.0, 0, 0.0],
-	# 单蛛五击，缩短接敌时间，同时把攻门间隔放宽到 1 秒。分驻不救援损失 208 点。
-	"wolf": [125, 13, 20, 160.0, MELEE, 0, 0.0],
+	"wolf": [68, 13, 20, 112.0, MELEE, 0, 0.0],
+	"bat": [46, 16, 14, 98.0, MELEE, 26, 0.10],
+	"iron_guard": [245, 24, 23, 38.0, MELEE, 34, 0.10],
+	"brute": [260, 62, 32, 33.0, MELEE, 32, 0.10],
+	"enemy_spider": [72, 16, 20, 40.0, 145.0, 0, 0.0],
+	"enemy_brute": [320, 35, 32, 27.0, MELEE, 0, 0.0],
+	"boss_monarch": [1850, 68, 28, 35.0, MELEE, 0, 0.0],
 }
+# 共用敌我编号的兵种仅我方有稳定期（秒）和每秒衰败率。
+const FRIENDLY_DECAY := {"wolf": [28, 0.10], "archer": [32, 0.10]}
+const PLATE_REDUCTION := 0.25 # 减伤比例
+const EYE_RATE := 1.15 # 攻频倍率
+const EYE_RANGE := 45.0 # 像素
+const HEART_HP := 1.40 # 生命倍率
+const HEART_STABLE := 8 * TICK_HZ # 步
+const POISON_TICKS := 3 * TICK_HZ # 步
+const POISON_DAMAGE := 7 # 点/秒
+const LEECH := 0.30 # 回复比例
+const REFLECT := 0.25 # 反伤比例
+const SLAM_PERIOD := 5 * TICK_HZ # 步
+const SLAM_WARNING := TICK_HZ # 步
+const SLAM_RADIUS := 125.0 # 像素
+const SLAM_DAMAGE := 44 # 点/只
+
+const START_GOLD := 20 # 金
+const PLOTS := 3 # 块
+const PRICES := { # 各级购置或升至该级费用（金）
+	"hall": [0, 20, 32], "workshop": [0], "mine": [12, 16, 24],
+	"altar": [12, 15, 22], "barrack": [20, 14, 22], "morgue": [8, 12, 18],
+}
+const HALL_INCOME := [16, 24, 34] # 金/波
+const MINE_INCOME := [8, 15, 24] # 金/波
+const ALTAR_CAP := [10, 20, 30] # 灵力点
+const ALTAR_REGEN := [20, 40, 65] # 自然回复速度增幅百分数
+const BARRACK_RATE := [100, 88, 78] # 出兵间隔百分数
+const MORGUE_SIZE := [1, 2, 3] # 具
+const REPAIR_HP := 100 # 点/次
+const REPAIR_PRICE := 6 # 金/次，按实际修复比例向上取整
+const EXTRACT := 8 # 灵力/件
+const REVIVE := 18 # 灵力/张
+const ABANDON := 4 # 金/具
+const REMAINS_MAX := 2 # 具/波
+const CHOICES := 3 # 张/波
+const DEFAULT_SEED := 1214
+const SIEGE_LIMIT := 75 * TICK_HZ # 步
+const CAMP_HEALTH := [850, 950, CAMP_HP, 1400, 1200] # 点/波
+# 秒、路号、兵种、只数。同路计划严格递增。末波首领固定不受压制。
+const PLANS := [
+	[[0,0,"bone_guard",3], [0,1,"bone_guard",3], [8,1,"archer",2], [12,0,"armored",2],
+	[20,1,"bone_guard",3], [26,0,"archer",3], [35,1,"wolf",3], [43,0,"armored",2], [55,1,"bone_guard",4]],
+	[[0,0,"wolf",3], [0,1,"armored",2], [3,1,"archer",3], [8,0,"enemy_spider",2],
+	[15,0,"wolf",4], [18,1,"bone_guard",4], [25,0,"enemy_spider",3], [30,1,"armored",2],
+	[38,0,"wolf",4], [47,1,"archer",3], [56,0,"enemy_spider",3]],
+	[[0,0,"bone_guard",4], [0,1,"bone_guard",1], [6,0,"bone_guard",3], [11,0,"armored",2],
+	[18,0,"armored",1], [21,0,"archer",3], [26,0,"archer",2], [30,0,"bone_guard",4],
+	[32,1,"wolf",5], [36,1,"wolf",3], [43,1,"armored",2], [52,0,"bone_guard",2], [58,1,"wolf",3]],
+	[[0,0,"armored",3], [0,1,"bone_guard",5], [5,1,"enemy_spider",2], [10,0,"archer",4],
+	[17,1,"enemy_brute",1], [23,0,"enemy_brute",1], [30,1,"wolf",5], [40,0,"armored",3],
+	[48,1,"archer",3], [54,0,"enemy_brute",2], [62,1,"wolf",5]],
+	[[0,0,"armored",2], [0,1,"armored",3], [6,1,"archer",3], [12,0,"boss_monarch",1],
+	[16,1,"wolf",5], [20,0,"enemy_spider",2], [27,1,"armored",3], [36,0,"enemy_brute",2],
+	[42,1,"archer",4], [54,1,"wolf",6]],
+]

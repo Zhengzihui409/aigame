@@ -268,7 +268,7 @@ func exercise() -> void:
 	await click("start")
 	await advance(55)
 	check(u.phase == Main.RESULT and u.view.result == B.VICTORY_BREACH, "breach")
-	check(u.view.summary.gate_hp == 592, "untouched split formation takes wolf damage")
+	check(u.view.summary.gate_hp == C.GATE_HP, "split formation keeps wolves off the gate")
 	check(u.view.summary.recycle.has("received"), "receipt")
 	if u.stage:
 		var digest_after := u.battle.state_hash()

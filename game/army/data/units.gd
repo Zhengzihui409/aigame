@@ -7,15 +7,29 @@ const DEFS := {
 	"bone_thrall": {"name": "骨卒", "minion": true},
 	"bone_guard": {"name": "骨兵"},
 	"armored": {"name": "重甲兵"},
-	"archer": {"name": "弓手"},
-	"wolf": {"name": "疾狼"},
+	"archer": {"name": "骨弓手", "batch": 2, "native": "keen_eye", "capacity": 1},
+	"wolf": {"name": "疾狼", "batch": 2, "native": "wolf_fang", "capacity": 1},
+	"bat": {"name": "夜蝠", "batch": 2, "native": "bat_wing", "capacity": 1},
+	"iron_guard": {"name": "重甲骨卫", "batch": 1, "native": "iron_plate", "capacity": 2},
+	"brute": {"name": "巨骨魔像", "batch": 1, "native": "giant_heart", "capacity": 2},
+	"enemy_spider": {"name": "敌织蛛"}, "enemy_brute": {"name": "敌重骨巨兵"},
+	"boss_monarch": {"name": "无冕骨王"},
+}
+const PLAYABLE := ["skeleton", "spider", "wolf", "bat", "iron_guard", "archer", "brute"]
+const REMAINS := {
+	"bone_guard": ["skeleton", ["bone_marrow", "thorn_shell"]],
+	"armored": ["iron_guard", ["iron_plate", "thorn_shell"]],
+	"wolf": ["wolf", ["wolf_fang", "leech_fang"]],
+	"archer": ["archer", ["keen_eye", "bat_wing"]],
+	"enemy_spider": ["spider", ["web_silk", "venom_sac"]],
+	"enemy_brute": ["brute", ["giant_heart", "leech_fang"]],
 }
 
 
 static func stats(kind: String) -> Dictionary:
 	var s: Array = C.STATS[kind]
 	return {"kind": kind, "name": DEFS[kind].name, "batch": DEFS[kind].get("batch", 1),
-		"hp": s[0], "damage": s[1], "cooldown": s[2], "speed": s[3], "reach": s[4],
+		"is_boss": kind == "boss_monarch", "hp": s[0], "damage": s[1], "cooldown": s[2], "speed": s[3], "reach": s[4],
 		"stable_ticks": s[5] * C.TICK_HZ, "decay_rate_per_sec": s[6],
 		"is_summoned_minion": DEFS[kind].get("minion", false), "organs": [],
 		"cost": 0, "interval_ticks": 0, "id": ""}
@@ -28,6 +42,9 @@ static func card(id: String, kind: String) -> Dictionary:
 static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP) -> Dictionary:
 	var d := stats(source.kind)
 	var base: Dictionary = DEFS[source.kind]
+	if C.FRIENDLY_DECAY.has(d.kind):
+		d.stable_ticks = C.FRIENDLY_DECAY[d.kind][0] * C.TICK_HZ
+		d.decay_rate_per_sec = C.FRIENDLY_DECAY[d.kind][1]
 	d.id = source.id
 	d.native = base.native
 	d.organs = [base.native] + source.grafts.keys()
@@ -42,8 +59,17 @@ static func resolve_card(source: Dictionary, mana_cap: int = C.MANA_CAP) -> Dict
 	d.over_mana_cap = d.cost > mana_cap
 	if "bat_wing" in d.organs:
 		d.speed *= Organs.DEFS.bat_wing.speed
-	if d.kind == "skeleton" and "web_silk" in d.organs:
-		d.name = "缠丝骷髅"
-	if d.kind == "spider" and "bone_marrow" in d.organs:
-		d.name = "白骨蜘蛛"
+	if "keen_eye" in d.organs:
+		d.cooldown = maxi(1, roundi(d.cooldown / C.EYE_RATE))
+		d.reach += C.EYE_RANGE
+	if "giant_heart" in d.organs:
+		d.hp = roundi(d.hp * C.HEART_HP)
+		d.stable_ticks += C.HEART_STABLE
+	d.abilities = []
+	for organ in d.organs:
+		d.abilities.append(Organs.DEFS[organ].name)
+	if not source.grafts.is_empty():
+		d.name = Organs.PREFIX[d.organs[1]] + d.name
+		if source.grafts.size() > 1:
+			d.name += "+%d" % (source.grafts.size() - 1)
 	return d

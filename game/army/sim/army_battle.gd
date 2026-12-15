@@ -15,26 +15,31 @@ const COMBAT_DEATH := "COMBAT_DEATH"
 const DESPAWN := "DESPAWN"
 const WAVE_RECYCLE := "WAVE_RECYCLE"
 const RATIOS := {"third": 3, "half": 2, "all": 1}
-const VERSION := 1
+const VERSION := 2
+const DEFEAT_TIMEOUT := "DEFEAT_TIMEOUT"
+const VICTORY_BOSS := "VICTORY_BOSS"
+const VICTORY_SIEGE := "VICTORY_SIEGE"
 
 var d: Dictionary
 var paused := false
 var events: Array = []
 
 
-func _init(prep: Dictionary = Forge.initial_state()) -> void:
-	start(prep)
+func _init(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fog()) -> void:
+	start(prep, wave)
 
 
-func start(prep: Dictionary = Forge.initial_state()) -> void:
+func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fog()) -> void:
 	var city := prep.duplicate(true)
 	city.phase = "battle"
 	for b in city.barracks:
 		b.next_tick = 0
-	d = {"version": VERSION, "tick": 0, "city": city, "reserved": 0, "camp_hp": C.CAMP_HP,
-		"wave": Waves.fog(), "lanes": [], "units": [], "batches": [], "orders": [],
+	d = {"version": VERSION, "tick": 0, "city": city, "reserved": 0, "camp_hp": wave.camp_hp, "regen": 0,
+		"wave": wave.duplicate(true), "lanes": [], "units": [], "batches": [], "orders": [],
 		"files": [0, 0, 0, 0], "uid": 0, "sequence": 0, "inputs": [], "pending_events": [],
 		"result": "", "report": {"kills": 0, "kill_mana": 0, "mana_spent": 0,
+			"first_gate_hit_tick": -1, "gate_damage_by_lane": [0,0], "gate_damage_by_kind": {},
+			"organ_triggers": {}, "organ_amounts": {}, "defeated": [], "boss_dead": false,
 			"auto_batches": 0, "cancelled_enemies": 0, "withdrawn": 0, "recycle": {}}}
 	for lane in 2:
 		d.lanes.append({"command": ATTACK, "hold_x": C.NEAR_END, "front_x": C.GATE_X,
@@ -69,7 +74,8 @@ func state_hash() -> String:
 
 func battle_summary() -> Dictionary:
 	var r: Dictionary = d.report.duplicate(true)
-	r.merge({"tick": d.tick, "result": d.result, "gate_hp": d.city.gate_hp,
+	r.merge({"wave_index":d.wave.wave_index, "name":d.wave.name, "wave_type":d.wave.wave_type,
+		"tick": d.tick, "result": d.result, "gate_hp": d.city.gate_hp,
 		"camp_hp": d.camp_hp, "mana": d.city.mana, "reserved": d.reserved,
 		"pending": pending_count(), "plan_total": d.wave.enemy_count})
 	return r
@@ -106,7 +112,7 @@ func _record(type: String, info: Dictionary) -> int:
 
 
 func _open() -> bool:
-	return d.result == "" and d.tick < d.wave.time_limit
+	return d.result == "" and d.tick < d.wave.time_limit_ticks
 
 
 func _controlled(lane: int, x: float) -> bool:
@@ -196,17 +202,17 @@ func preview_transfer(from_lane: int, ratio_key: String) -> Dictionary:
 	var candidates := []
 	var total := 0
 	for u in d.units:
-		if u.enemy or u.lane != from_lane or u.to_lane >= 0:
+		if u.enemy or u.lane != from_lane:
 			continue
 		total += 1
-		if u.root_until > d.tick or u.speed <= 0 or u.engaged:
+		if u.to_lane >= 0 or u.root_until > d.tick or u.speed <= 0 or u.engaged:
 			continue
 		var distance := absf(u.x - _bridge_x(u))
 		var vertical := absf(u.y - C.LANE_Y[1 - from_lane])
 		candidates.append({"uid": u.uid, "distance": distance,
 			"eta": (ceili(distance * C.TICK_HZ / u.speed) + ceili(vertical * C.TICK_HZ / u.speed)) * C.STEP})
 	if candidates.is_empty():
-		return _reject("暂无可调部队")
+		return {"ok":false, "reason":"暂无可调部队", "lane_total":total, "eligible_count":0, "blocked_count":total, "count":0}
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.uid < b.uid if a.distance == b.distance else a.distance < b.distance)
 	var count := maxi(1, floori(float(candidates.size()) / RATIOS[ratio_key]))
@@ -216,6 +222,7 @@ func preview_transfer(from_lane: int, ratio_key: String) -> Dictionary:
 		ids.append(candidates[i].uid)
 		eta = maxf(eta, candidates[i].eta)
 	return {"ok": true, "reason": "", "from_lane": from_lane, "to_lane": 1 - from_lane,
+		"lane_total":total, "eligible_count":candidates.size(), "blocked_count":total - candidates.size(),
 		"ratio_key": ratio_key, "uids": ids, "count": count, "left": total - count, "eta_sec": eta}
 
 
@@ -267,10 +274,15 @@ func _spawn(card: Dictionary, lane: int, x: float, enemy: bool, batch_id: int, p
 		"to_lane": -1, "bridge_x": 0.0, "transfer_seq": -1, "target": -1,
 		"initial_max_hp": u.hp, "current_max_hp": u.hp, "stable_ticks_left": u.stable_ticks,
 		"age": 0, "ready_tick": d.tick, "root_until": 0, "slow_until": 0, "web_used": false,
+		"poison_until": -1, "poison_next": -1, "poison_source": -1, "slam_tick": d.tick + C.SLAM_PERIOD,
 		"engaged": false, "queue": 0})
 	d.units.append(u)
 	_emit("spawn", {"uid": u.uid, "lane": lane, "x": x, "y": u.y, "kind": u.kind,
-		"enemy": enemy, "batch_id": batch_id, "parent_uid": parent})
+		"enemy": enemy, "batch_id": batch_id, "parent_uid": parent, "is_boss":u.is_boss})
+	if not enemy:
+		for organ in ["bat_wing","keen_eye","giant_heart"]:
+			if organ in u.organs:
+				_trigger(organ)
 	return u
 
 
@@ -278,7 +290,8 @@ func _dispatch() -> void:
 	if _open():
 		for b in d.city.barracks:
 			if b.card_id != "" and b.next_tick <= d.tick:
-				b.next_tick = d.tick + _produce(b.card_id, b.lane, C.GATE_X, "auto")
+				var interval := _produce(b.card_id, b.lane, C.GATE_X, "auto")
+				b.next_tick = d.tick + ceili(interval * d.city.buildings[b.instance_id].interval_pct / 100.0)
 	for row in d.wave.plan:
 		if row.actual_tick < 0 and not row.cancelled and row.due_tick <= d.tick:
 			row.actual_tick = d.tick
@@ -291,7 +304,7 @@ func _suppress(lane: int) -> void:
 		return
 	var delayed := false
 	for row in d.wave.plan:
-		if row.lane == lane and row.actual_tick < 0 and not row.cancelled:
+		if row.kind != "boss_monarch" and row.lane == lane and row.actual_tick < 0 and not row.cancelled:
 			row.due_tick += 1
 			delayed = true
 	if delayed:
@@ -347,33 +360,98 @@ func _travel(u: Dictionary, stride: float) -> void:
 				"command": d.lanes[u.lane].command})
 
 
+func _trigger(organ: String, amount := 0) -> void:
+	var r: Dictionary = d.report
+	r.organ_triggers[organ] = r.organ_triggers.get(organ, 0) + 1
+	if amount > 0:
+		r.organ_amounts[organ] = r.organ_amounts.get(organ, 0) + amount
+
+
+func _hit(target: Dictionary, amount: int, damage: Dictionary) -> int:
+	if "iron_plate" in target.organs:
+		var saved := floori(amount * C.PLATE_REDUCTION)
+		amount -= saved
+		_trigger("iron_plate", saved)
+		_emit("plate_block", {"uid":target.uid, "amount":saved})
+	damage[target.uid] = damage.get(target.uid, 0) + amount
+	return amount
+
+
+func _effects(u: Dictionary, damage: Dictionary) -> void:
+	if u.poison_next == d.tick and d.tick <= u.poison_until:
+		u.poison_next += C.TICK_HZ
+		damage[u.uid] = damage.get(u.uid, 0) + C.POISON_DAMAGE
+		_trigger("venom_sac", C.POISON_DAMAGE)
+		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":C.POISON_DAMAGE})
+	if not u.is_boss:
+		return
+	var area := {"uid":u.uid, "lane":u.lane, "x":u.x, "y":u.y, "radius":C.SLAM_RADIUS, "due_tick":u.slam_tick}
+	if d.tick == u.slam_tick - C.SLAM_WARNING:
+		_emit("boss_warning", area)
+	if d.tick == u.slam_tick:
+		u.slam_tick += C.SLAM_PERIOD
+		area.targets = []
+		area.amount = C.SLAM_DAMAGE
+		for v in d.units:
+			if not v.enemy and Vector2(u.x,u.y).distance_to(Vector2(v.x,v.y)) <= C.SLAM_RADIUS:
+				_hit(v, C.SLAM_DAMAGE, damage)
+				area.targets.append(v.uid)
+		_emit("boss_slam", area)
+
+
 func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
 	u.ready_tick = d.tick + u.cooldown
 	var amount: int = u.damage
 	var fang: Dictionary = O.DEFS.wolf_fang
 	if "wolf_fang" in u.organs and target.hp <= target.initial_max_hp * fang.threshold:
 		amount = ceili(amount * fang.damage)
+		_trigger("wolf_fang", amount - u.damage)
 	if "web_silk" in u.organs and not u.web_used:
 		var web: Dictionary = O.DEFS.web_silk
 		u.web_used = true
+		_trigger("web_silk")
 		target.root_until = maxi(target.root_until, d.tick + web.root)
 		target.slow_until = target.root_until + web.slow
 		_emit("web_root", {"uid": u.uid, "target": target.uid, "until": target.root_until})
-	damage[target.uid] = damage.get(target.uid, 0) + amount
+	var remaining := maxi(0, target.hp - damage.get(target.uid, 0))
+	amount = _hit(target, amount, damage)
+	if "venom_sac" in u.organs:
+		if target.poison_until < d.tick:
+			target.poison_next = d.tick + C.TICK_HZ
+		target.poison_source = u.uid
+		target.poison_until = d.tick + C.POISON_TICKS
+		_emit("poison_apply", {"uid":u.uid, "target":target.uid, "until":target.poison_until})
+	if "leech_fang" in u.organs:
+		var gain := heal(u.uid, roundi(mini(remaining, amount) * C.LEECH))
+		if gain > 0:
+			_trigger("leech_fang", gain)
+			_emit("leech_heal", {"uid":u.uid, "amount":gain})
+	if "thorn_shell" in target.organs and u.reach <= C.MELEE:
+		var reflected := ceili(amount * C.REFLECT)
+		damage[u.uid] = damage.get(u.uid, 0) + reflected
+		_trigger("thorn_shell", reflected)
+		_emit("thorn_reflect", {"uid":target.uid, "target":u.uid, "amount":reflected})
 	_emit("hit", {"uid": u.uid, "target": target.uid, "amount": amount})
 
 
 func _building_hit(u: Dictionary, building: String) -> void:
 	u.ready_tick = d.tick + u.cooldown
+	var amount: int = u.damage
 	match building:
 		"gate":
-			d.city.gate_hp = maxi(0, d.city.gate_hp - u.damage)
+			amount = mini(d.city.gate_hp, amount)
+			d.city.gate_hp -= amount
+			var r: Dictionary = d.report
+			if amount > 0 and r.first_gate_hit_tick < 0:
+				r.first_gate_hit_tick = d.tick
+			r.gate_damage_by_lane[u.lane] += amount
+			r.gate_damage_by_kind[u.kind] = r.gate_damage_by_kind.get(u.kind, 0) + amount
 		"post":
 			var line: Dictionary = d.lanes[u.lane]
 			line.post_hp = maxi(0, line.post_hp - u.damage)
 		"camp":
 			d.camp_hp = maxi(0, d.camp_hp - u.damage)
-	_emit(building + "_hit", {"uid": u.uid, "kind": u.kind, "amount": u.damage, "lane": u.lane})
+	_emit(building + "_hit", {"uid": u.uid, "kind": u.kind, "amount": amount, "lane": u.lane})
 
 
 func _combat() -> Dictionary:
@@ -394,14 +472,15 @@ func _combat() -> Dictionary:
 		var building := "gate" if u.enemy else ("post" if line.post_hp > 0 else "camp")
 		var goal := C.GATE_X if u.enemy else (C.BARRACKS_X if building == "post" else C.CAMP_X)
 		var attack: bool = u.enemy or line.command == ATTACK
-		var on_building: bool = attack and not in_range and absf(goal - u.x) <= u.reach and u.to_lane < 0
+		var intact: bool = building != "camp" or d.camp_hp > 0
+		var on_building: bool = intact and attack and not in_range and absf(goal - u.x) <= u.reach and u.to_lane < 0
 		if not attack:
 			goal = line.hold_x if line.command == HOLD else C.GATE_X
 			if line.command == HOLD and not target.is_empty() and target.x <= goal + C.GUARD_RADIUS:
 				goal = u.x if in_range else target.x
 		elif not target.is_empty() and not on_building:
-			if u.enemy:
-				goal = maxf(goal, target.x)
+			if u.enemy or not intact:
+				goal = target.x
 			else:
 				goal = minf(goal, target.x)
 		u.engaged = false
@@ -424,10 +503,12 @@ func _combat() -> Dictionary:
 				u.engaged = in_range and u.to_lane < 0
 		actions.append([u, target, in_range, on_building, building, goal])
 	var damage := {}
+	for unit in d.units:
+		_effects(unit, damage)
 	for action in actions:
 		var u: Dictionary = action[0]
 		var stride: float = u.speed * C.STEP
-		if d.tick < u.root_until:
+		if d.tick < u.root_until or (u.is_boss and d.tick >= u.slam_tick - C.SLAM_WARNING):
 			stride = 0
 		elif d.tick < u.slow_until:
 			stride *= O.DEFS.web_silk.speed
@@ -486,6 +567,10 @@ func _casualties(damage: Dictionary) -> void:
 				"reason": COMBAT_DEATH, "x": u.x, "y": u.y})
 			if u.enemy and not u.is_summoned_minion:
 				_credit_kill()
+				if u.is_boss:
+					d.report.boss_dead = true
+				elif U.REMAINS.has(u.kind):
+					d.report.defeated.append({"uid":u.uid, "kind":u.kind})
 			elif not u.enemy and "bone_marrow" in u.organs and not u.is_summoned_minion:
 				split.append(u)
 			continue
@@ -498,6 +583,7 @@ func _casualties(damage: Dictionary) -> void:
 	var marrow: Dictionary = O.DEFS.bone_marrow
 	for parent in split:
 		for i in marrow.count:
+			_trigger("bone_marrow")
 			var child := _spawn(U.stats(marrow.child), parent.lane, parent.x, false, parent.batch_id, parent.uid)
 			if parent.to_lane >= 0:
 				child.y = parent.y
@@ -535,12 +621,12 @@ func _finish(result: String) -> void:
 		if row.actual_tick < 0:
 			row.cancelled = true
 			d.report.cancelled_enemies += row.count
-	if result != DEFEAT:
+	if result not in [DEFEAT, DEFEAT_TIMEOUT]:
 		_recycle()
 	for u in d.units:
 		if u.enemy:
 			d.report.withdrawn += 1
-		elif result != DEFEAT:
+		elif result not in [DEFEAT, DEFEAT_TIMEOUT]:
 			_emit("recycle", {"uid": u.uid, "reason": WAVE_RECYCLE, "eligible": not u.is_summoned_minion})
 	d.units.clear()
 	_update_lines()
@@ -550,6 +636,14 @@ func _finish(result: String) -> void:
 func _judge() -> void:
 	if d.city.gate_hp <= 0:
 		_finish(DEFEAT)
+	elif d.wave.wave_type == "timed_siege":
+		if d.camp_hp <= 0:
+			_finish(VICTORY_SIEGE)
+		elif d.tick + 1 >= d.wave.time_limit_ticks:
+			_finish(DEFEAT_TIMEOUT)
+	elif d.wave.wave_type == "boss_hunt":
+		if d.report.boss_dead:
+			_finish(VICTORY_BOSS)
 	elif d.wave.wave_type == "normal":
 		if pending_count() > 0:
 			if d.camp_hp <= 0:
@@ -566,8 +660,14 @@ func step() -> Array:
 		return []
 	events = d.pending_events
 	d.pending_events = []
-	if _open() and d.tick > 0 and d.tick % C.MANA_PERIOD == 0:
-		d.city.mana = mini(d.city.mana_cap, d.city.mana + 1)
+	if _open() and d.tick > 0:
+		if d.city.mana >= d.city.mana_cap:
+			d.regen = 0
+		else:
+			d.regen += d.city.regen_pct
+			if d.regen >= C.MANA_PERIOD * 100:
+				d.regen -= C.MANA_PERIOD * 100
+				d.city.mana += 1
 	_orders()
 	_dispatch()
 	_casualties(_combat())

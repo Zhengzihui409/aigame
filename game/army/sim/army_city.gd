@@ -1,0 +1,109 @@
+extends RefCounted
+const C = preload("res://army/data/config.gd")
+const Buildings = preload("res://army/data/buildings.gd")
+const Units = preload("res://army/data/units.gd")
+const Organs = preload("res://army/data/organs.gd")
+
+
+static func initial_state() -> Dictionary:
+	var plots := []
+	plots.resize(C.PLOTS)
+	plots.fill("")
+	var s := {"phase":"prep", "next_id":3, "mana":C.START_MANA, "mana_cap":C.MANA_CAP,
+		"gold":C.START_GOLD, "gate_hp":C.GATE_HP, "materials":{}, "morgue":[], "plots":plots,
+		"unlocked_pool":{"units":Units.PLAYABLE.duplicate(), "organs":Organs.DEFS.keys(),
+			"buildings":Buildings.FREE.duplicate()}, "blueprints":[],
+		"cards":{"s1":Units.card("s1","skeleton"), "p2":Units.card("p2","spider")},
+		"buildings":{}, "barracks":[]}
+	for kind in ["hall","workshop"]:
+		s.buildings[kind] = Buildings.building(kind, kind)
+	for i in 2:
+		var id := "barrack_%d" % i
+		s.buildings[id] = Buildings.building(id, "barrack")
+		s.barracks.append({"instance_id":id, "card_id":"s1" if i == 0 else "p2", "lane":i, "next_tick":0})
+	_refresh(s)
+	return s
+
+
+static func _refresh(s: Dictionary) -> void:
+	s.income = 0
+	s.mana_cap = C.MANA_CAP
+	s.regen_pct = 100
+	s.morgue_capacity = 0
+	for b in s.buildings.values():
+		s.income += b.get("income", 0)
+		s.mana_cap += b.get("cap", 0)
+		s.regen_pct += b.get("regen_pct", 0)
+		s.morgue_capacity += b.get("capacity", 0)
+
+
+static func _reject(reason: String) -> Dictionary:
+	return {"ok":false, "reason":reason}
+
+
+static func _quote(s: Dictionary, cost: int, info: Dictionary) -> Dictionary:
+	if s.phase != "prep":
+		return _reject("仅限整备")
+	info.ok = s.gold >= cost
+	info.reason = "" if info.ok else "金币不足"
+	info.cost = cost
+	info.gold_after = s.gold - cost if info.ok else s.gold
+	return info
+
+
+static func preview_build(s: Dictionary, plot: int, kind: String) -> Dictionary:
+	if plot < 0 or plot >= s.plots.size() or s.plots[plot] != "":
+		return _reject("地块不可用")
+	if kind not in Buildings.FREE or kind not in s.unlocked_pool.buildings:
+		return _reject("无法建造")
+	var id := "barrack_%d" % s.barracks.size() if kind == "barrack" else "plot_%d" % plot
+	var b := Buildings.building(id, kind, plot)
+	return _quote(s, b.cost, {"after":b})
+
+
+static func confirm_build(s: Dictionary, plot: int, kind: String) -> Dictionary:
+	var p := preview_build(s, plot, kind)
+	if p.ok:
+		var id: String = p.after.instance_id
+		s.gold = p.gold_after
+		s.plots[plot] = id
+		s.buildings[id] = p.after.duplicate(true)
+		if kind == "barrack":
+			s.barracks.append({"instance_id":id, "card_id":"", "lane":0, "next_tick":0})
+		_refresh(s)
+	return p
+
+
+static func preview_upgrade(s: Dictionary, id: String) -> Dictionary:
+	if not s.buildings.has(id):
+		return _reject("建筑不存在")
+	var b: Dictionary = s.buildings[id]
+	if b.next_grades.is_empty():
+		return _reject("已满级")
+	var after := Buildings.building(id, b.kind, b.plot_index, b.next_grades[0])
+	return _quote(s, after.cost, {"before":b.duplicate(true), "after":after})
+
+
+static func confirm_upgrade(s: Dictionary, id: String) -> Dictionary:
+	var p := preview_upgrade(s, id)
+	if p.ok:
+		s.gold = p.gold_after
+		s.buildings[id] = p.after.duplicate(true)
+		_refresh(s)
+	return p
+
+
+static func preview_repair(s: Dictionary) -> Dictionary:
+	var hp := mini(C.REPAIR_HP, C.GATE_HP - s.gate_hp)
+	if hp <= 0:
+		return _reject("城门完好")
+	return _quote(s, ceili(float(hp * C.REPAIR_PRICE) / C.REPAIR_HP),
+		{"repair":hp, "gate_after":s.gate_hp + hp})
+
+
+static func confirm_repair(s: Dictionary) -> Dictionary:
+	var p := preview_repair(s)
+	if p.ok:
+		s.gold = p.gold_after
+		s.gate_hp = p.gate_after
+	return p
