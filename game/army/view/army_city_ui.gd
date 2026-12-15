@@ -1,7 +1,6 @@
 extends RefCounted
 const City = preload("res://army/sim/army_city.gd")
 const Buildings = preload("res://army/data/buildings.gd")
-const Units = preload("res://army/data/units.gd")
 const RewardUI = preload("res://army/view/army_reward_ui.gd")
 const ICON := {"hall":"tower","mine":"gold","altar":"soul"}
 var modal := ""
@@ -113,7 +112,7 @@ func _building(u,x: float,y: float,w: float,id: String) -> void:
 		if id == slot.instance_id:
 			title = "%d号营"%(i+1)
 			if slot.card_id:
-				c = Units.resolve_card(s.cards[slot.card_id],s.mana_cap,b.interval_pct)
+				c = City.resolve_card(s,s.cards[slot.card_id],b.interval_pct)
 	u.hud._plate(u,Rect2(x-w/2,y,w,205),Color("0e192aed"),u.hud.BRONZE,18)
 	u.glow(Vector2(x-88,y+57),162,Color("73cbea39"))
 	if c:
@@ -128,7 +127,7 @@ func _building(u,x: float,y: float,w: float,id: String) -> void:
 		u.button("workshop",Rect2(x-128,y+145,256,45),"缝魂","ice")
 	elif p.has("cost"):
 		var balance := "余%d金"%p.gold_after if p.ok else "差%d金"%(p.cost-s.gold)
-		u.button("upgrade/"+id,Rect2(x-128,y+145,256,45),"升级 %d金    %s"%[p.cost,balance],"" if p.ok else "off")
+		u.button("upgrade/"+id,Rect2(x-128,y+145,256,45),"升级 %s   %s"%[u.RogueUI.price(p,"金"),balance],"" if p.ok else "off")
 	else:
 		u.label("已满级",x,y+166,19,u.GOLD)
 

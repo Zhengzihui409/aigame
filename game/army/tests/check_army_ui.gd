@@ -96,13 +96,19 @@ func advance(seconds: float) -> void:
 func run() -> void:
 	out = OS.get_environment("ARMY_UI_OUT")
 	if out == "":
-		out = ProjectSettings.globalize_path("res://../build/verify-v08-ui")
+		out = ProjectSettings.globalize_path("res://../build/verify-v09-ui")
 	DirAccess.make_dir_recursive_absolute(out)
 	for width in [1280, 1600]:
 		screen = width
 		slot = "ui_%d_%d" % [OS.get_process_id(), width]
 		root.size = Vector2i(width, 720)
 		await frame()
+		var legacy_slot := slot
+		slot += "_rogue"
+		await roguelike()
+		u.free()
+		cleanup(slot)
+		slot = legacy_slot
 		await exercise()
 		u.free()
 		slot += "_chapter"
@@ -128,7 +134,10 @@ func exercise() -> void:
 	check(u.phase == Main.HUB and not u.has_run and not u.regions.has("continue"),"fresh hub")
 	await shot("v07-hub-fresh")
 	await click("hall",true)
-	check(u.regions.keys()==["close"],"no inactive switches before unlocking")
+	var switches := u.regions.keys().filter(func(key): return not key.begins_with("hall_tab/"))
+	check(switches==["close"],"no inactive switches before unlocking")
+	await click("hall_tab/starters")
+	check(not u.regions.keys().any(func(key): return key.begins_with("starter/")),"no locked starter switches")
 	await shot("v07-hall-default")
 	await click("close")
 	await click("creations")
@@ -315,6 +324,7 @@ func archer_journey() -> void:
 		await click("home")
 		check(before==u.profile.d,"reopening the same recap changes nothing")
 	await click("hall")
+	await click("hall_tab/starters")
 	check(not u.regions.has("starter/wolf_pack"),"wolf still locked")
 	await click("starter/archer_vanguard",true)
 	await shot("v07-hall-unlock")
@@ -343,6 +353,7 @@ func archer_journey() -> void:
 	await click("menu")
 	await click("home")
 	await click("hall")
+	await click("hall_tab/starters")
 	await click("starter/default")
 	await click("close")
 	await click("continue")
@@ -936,6 +947,7 @@ func _map_step(id: String, step: int) -> void:
 		await click("node/"+option,true)
 		check(u.route.preview.node.id == option and u.run.snapshot()==before,"pure preview "+option)
 		check(u.route.waves[option].size()==2,"both objectives")
+		check(u.route.waves[option]==u.route.preview.waves and not u.route.preview.waves[0].has("template_name"),"legacy wave preview")
 	if step == 1:
 		await click("node/n1a")
 		check(u.route.preview.migration.repair==24 and u.prep.gate_hp==720,"real repair preview")
@@ -1107,6 +1119,352 @@ func chapter() -> void:
 	check("assign/extra14" in u.regions and not u.regions.has("assign/s1"),"late expedition picker")
 	await click("picker/0")
 	await click("close")
+
+
+func _show_run(c: Campaign) -> void:
+	u.run = c
+	u.has_run = true
+	u.in_hub = false
+	u.transition()
+	await frame()
+	check(not u.sync_pending,"fixture checkpoint")
+
+
+# Keep all production rules for rolls, payouts, migration, usage and saves.
+# Shorten the two opening battles by triggering their breach result.
+func _breach(c: Campaign) -> void:
+	check(c.start_battle(),"fixture deploy")
+	c.battle.d.camp_hp = 0
+	c.battle.step()
+	check(c.commit_battle_result() and c.finish_reward(true),"fixture reward")
+
+
+func _fork(event: String) -> Campaign:
+	var c := Campaign.new(1214,"default","fog_valley")
+	if event != "fog_lantern":
+		Forge.set_main_lane(c.d.city,1,0)
+	_breach(c)
+	_breach(c)
+	var s: Dictionary = c.d.city
+	s.gold = 0
+	match event:
+		"gatekeeper_bet": s.gold = 40
+		"mine_iou":
+			s.gold = 9
+			c.d.roguelike.seen_events.append("gatekeeper_bet")
+		"blind_bonesmith":
+			for organ in ["web_silk","keen_eye","bat_wing","wolf_fang","iron_plate","bone_marrow","giant_heart"]:
+				s.materials["m%d"%s.next_id] = {"organ":organ,"source":"fixture"}
+				s.next_id += 1
+	return c
+
+
+func _event_run(event: String) -> Campaign:
+	var c := _fork(event)
+	check(c.choose_node("n1a").ok and c.extra_choice().get("event_id")==event,"locked "+event)
+	return c
+
+
+func _v09_archive() -> void:
+	await mount()
+	var art: Script = Main.Actors
+	check(art.has_method("draw_portrait"),"static atlas methods discoverable")
+	for kind in Main.RogueUI.STAND_INS:
+		check(Main.RogueUI.needs_portrait(kind) == (kind not in Main.Actors.ROWS),"atlas "+kind)
+	await click("hall")
+	check(not u.regions.has("lord/stitcher") and not u.regions.has("lord/harbinger"),"locked lords")
+	await shot("v09-hall-locked")
+	u.profile.d.unlocked_lords.append_array(["stitcher","harbinger"])
+	u.profile.d.unlocked_starters.append_array(["wolf_pack","archer_vanguard"])
+	u.refresh()
+	await click("lord/harbinger",true)
+	u.profile_slot = "unwritable-test"
+	await click("lord/stitcher")
+	check(u.profile.d.selected_lord=="harbinger","failed lord save rolls back")
+	u.message_time = 0
+	u.profile_slot = slot
+	await click("lord/stitcher")
+	check(u.profile.d.selected_lord=="stitcher" and "lord/warden" in u.regions,"select any unlocked lord")
+	await shot("v09-hall-lords")
+	await click("hall_tab/starters")
+	await click("starter/wolf_pack",true)
+	await shot("v09-hall-starters")
+	u.free()
+	await mount()
+	check(u.profile.d.selected_lord=="stitcher" and u.profile.d.selected_starter=="wolf_pack","cold independent loadouts")
+	await click("depart")
+	await shot("v09-world-lord")
+	await click("embark")
+	check(u.run.d.lord_id=="stitcher" and u.prep.gold==16 and u.run.d.starter_id=="wolf_pack","world uses both choices")
+	check(u.run.d.wave.has("template_name"),"chapter tactics")
+	await click("menu")
+	await click("home")
+	var found: Dictionary = u.profile.d.discoveries
+	found.units = Units.PLAYABLE.duplicate()
+	found.organs = preload("res://army/data/organs.gd").DEFS.keys()
+	for kind in Units.ENEMIES:
+		found.enemies[kind] = {"seen":2,"kills":1}
+	await click("creations")
+	await click("atlas")
+	var total := 0
+	for key in ["units","organs","enemies"]:
+		await click("atlas_tab/"+key)
+		var entries: Array = u.profile.codex_summary()[key]
+		check(entries.size()==(13 if key=="organs" else 9) and u.hub.sheet==0,"atlas tab "+key)
+		await shot("v09-atlas-"+key)
+		for i in entries.size():
+			if i==10:
+				await click("sheet/1",true)
+				check(not u.regions.has("entry/9"),"no stale hit regions")
+				await shot("v09-atlas-31")
+			await click("entry/%d"%i,true)
+			check(u.hub.detail.name==entries[i].name and u.regions.has("close"),"atlas detail "+entries[i].name)
+			await click("close")
+			total += 1
+	check(total==31,"all entries reached")
+	await click("close")
+	await click("continue")
+
+
+func _v09_relics() -> void:
+	var c := Campaign.new(1214,"default","fog_valley")
+	check(City.confirm_build(c.d.city,0,"mine").ok,"mine for deed")
+	_breach(c)
+	var options: Array = c.extra_choice().options
+	check(options.size()==3,"three offers")
+	await _show_run(c)
+	await shot("v09-relic-pick")
+	check(not u.regions.has("start") and u.regions.has("rogue/pick/"),"choice isolation")
+	u.back()
+	await frame()
+	check(u.regions.has("rogue/show") and u.regions.has("start"),"minimize")
+	await click("page/city")
+	await click("plot/1")
+	await click("close")
+	await click("page/forge")
+	await click("pool/1")
+	await click("page/scout")
+	await click("menu")
+	await click("home")
+	u.free()
+	await mount()
+	await click("continue")
+	check(u.run.extra_choice().options==options and not u.run.extra_choice().resolved,"choice stable after browsing and cold load")
+	await click("rogue/show")
+	var before := u.run.snapshot()
+	await click("rogue/pick/"+options[0],true)
+	var saved: Dictionary = Store.load_run(slot).snapshot
+	check(saved.roguelike.relics==[options[0]] and saved.roguelike.choice.resolved and not u.rogue.pending(u),"claim checkpoint")
+	await click("rogue/info/"+options[0])
+	check(u.rogue.detail==options[0] and not u.regions.has("start"),"inspect worn relic")
+	await click("rogue/close")
+	for n in [1,2,3]:
+		check(u.run.restore(before),"restore pending")
+		u.run.d.roguelike.choice.options = options.slice(0,n)
+		u.transition()
+		await frame()
+		check(u.regions.size()==n+2,"exactly %d cards"%n)
+		if n==3:
+			await click("rogue/close")
+			await click("start")
+			check(u.phase==Main.BATTLE and Store.load_run(slot).snapshot.roguelike.choice.result.skipped,"deploy implicitly declines")
+		else:
+			await click("rogue/pick/")
+			check(Store.load_run(slot).snapshot.roguelike.choice.result.relic_id=="" and u.prep.gold==before.city.gold,"skip checkpoint")
+
+
+func _v09_events() -> void:
+	var c := _fork("fog_lantern")
+	c.d.city.gate_hp = 720
+	await _show_run(c)
+	await click("node/n1b")
+	check(u.route.preview.waves==c.preview_node("n1b").waves and u.route.preview.migration.repair==32,"warden migration")
+	await shot("v09-map-warden")
+	await click("migrate")
+	await click("skip_migration")
+	await shot("v09-event-lantern")
+	await click("rogue/event/upper",true)
+	check(c.preview_opening().lineup[0].speed==1.5 and c.preview_opening().lineup[1].speed==0.75,"lit and dark opening")
+	await click("lane/1")
+	check(c.preview_opening().lineup[1].speed==1.5,"live lineup after lantern")
+	await shot("v09-opening-lantern")
+	c = _event_run("blind_bonesmith")
+	await _show_run(c)
+	check(not c.extra_choice().has("hidden") and not u.regions.has("rogue/part/m9") and not u.regions.has("rogue/event/trade"),"no hidden or elite targets")
+	await click("rogue/page/5")
+	await click("rogue/part/m8")
+	await click("rogue/page/0")
+	await click("rogue/close")
+	await click("page/forge")
+	await click("select/s1")
+	await click("pool/1")
+	await click("select/m3")
+	await click("rogue/show")
+	await click("rogue/part/m3")
+	await shot("v09-event-bonesmith")
+	var mana: int = u.prep.mana
+	var trade := c.preview_event("trade","m3")
+	await click("rogue/event/trade",true)
+	var saved: Dictionary = Store.load_run(slot).snapshot
+	check(saved.city.mana==mana-2 and not saved.city.materials.has("m3") and u.workshop.mat=="" and
+		saved.roguelike.choice.result.organ in trade.candidates,"traded existing preview once")
+	c = _event_run("mine_iou")
+	await _show_run(c)
+	var loan := c.preview_event("borrow")
+	check(loan.ok and loan.fixed_after==8 and loan.projects.size()>1,"legal project quotes")
+	await shot("v09-event-iou")
+	await click("rogue/event/borrow")
+	check(Store.load_run(slot).snapshot.city.gold==loan.gold_after and u.prep.gold==15,"borrow once")
+	await click("start")
+	u.battle.d.camp_hp = 0
+	await advance(0.05)
+	await click("skip")
+	check(c.d.history.back().roguelike.mine_iou==-8,"income settled")
+	await shot("v09-reward-iou")
+	c = _event_run("mine_iou")
+	await _show_run(c)
+	await click("rogue/close")
+	await click("page/city")
+	await click("plot/0")
+	await click("build/morgue")
+	await click("rogue/show")
+	check(not u.regions.has("rogue/event/borrow") and u.regions.has("rogue/event/skip"),"revalidate loan after building")
+	await click("rogue/event/skip")
+	c = _event_run("gatekeeper_bet")
+	await _show_run(c)
+	await shot("v09-event-bet")
+	await click("rogue/event/bet")
+	check(Store.load_run(slot).snapshot.city.gold==36,"stake on disk")
+	for id in ["fog_lantern","gatekeeper_bet","mine_iou","blind_bonesmith"]:
+		c = _event_run(id)
+		await _show_run(c)
+		var initial: int = u.prep.gold
+		await click("rogue/event/skip",true)
+		check(Store.load_run(slot).snapshot.roguelike.choice.result.option_id=="skip" and u.prep.gold==initial,"declined "+id)
+
+func _v09_prices() -> void:
+	var c := Campaign.new(1214,"default","fog_valley","stitcher")
+	_breach(c)
+	_breach(c)
+	check(c.choose_node("n1a").ok and c.resolve_event("skip").ok,"skip before price fixture")
+	var s: Dictionary = c.d.city
+	s.gold = 80
+	s.mana = 40
+	check(City.confirm_build(s,0,"mine").ok and City.confirm_build(s,1,"morgue").ok,"price buildings")
+	s.morgue.append({"id":"r1_2","wave_index":1,"stored_wave":1,"uid":2,"kind":"wolf",
+		"revive_kind":"wolf","pool":["wolf_fang","leech_fang"],"roll":0})
+	s.cards.s1.grafts.web_silk = "fixture"
+	c.d.roguelike.relics = ["blank_deed","stitch_needle","vigil_candle","empty_coffin_drum"]
+	Forge.assign(s,1,"")
+	await _show_run(c)
+	check(u.workshop._resolved(s,"s1").cost==12 and c.preview_opening().advance_ticks==40,"stitcher and drum")
+	check(Main.RogueUI.discounts(u).size()==3,"only live discounts")
+	await shot("v09-prep-discounts")
+	await click("page/city")
+	await shot("v09-city-discounts")
+	await click("remain/r1_2/revive")
+	await shot("v09-candle-revive")
+	await click("accept")
+	check(s.mana==25 and not s.morgue,"revive cost")
+	await click("upgrade/plot_0")
+	check(s.gold==46 and Main.RogueUI.used(c.d.roguelike,"blank_deed",false),"14 gold upgrade")
+	await click("page/forge")
+	await click("select/s1")
+	await click("remove/web_silk")
+	await shot("v09-needle-detach")
+	await click("detach")
+	check(s.mana==24 and Store.load_run(slot).snapshot.roguelike.prep_used.size()==3 and Main.RogueUI.discounts(u).is_empty(),"three discounts consumed")
+	await click("page/scout")
+	check(c.preview_opening().reason!="","drum status after detaching")
+	await shot("v09-prep-spent")
+
+
+func _v09_battle() -> void:
+	var c := Campaign.new(1214,"default","fog_valley","harbinger")
+	# Earn a fresh lord without changing the two deployed cards.
+	u.profile.select_lord("warden")
+	u.profile.d.unlocked_lords.erase("stitcher")
+	for kind in ["necromancer","wraith"]:
+		c.d.city.cards[kind] = Units.card(kind,kind)
+		c.d.city.materials.part = {"organ":"web_silk","source":"fixture"}
+		check(c.confirm_fusion(kind,"part").ok,"unique creation "+kind)
+	c.d.roguelike.relics = ["soul_bell","lantern_path","stitch_needle","blank_deed"]
+	await _show_run(c)
+	await click("start")
+	await advance(2)
+	var b := u.battle
+	for unit in b.d.units:
+		if not unit.enemy and unit.lane==0:
+			unit.x = 500.0
+			unit.y = C.LANE_Y[0]
+			unit.speed = 35.0
+		elif not unit.enemy:
+			unit.x = 650.0
+	b._update_lines()
+	u.refresh()
+	await click("rogue/info/soul_bell")
+	check(not b.paused and "渡魂铃" in u.message and "pause" in u.regions,"passive battle detail")
+	u.message_time = 0
+	await click("tab/0")
+	await click("transfer")
+	check("渡魂铃 · 4.0s" in u.hud.transfer_text(b.preview_transfer(0,"all")),"bell eta")
+	await shot("v09-battle-relics")
+	await click("ratio/all")
+	check(Main.RogueUI.used(u.view.roguelike,"soul_bell",true),"first order darkens bell")
+	await click("summon/s1")
+	u.pointer = point(1,620)
+	u.refresh()
+	check("异路灯 · 3.0s" in u.hud.lantern_hint(u),"lamp channel")
+	await shot("v09-battle-lantern")
+	await tap(point(1,620),true)
+	check(Main.RogueUI.used(u.view.roguelike,"lantern_path",true) and b.d.reserved==10,"lamp spent once")
+	await click("pause")
+	u.free()
+	await mount()
+	await click("continue")
+	check(u.battle.paused and u.view.roguelike.battle_used.size()==2,"cold paused charges")
+	await click("resume")
+	# Exercise both portrait fallbacks and the detached stage adapter without changing simulation IDs.
+	b = u.battle
+	b._batch(Units.stats("enemy_mage"),0,704,"enemy",1)
+	b._batch(Units.stats("enemy_wraith"),1,679,"enemy",1)
+	u.refresh()
+	await shot("v09-battle-spent")
+	check(b.d.units.back().kind=="enemy_wraith","no simulation alias")
+	b.d.city.gate_hp = 0
+	await advance(0.1)
+	check(u.phase==Campaign.CAMPAIGN_LOSS and u.profile.d.runs[0].lord_id=="harbinger","lord persisted in record")
+	check("stitcher" in u.profile.d.runs[0].new_lords and "stitcher" in u.run.d.meta_log.profile_receipt.new_lords,
+		"new lord in both receipts")
+	await shot("v09-lord-report")
+	await click("findings")
+	await shot("v09-lord-findings")
+	await click("close")
+	await click("retry")
+	check(u.run.d.lord_id=="harbinger" and u.prep.mana_cap==75 and u.run.d.run_seed==1214,"retry keeps lord")
+	await click("menu")
+	await click("home")
+	await click("monument")
+	await shot("v09-lord-monument")
+	await click("replay/0")
+	await click("new")
+	check(u.run.d.lord_id=="harbinger","monument replay ignores current selection")
+	await click("menu")
+	await click("home")
+	u.profile.d.runs[0].erase("lord_id")
+	await click("monument")
+	await click("replay/0")
+	await click("new")
+	check(u.run.d.lord_id=="warden" and Main.RogueUI.lord({"lord_id":"warden_classic"})=="warden","legacy lord fallback")
+
+
+func roguelike() -> void:
+	await _v09_archive()
+	await _v09_relics()
+	await _v09_events()
+	await _v09_prices()
+	await _v09_battle()
+	print("V09 UI ",screen," choices, discounts, lords, 31 entries and passive HUD complete")
 
 
 func protect_saves() -> void:

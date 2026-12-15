@@ -2,6 +2,7 @@ extends Node
 ## Small monophonic voices, synthesized once at startup. Rate in Hz, duration in seconds.
 const RATE := 22050
 const NOTES := {
+	"relic": [659.26, 0.84],
 	"build": [164.81, 0.36], "boss": [61.74, 1.1],
 	"click": [650.0, 0.075], "forge": [440.0, 0.58], "start": [196.0, 0.42],
 	"hit": [96.0, 0.10], "summon": [784.0, 0.30], "gate": [73.0, 0.36],

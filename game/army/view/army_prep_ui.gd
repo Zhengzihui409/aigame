@@ -3,11 +3,16 @@ const Forge = preload("res://army/sim/army_forge.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const CityUI = preload("res://army/view/army_city_ui.gd")
+const City = preload("res://army/sim/army_city.gd")
+const Lords = preload("res://army/data/lords.gd")
+const Relics = preload("res://army/data/relics.gd")
 const C = preload("res://army/data/config.gd")
 const EFFECT := {
 	"bone_marrow":"战死裂生 2 名短命骨卒", "web_silk":"首击定身 2秒，再半速 3秒",
 	"wolf_fang":"目标余血不高于40%时伤害×1.5", "bat_wing":"移速 +25%",
 	"venom_sac":"普攻施毒，每秒7伤，持续3秒", "iron_plate":"普攻与重击减伤25%",
+	"soul_siphon":"每3击治疗同路伤兵18点", "frost_touch":"减速35%，攻间+20%，持续2.5秒",
+	"volatile_core":"战死时对周围敌军造成42伤害",
 }
 var city := CityUI.new()
 var page := "scout"
@@ -20,6 +25,7 @@ var offset := 0
 var pool := 0
 const PICKER_PAGE := 14
 var picker_start := 0
+var organ_page := 0
 
 
 func back() -> bool:
@@ -53,6 +59,7 @@ func act(u, key: String) -> bool:
 		"more": offset = int(id)
 		"lane": return Forge.set_main_lane(s,int(id),1-s.barracks[int(id)].lane)
 		"picker": picker_start = int(id)
+		"organs": organ_page = int(id)
 		"camp","fill":
 			picker_start = 0
 			camp = int(id)
@@ -83,6 +90,7 @@ func act(u, key: String) -> bool:
 			base = ""
 			mat = ""
 		"enemy","info","part","remove":
+			organ_page = 0
 			modal = key.get_slice("/",0)
 			detail = id
 		"detach":
@@ -130,7 +138,7 @@ func draw(u) -> void:
 	u.diamond(coin,5,u.INK)
 	u.label(str(s.gold),x+65,35,25,u.GOLD)
 	if not u.Campaign._last_wave(u.run.d):
-		u.label("+%d" % s.income,x+127,36,18,u.GOLD)
+		u.label("+%d" % (s.income-u.run.d.roguelike.pending.get("debt",0)),x+127,36,18,u.GOLD)
 	u.hud._gem(u,Vector2(x+218,36),15,u.ICE)
 	u.label("%d / %d" % [s.mana,s.mana_cap],x+299,35,24,u.ICE)
 	for i in 3:
@@ -149,6 +157,7 @@ func draw(u) -> void:
 			u.glow(r.get_center(),108,Color("84eaff31"))
 			u.diamond(Vector2(cx,130),6,u.ICE)
 		u.label(["城 建","工 坊","出 征"][i],cx,104,24,u.ICE if active else u.GOLD,true)
+	u.rogue.header(u,x)
 	match page:
 		"city": city.draw(u)
 		"forge":
@@ -159,12 +168,13 @@ func draw(u) -> void:
 			_lineup(u,x)
 	if modal:
 		_dialog(u,x)
+	u.rogue.draw(u,x)
 
 
 func _resolved(s: Dictionary,id: String) -> Dictionary:
 	var index := Forge.slot_of(s,id)
 	var pct: int = s.buildings[s.barracks[index].instance_id].interval_pct if index >= 0 else 100
-	return Units.resolve_card(s.cards[id],s.mana_cap,pct)
+	return City.resolve_card(s,s.cards[id],pct)
 
 
 func _lineup(u,x: float) -> void:
@@ -172,6 +182,11 @@ func _lineup(u,x: float) -> void:
 	var count: int = s.barracks.size()
 	var stride := minf(380,1230.0/count)
 	var empty := false
+	var opening: Dictionary = u.run.preview_opening()
+	var speeds := {}
+	for row in opening.lineup:
+		if row.has("speed"):
+			speeds[row.instance_id] = row.speed
 	for i in count:
 		var b: Dictionary = s.barracks[i]
 		var left := x+(i-count*0.5)*stride+5
@@ -185,21 +200,39 @@ func _lineup(u,x: float) -> void:
 			u.label(("%.2f"%c.interval_sec).trim_suffix("0")+"s",left+41,680,18,u.ICE)
 			if lost:
 				u.draw_rect(Rect2(left+8,609,82,80),Color("260c1988"))
-			u.label(c.name if count <= 4 else Units.DEFS[c.kind].name,left+92,667,18,u.RED if lost else u.CREAM,false,true)
+			u.label(c.name if count <= 4 else Units.DEFS[c.kind].name,left+76,667,18,u.RED if lost else u.CREAM,false,true)
 		else:
 			empty = true
 			u.label("+",left+48,649,38,u.GOLD)
-			u.label("空营",left+92,667,19,u.GOLD,false,true)
-		u.label("%d营   Lv%d"%[i+1,s.buildings[b.instance_id].level],left+92,631,18,u.MUTED,false,true)
+			u.label("空营",left+76,667,19,u.GOLD,false,true)
+		var caption := "%d营   Lv%d"%[i+1,s.buildings[b.instance_id].level]
+		var tint: Color = u.MUTED
+		if b.instance_id in speeds:
+			caption = "%d营  %+d%%"%[i+1,roundi((speeds[b.instance_id]-1)*100)]
+			tint = u.ICE if speeds[b.instance_id]>1 else u.RED
+		u.label(caption,left+76,631,18,tint,false,true)
 		u.button("lane/%d"%i,Rect2(r.end.x-60,622,48,54),"上" if b.lane == 0 else "下","ice",21)
-	if empty and page == "scout":
-		u.label("有空营",x+350,550,21,u.GOLD,true)
+	if page == "scout":
+		if Relics.has_relic(s,"empty_coffin_drum"):
+			var effect: String = opening.reason if not opening.drum_id else "第2批提前 %ss"%str(opening.advance_ticks*C.STEP).trim_suffix(".0")
+			u.label("空棺鼓 · "+effect,x-403,550,20,u.ICE,true)
+		if speeds:
+			u.label("提灯 · 首批行军速度",x+398,550,20,u.ICE,true)
+		elif empty:
+			u.label("有空营",x+398,550,21,u.GOLD,true)
 
 
 func _scout(u,x: float) -> void:
 	var wave: Dictionary = u.run.d.wave
 	var target: String = {"normal":"守城或破营","timed_siege":"%d秒破黑铁要塞"%(wave.time_limit_ticks*C.STEP),"boss_hunt":"斩杀无冕骨王"}[wave.wave_type]
 	var tint: Color = u.GOLD if wave.wave_type == "normal" else u.RED
+	if wave.get("template_name",""):
+		u.hud._plate(u,Rect2(x-563,158,183,52),Color("281d20"),u.hud.RIM,15)
+		u.hud._gem(u,Vector2(x-536,184),6,u.GOLD)
+		u.label(wave.template_name,x-460,184,22,u.GOLD,true)
+	var savings: Array = u.RogueUI.discounts(u)
+	if savings:
+		u.label("   ".join(savings),x+440,184,18,u.ICE)
 	u.glow(Vector2(x,192),420,Color(tint,0.12))
 	u.label(wave.name,x-178,184,32,u.CREAM,true)
 	u.diamond(Vector2(x-53,185),7,tint)
@@ -227,11 +260,17 @@ func _scout(u,x: float) -> void:
 			u.regions["enemy/%s/%d"%[k,lane]] = r
 			if boss or r.has_point(u.pointer):
 				u.panel(r,Color("351522") if boss else u.PANEL,u.RED if boss else u.EDGE)
-			u.glow(Vector2(cx-45,y),135,Color("ff6f5333"))
-			u._draw_portrait(u,k,[],Rect2(cx-94,y-49,96,98),true)
-			u.label(Units.DEFS[k].name,cx+47,y-16,18,u.RED if boss else u.CREAM,true)
-			u.label("%ds 降临"%arrival if boss else "× %d"%counts[k],cx+47,y+18,20,u.RED)
-	u.button("start",Rect2(x-207,513,414,70),"出   征","gold",28)
+			var compact := stride < 214
+			var center := Vector2(cx-39,y-14) if compact else Vector2(cx-54,y)
+			var size := Vector2(72,70) if compact else Vector2(96,98)
+			u.glow(center,135,Color("ff6f5333"))
+			u._draw_portrait(u,k,[],Rect2(center-size/2,size),true)
+			u.label(Units.DEFS[k].name,cx if compact else cx+47,y+35 if compact else y-16,18,u.RED if boss else u.CREAM,true)
+			u.label("%ds 降临"%arrival if boss else "× %d"%counts[k],cx+40,y-14 if compact else y+18,20,u.RED)
+	var start := "出   征"
+	if u.rogue.pending(u):
+		start = "出征 · 跳过"+("遗物" if u.run.extra_choice().kind=="relic" else "事件")
+	u.button("start",Rect2(x-207,513,414,70),start,"gold",28)
 
 
 func _forge(u,x: float) -> void:
@@ -253,7 +292,8 @@ func _forge(u,x: float) -> void:
 			u.draw_circle(at,6,u.RED if i>=c.capacity else (u.ICE if i<c.load else u.EDGE))
 		for i in c.organs.size():
 			var id: String = c.organs[i]
-			var r := Rect2(x+(i-(c.organs.size()-1)*0.5)*54-24,520,48,48)
+			var step := minf(54,560.0/c.organs.size())
+			var r := Rect2(x+(i-(c.organs.size()-1)*0.5)*step-step/2,520,step,48)
 			var can_remove: bool = id in s.cards[base].grafts
 			u.regions[("remove/" if can_remove else "part/")+id] = r
 			var new_part: bool = p.ok and id not in p.before.organs
@@ -274,7 +314,7 @@ func _forge(u,x: float) -> void:
 			_item(u,id,cx,310,96)
 			if i:
 				u.label("消耗",cx,402,19,u.RED,true)
-				u.label(Units.resolve_card(s.cards[id]).name if id in s.cards else Organs.DEFS[s.materials[id].organ].name,cx,429,18,u.MUTED)
+				u.label(_resolved(s,id).name if id in s.cards else Organs.DEFS[s.materials[id].organ].name,cx,429,18,u.MUTED)
 		else:
 			u.label("+",cx,309,37,u.MUTED)
 	u.button("swap",Rect2(x-53,146,106,44),"⇄","ice" if base and mat in s.cards else "off",26)
@@ -283,7 +323,7 @@ func _forge(u,x: float) -> void:
 
 func _item(u,id: String,x: float,y: float,size: float) -> void:
 	if id in u.prep.cards:
-		u.face(Units.resolve_card(u.prep.cards[id]),x,y,size)
+		u.face(_resolved(u.prep,id),x,y,size)
 	else:
 		u._draw_organ_badge(u,u.prep.materials[id].organ,Rect2(x-size/2,y-size/2,size,size))
 
@@ -374,7 +414,7 @@ func _dialog(u,x: float) -> void:
 		u.label("所有兵营均为空",x,297,29,u.RED,true)
 		u.label("无法出兵与召援",x,348,21,u.CREAM)
 		u.button("regroup",Rect2(x-251,393,235,58),"去编组","gold",22)
-		u.button("force_start",Rect2(x+16,393,235,58),"仍要出征","",21)
+		u.button("force_start",Rect2(x+16,393,235,58),"跳过选择并出征" if u.rogue.pending(u) else "仍要出征","",21)
 		return
 	if modal == "menu":
 		u.menu()
@@ -416,7 +456,7 @@ func _dialog(u,x: float) -> void:
 			if slot >= 0:
 				u.label("%d营"%(slot+1),cx-39,y-53,18,u.GOLD)
 			if id in s.cards:
-				var card := Units.resolve_card(s.cards[id])
+				var card := _resolved(s,id)
 				for j in card.organs.size():
 					u._draw_organ_badge(u,card.organs[j],Rect2(cx-58+(j%5)*23,y+25-floori(j/5.0)*24,23,23))
 			u.label(Units.DEFS[s.cards[id].kind].name if id in s.cards else Organs.DEFS[s.materials[id].organ].name,cx,y+66)
@@ -459,7 +499,7 @@ func _part(u,x: float,id: String) -> void:
 	u.label(EFFECT.get(id,Organs.DEFS[id].effect),x,398,20,u.ICE)
 	if modal == "remove":
 		var p := Forge.preview_detach(u.prep,base,id)
-		u.button("detach",Rect2(x+11,446,210,54),"拆 · %d灵"%C.REMOVE_COST,"gold" if p.ok else "off",22)
+		u.button("detach",Rect2(x+11,446,210,54),"拆 · "+u.RogueUI.price(p,"灵"),"gold" if p.ok else "off",22)
 	u.button("close",Rect2(x-220 if modal=="remove" else x-105,446,210,54),"返回")
 
 
@@ -470,9 +510,15 @@ func _details(u,x: float,c: Dictionary) -> void:
 	u.label("生命 %s     攻击 %s     攻间 %ss     射程 %s     移速 %s"%[c.hp,c.damage,c.cooldown*C.STEP,c.reach,c.speed],x+71,155,21)
 	u.label("每批 %d     间隔 %ss     增援 %d灵     稳定 %ds     衰败 %d%%/s"%[c.batch,c.interval_sec,c.cost,c.stable_ticks*C.STEP,c.decay_rate_per_sec*100],x+71,201,19,u.ICE)
 	u.label("负荷 %d / %d     超载 = 负荷超出容量的部分"%[c.load,c.capacity],x+71,252,19,u.GOLD)
-	u.label("每超载1点，基础间隔 +%d%%，增援费 +%d%%，向上取整。"%[C.LOAD_TIME,C.LOAD_COST],x+71,287,18,u.MUTED)
-	for i in c.organs.size():
-		var id: String = c.organs[i]
+	var lord_id: String = u.profile.d.selected_lord if u.in_hub else u.prep.lord_id
+	var percent: int = Lords.traits(lord_id).get("load_cost",C.LOAD_COST)
+	u.label("每超载1点，基础间隔 +%d%%，增援费 +%d%%，向上取整。"%[C.LOAD_TIME,percent],x+71,287,18,u.MUTED)
+	if c.organs.size()>10:
+		var next := 1-organ_page
+		u.button("organs/%d"%next,Rect2(x+205,593,169,55),"更多器官   %d/2"%(organ_page+1))
+	for index in range(organ_page*10,mini(c.organs.size(),(organ_page+1)*10)):
+		var i := index%10
+		var id: String = c.organs[index]
 		var cx: float = x-466+(i%2)*491
 		var y: float = 353+floori(i/2.0)*51
 		u._draw_organ_badge(u,id,Rect2(cx,y-20,40,40))

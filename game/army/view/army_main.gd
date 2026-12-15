@@ -16,6 +16,7 @@ const Hud = preload("res://army/view/army_hud.gd")
 const Sound = preload("res://army/view/army_sound.gd")
 const Stage = preload("res://army/view/army_stage.gd")
 const Actors = preload("res://army/view/army_actors.gd")
+const RogueUI = preload("res://army/view/army_roguelike_ui.gd")
 const RECYCLE_SECONDS := 1.8
 var SANS := preload("res://art/type/watch-sans.otf").duplicate() as FontFile
 var SERIF := preload("res://art/type/watch-serif.otf").duplicate() as FontFile
@@ -63,6 +64,7 @@ var reward := RewardUI.new()
 var styles := {}
 var view := {}
 var workshop := PrepUI.new()
+var rogue := RogueUI.new()
 var hud := Hud.new()
 var sound := Sound.new()
 var stage = Stage.new()
@@ -210,13 +212,13 @@ func _depart(record := {}) -> void:
 	if sync_pending and not checkpoint():
 		return
 	if record:
-		if not run.start(record.seed, record.starter_id, record.chapter_id):
+		if not run.start(record.seed, record.starter_id, record.chapter_id, RogueUI.lord(record)):
 			return
 	elif world == null:
 		world = WorldUI.new()
 		return
 	elif not world.can_depart(self, world.selected) or not run.start(
-			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley"):
+			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley", profile.d.selected_lord):
 		return
 	world = null
 	in_hub = false
@@ -250,6 +252,8 @@ func transition() -> void:
 	accumulator = 0
 	speed = 1
 	workshop = PrepUI.new()
+	rogue = RogueUI.new()
+	rogue.expanded = phase == PREP and rogue.pending(self)
 	reward = RewardUI.new()
 	hud = Hud.new()
 	message_time = 0
@@ -272,7 +276,7 @@ func refresh(sync_stage := true) -> void:
 		view = battle.ui_state()
 		if battle != bound_battle:
 			bound_battle = battle
-			stage.bind(battle)
+			stage.bind(RogueUI.stage_source(battle))
 		if sync_stage:
 			stage.tick_visual(0.0, battle.paused)
 		stage.set_overlay(hud.overlay(self))
@@ -355,7 +359,7 @@ func back() -> void:
 	elif recycle_time > 0:
 		recycle_time = 0.0
 	elif phase == PREP:
-		if not workshop.back():
+		if not rogue.back() and not workshop.back():
 			workshop.modal = "menu"
 	elif not reward.back():
 		reward.modal = "menu"
@@ -595,7 +599,8 @@ func activate(action: String, pos: Vector2) -> void:
 	elif action in ["again","depart"]:
 		_depart()
 	elif action == "retry":
-		_depart({"seed":run.d.run_seed, "starter_id":run.d.starter_id, "chapter_id":run.d.chapter_id})
+		_depart({"seed":run.d.run_seed, "starter_id":run.d.starter_id, "chapter_id":run.d.chapter_id,
+			"lord_id":RogueUI.lord(run.d)})
 	elif action.begins_with("replay/"):
 		var record: Dictionary = profile.d.runs[int(action.get_slice("/",1))]
 		if unfinished:
@@ -619,6 +624,9 @@ func activate(action: String, pos: Vector2) -> void:
 		hub.act(self, action)
 	elif phase == Campaign.MAP:
 		_choose_route(action)
+	elif action.begins_with("rogue/"):
+		if rogue.act(self,action):
+			checkpoint()
 	elif phase == PREP:
 		if action == "start" and prep.barracks.all(func(b): return b.card_id == ""):
 			workshop.modal = "empty"
@@ -678,7 +686,7 @@ func _draw() -> void:
 		hud.draw(self)
 	else:
 		reward.draw(self)
-	if sync_pending and (phase == Campaign.MAP or (phase == PREP and run.d.last_migration)) and not archive_error:
+	if sync_pending and phase in [Campaign.MAP, PREP] and not archive_error:
 		dialog(448, 214)
 		label("远征进度未保存",width/2,321,24,RED,true)
 		button("save_again",Rect2(width/2-126,375,252,58),"重试保存","gold",22)
@@ -686,11 +694,15 @@ func _draw() -> void:
 		dialog(590, 266)
 		label("重开将覆盖本局进度", width/2, 297, 28, RED, true)
 		var id: String = replay.starter_id if replay else profile.d.selected_starter
-		label(Starters.DEF[id].name + ("  ·  种子 %d"%replay.seed if replay else "  ·  新种子"), width/2, 348, 20)
+		var lord_id: String = RogueUI.lord(replay) if replay else profile.d.selected_lord
+		label("%s  ·  %s  ·  "%[RogueUI.Lords.DEFS[lord_id].name,Starters.DEF[id].name] +
+			("种子 %d"%replay.seed if replay else "新种子"), width/2, 348, 20)
 		button("cancel", Rect2(width/2-235,386,212,58), "取消")
 		button("new", Rect2(width/2+23,386,212,58), "同种子再战" if replay else "开始新局", "gold")
 	if message_time > 0 and not (phase == BATTLE and hud.mode == "summon" and pick(pointer) >= 0):
 		var y := 546 if phase == BATTLE and not hud.menu else 95
+		if phase == BATTLE and hud.mode == "transfer":
+			y = 164
 		panel(Rect2(width / 2 - 218, y, 436, 44), INK, GOLD)
 		label(message, width / 2, y + 22, 18, GOLD)
 
@@ -806,9 +818,15 @@ func sigil(p: Vector2, radius: float, tint: Color) -> void:
 			hud._gem(self,p+dir*radius,6,tint)
 
 
-func _draw_portrait(canvas, kind: String, organs: Array, rect: Rect2, enemy := false) -> void:
-	Actors.draw_portrait(canvas, kind, organs, rect, enemy)
+func _draw_portrait(canvas, kind: String, organs: Array, rect: Rect2, enemy := false, silhouette := false) -> void:
+	if RogueUI.needs_portrait(kind):
+		RogueUI.emblem(canvas,kind,rect,silhouette)
+	else:
+		Actors.draw_portrait(canvas, kind, organs, rect, enemy, silhouette)
 
 
-func _draw_organ_badge(canvas, organ_id: String, rect: Rect2) -> void:
-	Actors.draw_organ_icon(canvas, organ_id, rect)
+func _draw_organ_badge(canvas, organ_id: String, rect: Rect2, silhouette := false) -> void:
+	if organ_id in Actors.PARTS:
+		Actors.draw_organ_icon(canvas, organ_id, rect, silhouette)
+	else:
+		RogueUI.emblem(canvas,organ_id,rect,silhouette)
