@@ -1,23 +1,31 @@
 extends RefCounted
-const Actors = preload("res://army/view/army_actors.gd")
 const Forge = preload("res://army/sim/army_forge.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
-const Waves = preload("res://army/data/waves.gd")
+const CityUI = preload("res://army/view/army_city_ui.gd")
 const C = preload("res://army/data/config.gd")
-const W := 364
-const F := 484
-var wave := Waves.fog()
+const EFFECT := {
+	"bone_marrow":"战死裂生 2 名短命骨卒", "web_silk":"首击定身 2秒，再半速 3秒",
+	"wolf_fang":"目标余血不高于40%时伤害×1.5", "bat_wing":"移速 +25%",
+	"venom_sac":"普攻施毒，每秒7伤，持续3秒", "iron_plate":"普攻与重击减伤25%",
+}
+var city := CityUI.new()
+var page := "scout"
 var base := ""
 var mat := ""
 var modal := ""
 var detail := ""
+var camp := 0
+var offset := 0
+var pool := 0
 
 
 func back() -> bool:
 	if modal != "":
 		modal = ""
-	elif base != "" or mat != "":
+	elif city.back():
+		pass
+	elif page == "forge" and (base or mat):
 		base = ""
 		mat = ""
 	else:
@@ -27,308 +35,421 @@ func back() -> bool:
 
 func act(u, key: String) -> bool:
 	var s: Dictionary = u.prep
-	var parts := key.split("/")
-	var id := parts[1] if parts.size() > 1 else ""
-	match parts[0]:
-		"scout": modal = "scout"
-		"close", "cancel": back()
-		"lane": return Forge.set_main_lane(s, int(id), int(parts[2]))
+	var id := key.get_slice("/",1)
+	match key.get_slice("/",0):
+		"workshop": page = "forge"
+		"page":
+			page = id
+			city.back()
+		"close": back()
+		"menu","help": modal = key
+		"pool":
+			pool = int(id)
+			offset = 0
+		"more": offset = int(id)
+		"lane": return Forge.set_main_lane(s,int(id),1-s.barracks[int(id)].lane)
+		"camp","fill":
+			camp = int(id)
+			modal = key.get_slice("/",0)
 		"assign":
 			modal = ""
-			return Forge.assign(s, int(id), detail)
-		"take": return Forge.assign(s, int(id), "")
-		"info":
-			detail = id
-			modal = "info"
-		"detach":
-			var detached := Forge.detach(s, detail, id)
-			if not detached.ok:
-				u.tell(detached.reason)
-				return false
-			modal = ""
-			base = ""
-			mat = ""
-			return true
-		"select":
-			modal = ""
-			if s.materials.has(id):
+			return Forge.assign(s,camp,id)
+		"fill_card":
+			if camp == 0:
+				base = id
+			else:
 				mat = id
-			elif base == id:
+			modal = ""
+		"select","unslot":
+			if id == base:
 				base = ""
-			elif mat == id:
+			elif id == mat:
 				mat = ""
-			elif base == "":
+			elif base == "" and id in s.cards:
 				base = id
 			else:
 				mat = id
-		"fill0", "fill1":
-			modal = key
-		"choose":
-			if modal == "fill0":
-				base = id
-			else:
-				mat = id
-			modal = ""
-		"preview":
-			for card in s.cards:
-				if base == "" and card != mat:
-					base = card
-				elif mat == "" and card != base:
-					mat = card
-			if mat == "" and not s.materials.is_empty():
-				mat = s.materials.keys()[0]
 		"swap":
 			var old := base
 			base = mat
 			mat = old
-		"fuse":
-			var p := Forge.fuse(s, base, mat)
-			if not p.ok:
-				u.tell(p.reason)
-				return false
-			u.sound.play("forge")
-			u.tell("缝魂完成 · " + p.after.name)
+		"cancel":
 			base = ""
 			mat = ""
+		"enemy","info","part","remove":
+			modal = key.get_slice("/",0)
+			detail = id
+		"detach":
+			var result := Forge.detach(s,base,detail)
+			if result.ok:
+				modal = ""
+				mat = ""
+				pool = 1
+				offset = 0
+				u.sound.play("forge")
+			else:
+				u.tell(result.reason)
+			return result.ok
+		"fuse","discard":
+			var p := Forge.preview_fusion(s,base,mat)
+			if p.ok and p.conflicts and key == "fuse":
+				modal = "conflict"
+				return false
+			var result := Forge.fuse(s,base,mat,key == "discard" and modal == "conflict")
+			if not result.ok:
+				u.tell(result.reason)
+				return false
+			modal = ""
+			base = result.product.id
+			mat = ""
+			offset = 0
+			pool = 0
+			u.sound.play("forge")
 			return true
+		_: return city.act(u,key)
 	return false
 
 
 func draw(u) -> void:
-	var mid: float = u.width / 2
-	var left := (mid - F / 2 - W) / 2
-	var right: float = u.width - left - W
-	u.draw_rect(Rect2(0, 0, u.width, 88), Color("071426ed"))
-	u.draw_line(Vector2(0, 87), Vector2(u.width, 87), u.GOLD)
-	u.icon("tower", Vector2(left + 32, 43), 74)
-	u.label(wave.name, left + 78, 30, 30, u.CREAM, true, true)
-	u.label("普通波 · 破营或守满清场", left + 78, 64, 18, u.MUTED, false, true)
-	u.diamond(Vector2(mid - 180, 44), 10, u.GOLD)
-	u.label("金币  %d" % u.prep.gold, mid - 124, 43, 21, u.GOLD)
-	u.icon("soul", Vector2(mid - 22, 43), 40)
-	u.label("灵力  %d / %d" % [u.prep.mana, u.prep.mana_cap], mid + 70, 43, 21, u.ICE)
-	u.button("reset", Rect2(right, 20, 148, 48), "重置初始阵容")
-	u.button("start", Rect2(right + 162, 13, 202, 62), "开始交战", "gold", 25)
-	for x in [left, right]:
-		u.panel(Rect2(x, 104, W, 600), u.PANEL, u.EDGE, true)
-	_heading(u, left + W / 2, "兵营编组")
-	_heading(u, right + W / 2, "战前侦察")
-	_barracks(u, left)
-	_forge(u, mid)
-	_scout(u, right + W / 2)
-	if modal != "":
-		u.regions.clear()
-		u.draw_rect(Rect2(0, 0, u.width, 720), Color("030919cf"))
-		if modal == "scout":
-			_plan(u, mid)
-		elif modal.begins_with("fill"):
-			_choices(u, mid)
-		else:
-			_details(u, mid)
-
-
-func _heading(u, x: float, title: String) -> void:
-	for sign_x in [-1, 1]:
-		u.draw_line(Vector2(x + 72 * sign_x, 138), Vector2(x + 144 * sign_x, 138), u.EDGE)
-		u.diamond(Vector2(x + 72 * sign_x, 138), 4, u.GOLD)
-	u.label(title, x, 137, 26, u.GOLD, true)
-
-
-func _barracks(u, x: float) -> void:
+	var x: float = u.width/2
 	var s: Dictionary = u.prep
-	for i in 2:
+	u.draw_rect(Rect2(0,0,u.width,73),Color("080e19f9"))
+	u.hud._bar(u,x-413,235,"城门",s.gate_hp,C.GATE_HP,u.hud.FLAME)
+	u.icon("tower",Vector2(x-582,34),60)
+	u.label("第 %d / 5 波" % u.run.d.wave_index,x-500,35,23,u.CREAM,true)
+	var coin := Vector2(x-96,36)
+	u.draw_circle(coin,17,u.GOLD)
+	u.draw_circle(coin,14,Color("8d5429"))
+	u.diamond(coin,10,u.GOLD)
+	u.diamond(coin,5,u.INK)
+	u.label(str(s.gold),x-40,35,25,u.GOLD)
+	if u.run.d.wave_index < C.PLANS.size():
+		u.label("+%d" % s.income,x+21,36,18,u.GOLD)
+	u.hud._gem(u,Vector2(x+139,36),15,u.ICE)
+	u.label("%d / %d" % [s.mana,s.mana_cap],x+218,35,24,u.ICE)
+	for i in 3:
+		var r := Rect2(x+416+i*70,11,58,50)
+		u.button(["help","mute","menu"][i],r,"?" if i == 0 else "","",24)
+		if i:
+			u.hud._mark(u,r.get_center(),("silent" if u.sound.muted else "mute") if i == 1 else "menu",u.GOLD,0.84)
+	for i in 3:
+		var id: String = ["city","forge","scout"][i]
+		var cx: float = x+(i-1)*208
+		var active := id == page
+		var r := Rect2(cx-100,79,200,51)
+		u.regions["page/"+id] = r
+		u.hud._plate(u,r,Color("15344a") if active else u.INK,u.ICE if active else u.hud.BRONZE)
+		if active:
+			u.glow(r.get_center(),108,Color("84eaff31"))
+			u.diamond(Vector2(cx,130),6,u.ICE)
+		u.label(["城 建","工 坊","出 征"][i],cx,104,24,u.ICE if active else u.GOLD,true)
+	match page:
+		"city": city.draw(u)
+		"forge":
+			_forge(u,x)
+			_lineup(u,x)
+		"scout":
+			_scout(u,x)
+			_lineup(u,x)
+	if modal:
+		_dialog(u,x)
+
+
+func _lineup(u,x: float) -> void:
+	var s: Dictionary = u.prep
+	var count: int = s.barracks.size()
+	var stride := minf(380,1230.0/count)
+	var empty := false
+	for i in count:
 		var b: Dictionary = s.barracks[i]
-		var y := 166 + i * 206
-		u.panel(Rect2(x + 15, y, W - 30, 196), u.INK, u.EDGE)
-		var id: String = b.card_id
-		if id == "":
-			u.label("%d 号营 · 空营" % (i + 1), x + W / 2, y + 52, 22, u.MUTED, true)
-			u.label("不自动出兵 · 点库存卡编入", x + W / 2, y + 98, 18, u.MUTED)
+		var left := x+(i-count*0.5)*stride+5
+		var r := Rect2(left,603,stride-10,93)
+		var lost: bool = page == "forge" and b.card_id == mat and Forge.preview_fusion(s,base,mat).ok
+		u.hud._plate(u,r,u.INK,u.RED if lost else u.hud.BRONZE)
+		u.regions["camp/%d"%i] = Rect2(left,603,stride-77,93)
+		if b.card_id:
+			var c: Dictionary = Units.resolve_card(s.cards[b.card_id],s.mana_cap)
+			u.face(c,left+48,649,69)
+			if lost:
+				u.draw_rect(Rect2(left+8,609,82,80),Color("260c1988"))
+			u.label(c.name if count <= 4 else Units.DEFS[c.kind].name,left+92,667,18,u.RED if lost else u.CREAM,false,true)
 		else:
-			var card := Units.resolve_card(s.cards[id], s.mana_cap)
-			u.face(card, x + 78, y + 72, 100)
-			u.regions["info/" + id] = Rect2(x + 22, y + 4, 112, 135)
-			u.label("%d 号营 · %s" % [i + 1, card.name], x + 141, y + 24, 21, u.CREAM, true, true)
-			u.label("%d 只/批   %.1f 秒   %d 灵" % [card.batch, card.interval_sec, card.cost],
-				x + 141, y + 61, 18, u.MUTED, false, true)
-			var role := "主体" if base == id else ("副材" if mat == id else "")
-			u.button("select/" + id, Rect2(x + 141, y + 88, 192, 42), "选作" + role if role else "放入工坊", "ice" if role else "")
-			u.button("take/%d" % i, Rect2(x + 214, y + 142, 119, 42), "取回库存")
-		for j in 2:
-			u.button("lane/%d/%d" % [i, j], Rect2(x + 28 + j * 89, y + 142, 82, 42),
-				u.LANES[j], "ice" if b.lane == j else "")
-	u.label("库存与闲置器官", x + W / 2, 601, 20, u.GOLD, true)
-	var items: Array = s.materials.keys()
-	for id in s.cards:
-		if Forge.slot_of(s, id) < 0:
-			items.append(id)
-	if items.is_empty():
-		u.label("暂无库存 · 点卡面查看详情", x + W / 2, 653, 18, u.MUTED)
-	for i in items.size():
-		var id: String = items[i]
-		var title: String = Units.resolve_card(s.cards[id]).name if id in s.cards else Organs.DEFS[s.materials[id].organ].name
-		u.button("info/" + id, Rect2(x + 24 + i * 161, 630, 154, 48), title, "ice")
+			empty = true
+			u.label("+",left+48,649,38,u.GOLD)
+			u.label("空营",left+92,667,19,u.GOLD,false,true)
+		u.label("%d营   Lv%d"%[i+1,s.buildings[b.instance_id].level],left+92,631,18,u.MUTED,false,true)
+		u.button("lane/%d"%i,Rect2(r.end.x-60,622,48,54),"上" if b.lane == 0 else "下","ice",21)
+	if empty and page == "scout":
+		u.label("有空营",x+350,550,21,u.GOLD,true)
 
 
-func _forge(u, x: float) -> void:
-	var s: Dictionary = u.prep
-	u.panel(Rect2(x - F / 2, 104, F, 600), Color("0a1c31f2"), Color("628fa7"), true)
-	_heading(u, x, "缝魂工坊")
-	u.glow(Vector2(x, 280), 410, Color("51b7d832"))
-	for radius in [52, 81, 116]:
-		u.draw_arc(Vector2(x, 269), radius, 0, TAU, 100, Color("709daf47"), 1.5, true)
-	for i in 2:
-		var id: String = [base, mat][i]
-		var cx := x + (-136 if i == 0 else 136)
-		u.label("主体 · 保留形态" if i == 0 else "副材 · 牺牲移植", cx, 180, 18, u.ICE if i == 0 else u.GOLD)
-		if id in s.cards:
-			var card := Units.resolve_card(s.cards[id], s.mana_cap)
-			u.face(card, cx, 266, 104)
-			u.label(card.name, cx, 350, 19, u.CREAM)
-		elif id in s.materials:
-			var organ: String = s.materials[id].organ
-			u.icon(organ, Vector2(cx, 267), 95)
-			u.label(Organs.DEFS[organ].name, cx, 350)
-		else:
-			var rect := Rect2(cx - 53, 201, 106, 132)
-			u.panel(rect, Color("102439"), u.EDGE, true)
-			u.label("+", cx, 261, 43, u.ICE, true)
-			u.label("点选兵种" if i == 0 else "兵种或器官", cx, 350, 18, u.MUTED)
-			if s.cards.size() + s.materials.size() >= 2:
-				u.regions["fill%d" % i] = rect
-	u.button("swap", Rect2(x - 58, 243, 116, 50), "⇄ 交换", "ice" if base and mat in s.cards else "off", 20)
-	var recipe := Forge.preview_fusion(s, base, mat)
-	var possible: bool = s.cards.size() + s.materials.size() >= 2
-	u.panel(Rect2(x - 222, 377, 444, 236), Color("081627dc"), u.EDGE)
-	if recipe.ok:
-		_comparison(u, x, recipe)
-	elif possible:
-		u.glow(Vector2(x, 450), 216, Color("5bbfda55"))
-		u.icon("soul", Vector2(x, 444), 94)
-		u.label("缝合两魂，继承器官", x, 513, 23, u.ICE, true)
-		u.label("主体保留容量与批量，副材离营消耗", x, 552, 18, u.CREAM)
-		u.label("先预览两种缝法，再决定是否合成", x, 583, 18, u.MUTED)
-	else:
-		var product := Units.resolve_card(s.cards.values()[0], s.mana_cap)
-		u.face(product, x - 120, 494, 134)
-		u.label(product.name, x + 76, 423, 25, u.ICE, true)
-		for i in product.organs.size():
-			u.label(Organs.DEFS[product.organs[i]].effect, x + 76, 470 + i * 32)
-		u.label("点左侧卡面可拆卸", x + 76, 566, 18, u.MUTED)
-	u.button("cancel", Rect2(x - 222, 630, 132, 54), "取消", "" if base or mat else "off")
-	u.button("fuse" if recipe.ok else "preview", Rect2(x - 78, 630, 300, 54),
-		"确认缝魂" if recipe.ok else ("预览缝魂" if possible else "已完成缝魂"), "ice" if possible else "off", 22)
-
-
-func _comparison(u, x: float, p: Dictionary) -> void:
-	var a: Dictionary = p.after
-	var b: Dictionary = p.before
-	u.face(a, x - 152, 474, 118)
-	u.label(a.name, x + 55, 404, 24, u.ICE, true)
-	for organ in a.organs:
-		if organ not in b.organs:
-			u.label("继承 · " + Organs.DEFS[organ].effect, x + 55, 438, 18, u.ICE)
-	u.label("每批 %d → %d 只    %.1f → %.1f 秒" % [b.batch, a.batch, b.interval_sec, a.interval_sec], x + 55, 472)
-	u.label("增援 %d → %d 灵" % [b.cost, a.cost] + (" · 超灵力上限" if a.over_mana_cap else ""),
-		x + 55, 505, 18, u.RED if a.over_mana_cap else u.CREAM)
-	u.label("负荷 %d/%d → %d/%d" % [b.load, b.capacity, a.load, a.capacity] + (" · 超载" if a.overload else ""),
-		x + 55, 538, 18, u.RED if a.overload else u.CREAM)
-	var loss: String = "失去" + p.lost.name if p.lost else "消耗闲置器官"
-	if p.empty_slot >= 0:
-		loss += "  ·  %d 号营将变空" % (p.empty_slot + 1)
-	u.label(loss, x, 583, 19, u.GOLD)
-
-
-func _scout(u, x: float) -> void:
-	u.panel(Rect2(x - 164, 166, 328, 117), u.INK, u.EDGE)
-	u.icon("shield", Vector2(x - 119, 199), 48)
-	u.label("守满 60 秒并清场", x + 22, 198, 21, u.CREAM, true)
-	u.icon("tower", Vector2(x - 119, 251), 48)
-	u.label("或提前攻破敌大营", x + 22, 250, 21, u.GOLD, true)
+func _scout(u,x: float) -> void:
+	var wave: Dictionary = u.run.d.wave
+	var target: String = {"normal":"守城或破营","timed_siege":"%d秒破黑铁要塞"%(wave.time_limit_ticks*C.STEP),"boss_hunt":"斩杀无冕骨王"}[wave.wave_type]
+	var tint: Color = u.RED if wave.wave_index >= 4 else u.GOLD
+	u.glow(Vector2(x,192),420,Color(tint,0.12))
+	u.label(wave.name,x-178,184,32,u.CREAM,true)
+	u.diamond(Vector2(x-53,185),7,tint)
+	u.label(target,x+108,184,30,tint,true)
 	for lane in 2:
-		var y := 316 + lane * 142
-		var color: Color = u.GOLD if lane == 0 else u.RED
-		Actors.draw_portrait(u, "bone_guard" if lane == 0 else "wolf", [], Rect2(x - 164, y - 24, 76, 70))
-		u.label("上路 · 先压" if lane == 0 else "下路 · 突袭", x + 12, y, 22, color, true)
-		u.label("骨兵、重甲与弓手牵制" if lane == 0 else "32 秒起疾狼高速突袭", x + 14, y + 35, 18, u.CREAM)
-		var bins := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+		var counts := {}
+		var total := 0
+		var arrival := 0
 		for row in wave.plan:
 			if row.lane == lane:
-				bins[floori(row.plan_tick * C.STEP / 5)] += row.count
-		for i in bins.size():
-			var h: int = 4 + bins[i] * 6
-			u.draw_rect(Rect2(x - 148 + i * 25, y + 89 - h, 21, h), color if bins[i] else u.EDGE)
-		for i in 3:
-			u.label(["0 秒", "30 秒", "60 秒"][i], x - 128 + i * 128, y + 109, 18, u.MUTED)
-	u.button("scout", Rect2(x - 152, 622, 304, 56), "展开波次明细", "", 20)
+				counts[row.kind] = counts.get(row.kind,0)+row.count
+				total += row.count
+				if row.kind == "boss_monarch":
+					arrival = ceili(row.plan_tick*C.STEP)
+		var y: float = 294+lane*144
+		u.panel(Rect2(x-590,y-66,1180,132),Color("0a1222ee"),u.EDGE,true)
+		u.label(u.LANES[lane],x-502,y-17,25,u.GOLD,true)
+		u.label("共 %d" % total,x-502,y+19,19,u.MUTED)
+		var stride := 976.0/counts.size()
+		for i in counts.size():
+			var k: String = counts.keys()[i]
+			var cx: float = x-412+stride*(i+0.5)
+			var boss := k == "boss_monarch"
+			var r := Rect2(cx-stride/2+4,y-51,stride-8,102)
+			u.regions["enemy/%s/%d"%[k,lane]] = r
+			if boss or r.has_point(u.pointer):
+				u.panel(r,Color("351522") if boss else u.PANEL,u.RED if boss else u.EDGE)
+			u.glow(Vector2(cx-45,y),135,Color("ff6f5333"))
+			u._draw_portrait(u,k,[],Rect2(cx-94,y-49,96,98),true)
+			u.label(Units.DEFS[k].name,cx+47,y-16,18,u.RED if boss else u.CREAM,true)
+			u.label("%ds 降临"%arrival if boss else "× %d"%counts[k],cx+47,y+18,20,u.RED)
+	u.button("start",Rect2(x-207,513,414,70),"出   征","gold",28)
 
 
-func _plan(u, x: float) -> void:
-	u.panel(Rect2(x - 380, 48, 760, 624), u.PANEL, u.GOLD, true)
-	u.label("雾谷 · 敌军出兵计划", x, 99, 29, u.GOLD, true)
-	u.label("共 %d 只 · 压制敌兵营可推迟该路出兵" % wave.enemy_count, x, 145, 19, u.MUTED)
-	for lane in 2:
-		var cx := x - 174 + lane * 348
-		u.label(u.LANES[lane], cx, 202, 23, u.ICE if lane == 0 else u.RED, true)
-		var y := 249
-		for row in wave.plan:
-			if row.lane == lane:
-				u.panel(Rect2(cx - 156, y - 19, 312, 38), u.INK, u.EDGE)
-				u.label("%02d 秒" % (row.plan_tick * C.STEP), cx - 100, y)
-				Actors.draw_portrait(u, row.kind, [], Rect2(cx - 62, y - 18, 42, 36))
-				u.label(Units.DEFS[row.kind].name, cx + 18, y)
-				u.label("× %d" % row.count, cx + 105, y, 19, u.GOLD)
-				y += 43
-	u.button("close", Rect2(x - 132, 594, 264, 51), "返回整备", "gold", 21)
-
-
-func _choices(u, x: float) -> void:
+func _forge(u,x: float) -> void:
 	var s: Dictionary = u.prep
-	var options: Array = s.cards.keys()
-	var primary := modal == "fill0"
-	if not primary:
-		options.append_array(s.materials.keys())
-	options.erase(mat if primary else base)
-	u.panel(Rect2(x - 273, 130, 546, 460), u.PANEL, u.GOLD, true)
-	u.label("选择主体 · 保留形态与容量" if primary else "选择副材 · 消耗并移植器官", x, 183, 24, u.GOLD, true)
-	for i in options.size():
-		var id: String = options[i]
-		var cx := x + (i - (options.size() - 1) * 0.5) * 212
-		var title: String
-		if id in s.cards:
-			var card := Units.resolve_card(s.cards[id], s.mana_cap)
-			u.face(card, cx, 318, 133)
-			title = card.name
-		else:
-			var organ: String = s.materials[id].organ
-			u.icon(organ, Vector2(cx, 318), 119)
-			title = Organs.DEFS[organ].name
-		u.button("choose/" + id, Rect2(cx - 87, 420, 174, 46), title, "ice")
-		u.regions["choose/" + id] = Rect2(cx - 87, 225, 174, 241)
-	u.button("close", Rect2(x - 100, 500, 200, 52), "取消")
-
-
-func _details(u, x: float) -> void:
-	var s: Dictionary = u.prep
-	u.panel(Rect2(x - 296, 115, 592, 490), u.PANEL, u.GOLD, true)
-	if detail in s.cards:
-		var c := Units.resolve_card(s.cards[detail], s.mana_cap)
-		u.face(c, x - 165, 283, 169)
-		u.label(c.name, x + 90, 176, 26, u.GOLD, true)
-		u.label("生命 %d   攻击 %d   射程 %d" % [c.hp, c.damage, c.reach], x + 90, 227)
-		u.label("稳定 %d 秒   负荷 %d/%d" % [c.stable_ticks * C.STEP, c.load, c.capacity], x + 90, 263)
+	var p := Forge.preview_fusion(s,base,mat)
+	var c: Dictionary = Units.resolve_card(s.cards[base],s.mana_cap) if base else {}
+	if p.ok:
+		c = p.after
+	_inventory(u,x-611)
+	u.panel(Rect2(x+302,148,309,435),u.PANEL,u.EDGE,true)
+	u.sigil(Vector2(x,309),135,u.ICE)
+	if c:
+		u.face(c,x,302,191)
+		if not u.organ_icon.is_valid() and c.organs.size()>1:
+			var part: String = c.organs.back()
+			if part not in ["web_silk","bone_marrow"]:
+				u.glow(Vector2(x+13,330),82,u.ICE)
+				u._draw_organ_badge(u,part,Rect2(x-5,312,36,36))
+		u.label(c.name,x,467,27,u.CREAM,true)
+		u.button("info/product",Rect2(x+135,444,46,45),"?")
+		u.regions["info/face"] = Rect2(x-110,185,220,244)
+		for i in maxi(c.capacity,c.load):
+			var at := Vector2(x+(i-(maxi(c.capacity,c.load)-1)*0.5)*19,501)
+			u.draw_circle(at,6,u.RED if i>=c.capacity else (u.ICE if i<c.load else u.EDGE))
 		for i in c.organs.size():
-			var org: Dictionary = Organs.DEFS[c.organs[i]]
-			u.label(org.name + " · " + org.effect, x + 90, 312 + i * 40, 18, u.ICE)
-		if c.organs.size() > 1 and Forge.slot_of(s, detail) >= 0:
-			u.button("detach/" + c.organs[1], Rect2(x - 220, 424, 440, 52), "拆卸移植器官 · %d 灵" % C.REMOVE_COST)
-		if Forge.slot_of(s, detail) < 0:
-			for i in 2:
-				u.button("assign/%d" % i, Rect2(x - 219 + i * 225, 409, 213, 46), "编入 %d 号营" % (i + 1))
+			var id: String = c.organs[i]
+			var r := Rect2(x+(i-(c.organs.size()-1)*0.5)*54-24,520,48,48)
+			var can_remove: bool = id in s.cards[base].grafts
+			u.regions[("remove/" if can_remove else "part/")+id] = r
+			var new_part: bool = p.ok and id not in p.before.organs
+			if new_part:
+				u.glow(r.get_center(),110,u.ICE)
+			u._draw_organ_badge(u,id,r.grow(-2))
+			if can_remove:
+				u.diamond(r.get_center()+Vector2(0,26),4,u.GOLD)
 	else:
-		var part: Dictionary = Organs.DEFS[s.materials[detail].organ]
-		u.label(part.name, x, 197, 29, u.GOLD, true)
-		u.icon(s.materials[detail].organ, Vector2(x, 305), 134)
-		u.label(part.effect, x, 415, 22, u.ICE)
-	u.button("close", Rect2(x - 225, 511, 194, 54), "返回")
-	u.button("select/" + detail, Rect2(x - 12, 511, 238, 54), "放入工坊", "ice")
+		u.icon("soul",Vector2(x,312),142)
+	for i in 2:
+		var id: String = [base,mat][i]
+		var cx: float = x+(-219 if i == 0 else 219)
+		var r := Rect2(cx-61,245,122,130)
+		u.hud._plate(u,r,u.INK,u.ICE if i == 0 else u.hud.BRONZE,19)
+		u.regions["unslot/"+id if id else "fill/%d"%i] = r
+		if id:
+			_item(u,id,cx,310,96)
+			if i:
+				u.label("消耗",cx,402,19,u.RED,true)
+				u.label(Units.resolve_card(s.cards[id]).name if id in s.cards else Organs.DEFS[s.materials[id].organ].name,cx,429,18,u.MUTED)
+		else:
+			u.label("+",cx,309,37,u.MUTED)
+	u.button("swap",Rect2(x-53,146,106,44),"⇄","ice" if base and mat in s.cards else "off",26)
+	_changes(u,x+456,p,c)
+
+
+func _item(u,id: String,x: float,y: float,size: float) -> void:
+	if id in u.prep.cards:
+		u.face(Units.resolve_card(u.prep.cards[id]),x,y,size)
+	else:
+		u._draw_organ_badge(u,u.prep.materials[id].organ,Rect2(x-size/2,y-size/2,size,size))
+
+
+func _inventory(u,left: float) -> void:
+	var s: Dictionary = u.prep
+	u.panel(Rect2(left,148,309,435),u.PANEL,u.EDGE,true)
+	for i in 2:
+		u.button("pool/%d"%i,Rect2(left+16+i*142,164,135,43),["兵种 %d"%s.cards.size(),"器官 %d"%s.materials.size()][i],"ice" if pool == i else "")
+	var ids: Array = s.cards.keys() if not pool else s.materials.keys()
+	if not ids:
+		u.label("暂无器官",left+154,373,21,u.MUTED,true)
+	for index in range(offset,mini(offset+4,ids.size())):
+		var i := index-offset
+		var id: String = ids[index]
+		var cx: float = left+84+(i%2)*141
+		var y: float = 289+floori(i/2.0)*152
+		var r := Rect2(cx-66,y-71,132,145)
+		var tint: Color = u.ICE if id == base else (u.GOLD if id == mat else u.EDGE)
+		u.hud._plate(u,r,u.INK,tint)
+		_item(u,id,cx,y-10,76)
+		var name: String = Units.DEFS[s.cards[id].kind].name if not pool else Organs.DEFS[s.materials[id].organ].name
+		var slot := Forge.slot_of(s,id)
+		if slot >= 0:
+			u.label("%d营"%(slot+1),cx-41,y-50,18,u.GOLD)
+		if not pool and s.cards[id].grafts:
+			name += "+%d"%s.cards[id].grafts.size()
+		u.label(name,cx,y+50,18,u.CREAM,true)
+		u.button("info/"+id,Rect2(cx+25,y-69,39,40),"?")
+		# The small info target is hit first.
+		u.regions["select/"+id] = r
+	if ids.size()>4:
+		u.button("more/%d"%(offset-4),Rect2(left+20,526,80,43),"<","" if offset else "off")
+		u.label("%d / %d"%[1+floori(offset/4.0),ceili(ids.size()/4.0)],left+154,548)
+		u.button("more/%d"%(offset+4),Rect2(left+209,526,80,43),">","" if offset+4<ids.size() else "off")
+
+
+func _changes(u,x: float,p: Dictionary,c: Dictionary) -> void:
+	u.label("缝魂工坊",x,188,26,u.GOLD,true)
+	if p.ok:
+		var y: float = 228
+		for key in ["interval_sec","cost","hp","damage","speed","cooldown","reach","stable_ticks"]:
+			var a = p.before[key]
+			var b = p.after[key]
+			if a == b:
+				continue
+			var names := {"interval_sec":"间隔","cost":"增援","hp":"生命","damage":"攻击","speed":"移速","cooldown":"攻间","reach":"射程","stable_ticks":"稳定"}
+			var unit := ""
+			if key in ["cooldown","stable_ticks"]:
+				a *= C.STEP
+				b *= C.STEP
+			if key in ["interval_sec","cooldown","stable_ticks"]:
+				unit = "s"
+			elif key == "cost":
+				unit = "灵"
+			u.label(names[key],x-92,y,18,u.MUTED)
+			u.label("%s → %s%s"%[str(a).trim_suffix(".0"),str(b).trim_suffix(".0"),unit],x+31,y,19,u.ICE)
+			y += 25
+		if p.empty_slot >= 0:
+			u.label("%d号营将空"%(p.empty_slot+1),x,437,21,u.RED,true)
+		if p.conflicts:
+			u.label("丢弃重复",x-95,475,18,u.RED)
+			if p.conflicts.size() == 1:
+				u.label(Organs.DEFS[p.conflicts[0]].name,x+48,475,19,u.RED,true)
+			else:
+				for i in p.conflicts.size():
+					var size := minf(36,184.0/p.conflicts.size())
+					u._draw_organ_badge(u,p.conflicts[i],Rect2(x-48+i*size,475-size/2,size,size))
+	elif base and mat:
+		u.label(p.reason,x,316,21,u.RED)
+	else:
+		u.icon("soul",Vector2(x,304),91)
+	if c and c.overload:
+		u.label("超载+%d"%c.overload+("   超灵上限" if c.over_mana_cap else ""),x,407,20,u.GOLD,true)
+	u.button("cancel",Rect2(x-134,510,82,54),"取消","" if base or mat else "off")
+	u.button("fuse",Rect2(x-42,510,176,54),"确认缝魂","gold" if p.ok else "off",21)
+
+
+func _dialog(u,x: float) -> void:
+	var s: Dictionary = u.prep
+	if modal == "menu":
+		u.menu()
+		return
+	if modal == "info":
+		if detail in s.materials:
+			_part(u,x,s.materials[detail].organ)
+		else:
+			var p := Forge.preview_fusion(s,base,mat)
+			var c: Dictionary = Units.resolve_card(s.cards[detail]) if detail in s.cards else (p.after if p.ok else Units.resolve_card(s.cards[base]))
+			_details(u,x,c)
+		return
+	if modal in ["part","remove"]:
+		_part(u,x,detail)
+		return
+	if modal in ["camp","fill"]:
+		var ids: Array = s.cards.keys()
+		if modal == "fill":
+			if camp:
+				ids.append_array(s.materials.keys())
+			ids.erase(base if camp else mat)
+		u.dialog(1050,570)
+		u.label("%d号营"%(camp+1) if modal == "camp" else "缝魂工坊",x,124,26,u.GOLD,true)
+		for i in ids.size():
+			var id: String = ids[i]
+			var cx: float = x-423+(i%7)*141
+			var y: float = 232+floori(i/7.0)*189
+			var r := Rect2(cx-66,y-73,132,162)
+			u.hud._plate(u,r,u.INK,u.GOLD if modal=="camp" and id==s.barracks[camp].card_id else u.EDGE)
+			u.regions[("assign/" if modal=="camp" else "fill_card/")+id] = r
+			_item(u,id,cx,y-11,91)
+			var slot := Forge.slot_of(s,id)
+			if slot >= 0:
+				u.label("%d营"%(slot+1),cx-39,y-53,18,u.GOLD)
+			if id in s.cards:
+				var card := Units.resolve_card(s.cards[id])
+				for j in card.organs.size():
+					u._draw_organ_badge(u,card.organs[j],Rect2(cx-58+(j%5)*23,y+25-floori(j/5.0)*24,23,23))
+			u.label(Units.DEFS[s.cards[id].kind].name if id in s.cards else Organs.DEFS[s.materials[id].organ].name,cx,y+66)
+		if modal == "camp":
+			u.button("assign/",Rect2(x+12,553,208,54),"卸下","" if s.barracks[camp].card_id else "off")
+		u.button("close",Rect2(x-221,553,208,54),"返回")
+		return
+	u.dialog(768,388)
+	if modal == "conflict":
+		var p := Forge.preview_fusion(s,base,mat)
+		u.label("丢弃重复器官",x,227,29,u.RED,true)
+		for i in p.conflicts.size():
+			u.label(Organs.DEFS[p.conflicts[i]].name,x+(i%4-1.5)*145,291+floori(i/4.0)*43,20,u.GOLD)
+		u.label("消耗 "+p.lost.name+("   %d号营将空"%(p.empty_slot+1) if p.empty_slot>=0 else ""),x,404,21,u.RED)
+		u.button("discard",Rect2(x+15,458,260,57),"丢弃并缝魂","gold",22)
+	elif modal == "enemy":
+		var c := Units.stats(detail)
+		u._draw_portrait(u,detail,[],Rect2(x-320,241,188,192),true)
+		u.label(c.name,x+88,224,28,u.GOLD,true)
+		u.label("生命 %s    攻击 %s    射程 %s"%[c.hp,c.damage,c.reach],x+88,284,21)
+		u.label("攻间 %ss    移速 %s"%[c.cooldown*C.STEP,c.speed],x+88,326,20,u.ICE)
+		if c.is_boss:
+			u.label("每%d秒重击   范围%d   伤害%d"%[C.SLAM_PERIOD*C.STEP,C.SLAM_RADIUS,C.SLAM_DAMAGE],x+88,389,20,u.RED)
+		else:
+			for i in 2:
+				var o: String = Units.REMAINS[detail][1][i]
+				u._draw_organ_badge(u,o,Rect2(x-88+i*190,365,44,44))
+				u.label(Organs.DEFS[o].name,x+13+i*190,387)
+	else:
+		u.label("雾谷速查",x,217,29,u.GOLD,true)
+		for i in 4:
+			u.label(["大厅与矿场每波产金，祭坛提高回灵和上限。","兵营按主路自动出兵，空营不出兵。","缝魂消耗右槽，移植件可花灵力拆回。","第4波限时破垒，第5波击杀骨王。"][i],x,278+i*43,20,u.CREAM)
+	u.button("close",Rect2(x-275 if modal=="conflict" else x-130,458,260,57),"返回")
+
+
+func _part(u,x: float,id: String) -> void:
+	u.dialog(610,348)
+	u.label(Organs.DEFS[id].name,x,241,28,u.GOLD,true)
+	u._draw_organ_badge(u,id,Rect2(x-42,275,84,84))
+	u.label(EFFECT.get(id,Organs.DEFS[id].effect),x,398,20,u.ICE)
+	if modal == "remove":
+		var p := Forge.preview_detach(u.prep,base,id)
+		u.button("detach",Rect2(x+11,446,210,54),"拆 · %d灵"%C.REMOVE_COST,"gold" if p.ok else "off",22)
+	u.button("close",Rect2(x-220 if modal=="remove" else x-105,446,210,54),"返回")
+
+
+func _details(u,x: float,c: Dictionary) -> void:
+	u.dialog(1040,634)
+	u.face(c,x-363,197,157)
+	u.label(c.name,x+55,98,31,u.GOLD,true)
+	u.label("生命 %s     攻击 %s     攻间 %ss     射程 %s     移速 %s"%[c.hp,c.damage,c.cooldown*C.STEP,c.reach,c.speed],x+71,155,21)
+	u.label("每批 %d     间隔 %ss     增援 %d灵     稳定 %ds     衰败 %d%%/s"%[c.batch,c.interval_sec,c.cost,c.stable_ticks*C.STEP,c.decay_rate_per_sec*100],x+71,201,19,u.ICE)
+	u.label("负荷 %d / %d     超载 = 负荷超出容量的部分"%[c.load,c.capacity],x+71,252,19,u.GOLD)
+	u.label("每超载1点，基础间隔 +%d%%，增援费 +%d%%，向上取整。"%[C.LOAD_TIME,C.LOAD_COST],x+71,287,18,u.MUTED)
+	for i in c.organs.size():
+		var id: String = c.organs[i]
+		var cx: float = x-466+(i%2)*491
+		var y: float = 353+floori(i/2.0)*51
+		u._draw_organ_badge(u,id,Rect2(cx,y-20,40,40))
+		u.label(Organs.DEFS[id].name,cx+51,y,18,u.GOLD,false,true)
+		u.label(EFFECT.get(id,Organs.DEFS[id].effect),cx+143,y,18,u.CREAM,false,true)
+	u.button("close",Rect2(x-115,593,230,55),"返回","ice",21)

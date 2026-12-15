@@ -1,6 +1,5 @@
 extends RefCounted
 const Ink = preload("res://army/view/army_ink.gd")
-const Actors = preload("res://army/view/army_actors.gd")
 const C = preload("res://army/data/config.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const Units = preload("res://army/data/units.gd")
@@ -16,11 +15,6 @@ const FLAME := Color("ed9551")
 const TRAY_Y := 580
 const ORDERS := {Battle.ATTACK: "进攻", Battle.HOLD: "驻守", Battle.RETREAT: "撤退"}
 const RATIOS := {"third": "1/3", "half": "1/2", "all": "全部"}
-const TITLES := {
-	Battle.VICTORY_BREACH: "破营大捷 · 进攻胜利",
-	Battle.VICTORY_DEFEND: "守城功成 · 防守胜利",
-	Battle.DEFEAT: "城门失守 · 败北"
-}
 var lane := -1
 var mode := ""
 var summon := ""
@@ -320,10 +314,10 @@ func _top(u, v: Dictionary, w: float) -> void:
 	u.draw_rect(Rect2(0,70,w,4),Color("423329"))
 	Ink.line(u, Vector2(0,70),Vector2(w,70),BRONZE,1.5)
 	var secs := floori(v.tick * C.STEP)
-	u.label("雾谷 · 普通波" if v.window_open else "尾段清场", 76, 20, 19, RIM, true)
-	u.label("%02d:%02d / 01:00" % [floori(secs / 60.0), secs % 60], 76, 48)
+	u.label(v.wave.name if v.window_open else "尾段清场", 76, 20, 19, RIM, true)
+	u.label("第%d波  %02d:%02d" % [v.wave.wave_index, floori(secs / 60.0), secs % 60], 76, 48)
 	_bar(u, 156, 171, "城门", v.city.gate_hp, C.GATE_HP, FLAME)
-	_bar(u, w - 441, 171, "敌大营", v.camp_hp, C.CAMP_HP, CRIMSON)
+	_bar(u, w - 441, 171, "要塞" if v.wave.wave_type=="timed_siege" else "敌大营", v.camp_hp, v.wave.camp_hp, CRIMSON)
 	var fire := Vector2(363,36)
 	var skull := Vector2(w - 478,36)
 	for p in [fire, skull]:
@@ -334,7 +328,30 @@ func _top(u, v: Dictionary, w: float) -> void:
 		u.diamond(p + Vector2(0,25),4,RIM)
 	u.icon("soul", fire, 36)
 	_mark(u, skull, "skull", CRIMSON, 0.95)
-	_fronts(u, v, fire.x + 62, skull.x - 37)
+	if v.wave.wave_type == "timed_siege":
+		var left: float = maxf(0,v.wave.time_limit_ticks-v.tick)*C.STEP
+		var tint := CRIMSON.lightened(0.18+sin(v.tick*0.38)*0.18 if left<=15 else 0.17)
+		u.glow(Vector2(w/2,36),178,Color(tint,0.31))
+		u.label("破垒",w/2-97,35,23,RIM,true)
+		u.label("%.1fs"%left,w/2+14,34,37,tint,true)
+	elif v.wave.wave_type == "boss_hunt":
+		var boss := {}
+		for unit in v.units:
+			if unit.is_boss:
+				boss = unit
+				break
+		if boss:
+			var warning: bool = boss.slam_tick-v.tick<=C.SLAM_WARNING
+			var tint := CRIMSON.lightened(0.34+sin(v.tick)*0.27) if warning else Color("c23348")
+			_bar(u,w/2-208,312,"无冕骨王",boss.hp,boss.initial_max_hp,tint)
+			if warning:
+				u.label("重击",w/2-64,21,18,tint)
+		else:
+			for row in v.wave.plan:
+				if row.kind=="boss_monarch":
+					u.label("骨王 %ds 降临 · "%ceili((row.due_tick-v.tick)*C.STEP)+u.LANES[row.lane],w/2-49,36,25,u.RED,true)
+	else:
+		_fronts(u, v, fire.x + 62, skull.x - 37)
 	for i in 4:
 		var key: String = ["speed","pause","mute","help"][i]
 		var r := Rect2(w - 257 + i * 63, 10, 56, 51)
@@ -382,8 +399,8 @@ func _tray(u, v: Dictionary, w: float) -> void:
 		for y in [588,650,712]:
 			_gem(u, Vector2(x,y),5,RIM)
 	_mana(u, v, mana_end)
-	var step := (deck_end - mana_end - 12) * 0.5
-	for i in 2:
+	var step: float = (deck_end - mana_end - 12) / v.city.barracks.size()
+	for i in v.city.barracks.size():
 		_card(u, v, Rect2(mana_end + 11 + i * step, 593, step - 10, 115), i)
 	_commands(u, v, deck_end+13, w-deck_end-26)
 
@@ -444,9 +461,8 @@ func _card(u, v: Dictionary, r: Rect2, i: int) -> void:
 	var end := r.end.x
 	if not b.card:
 		_plate(u, r, BLACK, STEEL, 14)
-		u.icon("tower", Vector2(x+51,650),76)
-		u.draw_rect(Rect2(x+10,609,86,82),Color("050a12a9"))
-		u.label("空营", r.get_center().x+35,650,20,u.MUTED,true)
+		u.icon("tower", Vector2(r.get_center().x,632),62)
+		u.label("空营", r.get_center().x,680,19,u.MUTED,true)
 		return
 	var card: Dictionary = b.card
 	var selected: bool = summon == card.id
@@ -454,7 +470,8 @@ func _card(u, v: Dictionary, r: Rect2, i: int) -> void:
 	var ready: bool = u.battle.preview_summon(card.id,b.lane,C.NEAR_END).ok
 	var tint: Color = CYAN if ready else STEEL
 	var border: Color = RIM if selected else tint
-	u.regions[key] = r
+	if not card.over_mana_cap:
+		u.regions[key] = r
 	if ready:
 		u.glow(Vector2(x+58,650),175, Color(tint, 0.3))
 	var fill := Color("153348") if selected else Color("101f30")
@@ -463,21 +480,28 @@ func _card(u, v: Dictionary, r: Rect2, i: int) -> void:
 	_plate(u, r, fill, border, 12)
 	if selected:
 		_plate(u,r.grow(-4),fill,RIM,9)
-	var portrait := Rect2(x + 14, 600, r.size.x * 0.55, 88)
+	var compact := r.size.x < 210
+	var portrait := Rect2(x + 5, 608, r.size.x - 47, 77) if compact else Rect2(x+14,600,r.size.x*0.55,88)
 	u.glow(portrait.get_center(), 142, Color(tint, 0.22))
-	Actors.draw_portrait(u, card.kind, card.organs, portrait)
+	u._draw_portrait(u, card.kind, card.organs, portrait)
 	var center := Vector2(end - r.size.x * 0.23, 642)
+	if compact:
+		center = Vector2(end-29,621)
 	var fee: Color = CYAN if ready else u.RED
-	_gem(u, center, 32, fee)
-	u.diamond(center, 27, Color("0b1a2b"))
-	u.label(str(card.cost), center.x, center.y, 23, fee)
+	_gem(u, center, 23 if compact else 32, fee)
+	u.diamond(center, 20 if compact else 27, Color("0b1a2b"))
+	u.label(str(card.cost), center.x, center.y, 18 if compact else 23, fee)
+	if card.over_mana_cap:
+		u.draw_rect(Rect2(x+4,653,r.size.x-8,30),BLACK)
+		u.label("超上限",r.get_center().x,668,18,u.RED)
 	var left := x + 15
 	var ticks: int = maxi(0,b.next_tick - v.tick)
 	var auto: bool = v.window_open and b.next_tick < v.wave.time_limit
 	var length := end - left - 14
 	u.draw_rect(Rect2(left,689,length,9),BLACK)
 	if auto:
-		var charge: float = length * (1.0 - float(ticks) / card.interval_ticks)
+		var period := ceili(card.interval_ticks*v.city.buildings[b.instance_id].interval_pct/100.0)
+		var charge: float = length * clampf(1.0 - float(ticks) / period,0,1)
 		u.draw_rect(Rect2(left,689,charge,9),CYAN.darkened(0.32))
 		u.draw_rect(Rect2(left,689,charge,3),CYAN)
 		u.draw_rect(Rect2(left+charge-1,687,2,13),u.ICE)
@@ -533,13 +557,20 @@ func _commands(u, v: Dictionary, x: float, width: float) -> void:
 
 func _transfer(u) -> void:
 	var x: float = u.width - 558
-	u.panel(Rect2(x, 279, 542, 290), u.PANEL, u.GOLD, true)
-	u.label("%s → %s · 跨路调兵" % [u.LANES[lane], u.LANES[1-lane]], x+213, 317, 22, u.GOLD, true)
-	u.button("cancel", Rect2(x+430, 296, 92, 42), "取消")
+	u.panel(Rect2(x, 240, 542, 329), u.PANEL, u.GOLD, true)
+	u.label("%s → %s · 跨路调兵" % [u.LANES[lane], u.LANES[1-lane]], x+213, 276, 22, u.GOLD, true)
+	u.button("cancel", Rect2(x+430, 258, 92, 42), "取消")
+	var data: Dictionary = u.battle.preview_transfer(lane,"all")
+	u.label("可调 %d / 在场 %d"%[data.eligible_count,data.lane_total], x+176,319,20,u.ICE)
+	if data.blocked_count:
+		var lock := Vector2(x+326,320)
+		Ink.arc(u,lock+Vector2(0,-4),6,PI,TAU,16,u.RED,2,true)
+		u.draw_rect(Rect2(lock-Vector2(9,3),Vector2(18,13)),u.RED)
+		u.label("受限 %d"%data.blocked_count,x+381,319,19,u.RED)
 	var y := 352
 	for key in RATIOS:
 		var p: Dictionary = u.battle.preview_transfer(lane, key)
-		var desc: String = "调走 %d 只 · 留下 %d 只 · 约 %.1fs 抵达" % [p.count, p.left, p.eta_sec] if p.ok else p.reason
+		var desc: String = "调 %d   留 %d     %.1fs 抵达" % [p.count, p.left, p.eta_sec] if p.ok else p.reason
 		u.button("ratio/" + key, Rect2(x+21, y, 500, 57), "%s      %s" % [RATIOS[key], desc], "ice" if p.ok else "off", 19)
 		y += 67
 
@@ -564,8 +595,8 @@ func _legend(u) -> void:
 		["控制区", "近门即时 · 中段 2 秒 · 远端 4 秒。引导中失控会退灵。"],
 		["生命与衰败", "亮绿是余血，暗绿可治疗，紫纹是衰败损失的上限。"],
 		["封锁兵营", "攻击敌兵营可推迟该路出兵，每路累计最多 12 秒。"],
-		["跨路调兵", "选路后调走三分之一、半数或全部可调兵，到达后听新令。"],
-		["普通波", "攻破敌大营，或守住城门满 60 秒并清掉余敌。"],
+		["跨路调兵", "接敌、定身或在途受限。抵达后听目标路命令。"],
+		["普通波", "提前破营，或守住城门并清掉全部来敌。"],
 	]
 	for i in rows.size():
 		var p := Vector2(x - 339, 178 + i * 69)
@@ -590,14 +621,13 @@ func _legend(u) -> void:
 				_mark(u, p + Vector2(-17, 0), Battle.ATTACK, RIM, 0.78)
 				_mark(u, p + Vector2(17, 0), Battle.HOLD, CYAN, 0.78)
 		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
-		u.label(rows[i][1], x - 165, p.y, 17, u.CREAM, false, true)
-	var cards := []
-	for slot in u.view.city.barracks:
-		if slot.card:
-			var c: Dictionary = slot.card
-			cards.append("%s · %s  %d只 / %.1f秒" % [u.LANES[slot.lane], c.name, c.batch, c.interval_sec])
-	u.label("菱形为召唤费用，蓝条为自动出兵进度", x, 509, 17, u.MUTED)
-	u.label("      ".join(cards), x, 541, 19, u.ICE)
+		u.label(rows[i][1], x - 165, p.y, 18, u.CREAM, false, true)
+	u.label("第4波   75秒破要塞      第5波   斩杀骨王，红闪预警重击", x, 491, 19, u.RED)
+	u.label("菱形为增援费，蓝条为自动出兵进度",x,523,18,u.MUTED)
+	for i in 4:
+		var cx := x-280+i*160
+		_mark(u,Vector2(cx,553),[Battle.ATTACK,Battle.HOLD,"flag",Battle.RETREAT][i],RIM,0.69)
+		u.label(["进攻","驻守","插旗","撤退"][i],cx+53,553,18,u.CREAM)
 	u.button("dismiss", Rect2(x - 112, 575, 224, 50), "返回战场", "gold", 20)
 	u.regions["legend_panel"] = panel
 
@@ -610,58 +640,7 @@ func _pause(u) -> void:
 	u.label("战局暂停", x, 152, 34, u.GOLD, true)
 	u.label("时间冻结 · 观察时可下令", x, 204, 18, u.MUTED)
 	var y := 245
-	var actions := {"resume": "继续战斗", "observe": "观察战场并下令", "restart": "保存并重开", "prep": "返回整备改缝法", "reset": "重置初始阵容"}
+	var actions := {"resume":"继续战斗","observe":"观察战场","exit":"保存退出","restart":"重开本局","mute":"开声" if u.sound.muted else "静音"}
 	for key in actions:
 		u.button(key, Rect2(x - 172, y, 344, 54), actions[key], "gold" if key == "resume" else "", 21)
 		y += 70
-
-
-func result(u) -> void:
-	var v: Dictionary = u.view
-	var s: Dictionary = v.summary
-	var x: float = u.width / 2
-	var accent: Color = u.RED if s.result == Battle.DEFEAT else u.GOLD
-	u.glow(Vector2(x, 110), 580, Color(accent, 0.12))
-	u.label("雾谷 · 声东击西", x, 50, 21, u.CREAM)
-	u.label(TITLES[s.result], x, 113, 44, accent, true)
-	var active := 0
-	var total := 0
-	for batch in v.batches:
-		if batch.source != "enemy":
-			total += batch.count
-			active += int(batch.source == "active")
-	_column(u, x - 397, "战局复盘", [
-		["耗时", "%.2f 秒" % (s.tick * C.STEP)], ["城门余血", str(s.gate_hp)],
-		["敌大营余血", str(s.camp_hp)], ["敌军击杀", str(s.kills)],
-		["取消出兵", str(s.cancelled_enemies)], ["敌军撤离", str(s.withdrawn)]])
-	u.panel(Rect2(x - 181, 179, 362, 395), u.PANEL, u.EDGE, true)
-	u.label("出战编组", x, 223, 25, u.GOLD, true)
-	for i in 2:
-		var b: Dictionary = v.city.barracks[i]
-		var cx := x - 81 + 162 * i
-		if b.card:
-			Actors.draw_portrait(u, b.card.kind, b.card.organs, Rect2(cx - 74, 267, 148, 140))
-		u.label(b.card.name if b.card else "空营", cx, 434, 20, u.CREAM, true)
-		u.label("%d 营 · %s" % [i + 1, u.LANES[b.lane]], cx, 469, 18, u.MUTED)
-	u.label("出兵 %d 只 · 消耗 %d 灵" % [total, s.mana_spent], x, 514, 19, u.ICE)
-	u.label("自动 %d 批 · 增援 %d 批" % [s.auto_batches, active], x, 544, 18, u.MUTED)
-	var r: Dictionary = s.recycle
-	var rows := [["失守无回收", "+0 灵"]]
-	if r:
-		rows = [["幸存原兵", "%d 只" % r.eligible], ["理论回收", "%.2f" % r.theoretical],
-			["上限截断", "%.2f" % r.cap_loss], ["储满溢出", "%.2f" % r.overflow],
-			["向下取整损失", "%.2f" % r.rounding], ["实际入账", "+%d 灵" % r.received]]
-	_column(u, x + 397, "灵魂回收账单", rows)
-	u.button("prep", Rect2(x - 418, 612, 395, 66), "返回整备换编组对比", "", 22)
-	u.button("again", Rect2(x + 23, 612, 395, 66), "同阵容再战一次", "gold", 24)
-
-
-func _column(u, x: float, heading: String, rows: Array) -> void:
-	u.panel(Rect2(x - 181, 179, 362, 395), u.PANEL, u.EDGE, true)
-	u.label(heading, x, 223, 25, u.GOLD, true)
-	var y := 288
-	for row in rows:
-		Ink.line(u, Vector2(x - 141, y - 23), Vector2(x + 141, y - 23), u.EDGE)
-		u.label(row[0], x - 137, y, 19, u.MUTED, false, true)
-		u.label(row[1], x + 87, y, 21, u.ICE if row[0] == "实际入账" else u.CREAM)
-		y += 49
