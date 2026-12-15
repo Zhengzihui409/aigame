@@ -18,6 +18,7 @@
 | --- | --- |
 | 当前做到哪一步、验收数据与下一步计划 | [当前进度与交接](docs/progress.md) |
 | 核心玩法、双资源与五波设计 | [开发手册](docs/handbook.md) · [玩法分册](docs/gameplay.md) |
+| 局外主城、缝魂录、战绩与横向解锁（规划） | [局外系统与分期](docs/game-shell-plan.md) |
 | 遗物与局内随机事件（远期规划） | [遗物与局内随机事件](docs/relics-events.md) |
 | 战线、出兵、存档与数据架构 | [技术分册](docs/architecture.md) |
 | 美术风格与界面精简规范 | [美术分册](docs/art.md) · [视觉计划](docs/visual-plan.md) · [游戏外壳计划](docs/game-shell-plan.md) |
