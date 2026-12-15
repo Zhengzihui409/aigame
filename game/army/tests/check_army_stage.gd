@@ -10,7 +10,7 @@ var viewport := SubViewport.new()
 var stage := Stage.new()
 var failures := 0
 var checks := 0
-var folder := ProjectSettings.globalize_path("res://../build/verify-army-stage")
+var folder := ProjectSettings.globalize_path("res://../build/verify-v5-art")
 
 
 class RenderLog extends Logger:
@@ -117,7 +117,7 @@ func _mid() -> void:
 	stage.set_overlay({"selected_lane":0,"hide_text":true})
 	var gray := await _frame()
 	gray.convert(Image.FORMAT_L8)
-	_save("gray-no-text",gray)
+	_save("mid-gray",gray)
 	stage.tick_visual(0.1,false)
 	var resumed := await _frame()
 	resumed.convert(Image.FORMAT_L8)
@@ -298,6 +298,246 @@ func _recycle() -> void:
 	check(stage._fx.pool.all(func(f): return f.end <= stage._fx.clock),"effects expired")
 
 
+
+const Waves = preload("res://army/data/waves.gd")
+const Forge = preload("res://army/sim/army_forge.gd")
+const GRAFTS := [
+	["web_silk","bat_wing","venom_sac"],
+	["iron_plate","thorn_shell","giant_heart","leech_fang"],
+	["bone_marrow","keen_eye"],
+	["bat_wing","thorn_shell","giant_heart","wolf_fang","venom_sac"],
+	["iron_plate","web_silk","keen_eye","venom_sac","leech_fang"]]
+
+
+func _board(c: Control, organs: bool) -> void:
+	c.draw_rect(Rect2(0,0,1600,720),Color("080e1c"))
+	for row in 2:
+		var count := (10 if row == 0 else 5) if organs else (8 if row == 0 else 7)
+		var w := 1560.0/count
+		var accent := Color("73b4bd" if row == 0 or organs else "d86755")
+		for i in count:
+			if not organs and row == 1:
+				w = 196
+			var width := 384.0 if not organs and row == 1 and i == 6 else w
+			var cell := Rect2(20+w*i,25+row*345,width,325).grow(-4)
+			var mid := cell.get_center()
+			c.draw_rect(cell,Color("161e30"))
+			c.draw_rect(cell.grow(-4),Color("42435a"),false,1)
+			c.draw_texture_rect(Stage.LIGHT,Rect2(mid-Vector2(width/2,134),Vector2(width,268)),false,Color(accent,0.24))
+			c.draw_line(mid-Vector2(22,158),mid+Vector2(22,-158),accent,2)
+			if organs and row == 0:
+				Actors.draw_organ_icon(c,Actors.PARTS[i],cell.grow(-5))
+				continue
+			if organs:
+				Actors.draw_portrait(c,["skeleton","brute","wolf","spider","bat"][i],GRAFTS[i],cell.grow(-12))
+			elif row == 0:
+				var kind: String = (U.PLAYABLE+["bone_thrall"])[i]
+				Actors.draw_portrait(c,kind,[],cell.grow(-54 if kind == "bone_thrall" else -10))
+			else:
+				var kind: String = ["bone_guard","armored","archer","wolf","enemy_spider","enemy_brute","boss_monarch"][i]
+				Actors.draw_portrait(c,kind,[],cell.grow(-8),kind in ["wolf","archer"])
+
+
+func _paint_fusions(c: Control) -> void:
+	c.draw_rect(Rect2(0,0,1600,720),Color.BLACK)
+	for row in U.PLAYABLE.size():
+		for col in Actors.PARTS.size():
+			var ids := []
+			for j in 5:
+				ids.append(Actors.PARTS[(col+j*3)%Actors.PARTS.size()])
+			Actors.draw_portrait(c,U.PLAYABLE[row],ids,Rect2(160*col+30,100*row+6,100,88))
+
+
+func _check_fusions() -> void:
+	var c := Control.new()
+	viewport.add_child(c)
+	c.draw.connect(_paint_fusions.bind(c))
+	var frame := await _frame()
+	for row in U.PLAYABLE.size():
+		for col in Actors.PARTS.size():
+			var cell := frame.get_region(Rect2i(160*col,100*row,160,100))
+			var inside := Rect2i(30,6,100,88)
+			var visible := cell.get_region(inside)
+			cell.fill_rect(inside,Color.BLACK)
+			var blank := Image.create_empty(160,100,false,cell.get_format())
+			blank.fill(Color.BLACK)
+			check(cell.get_data() == blank.get_data() and visible.get_data() != blank.get_region(inside).get_data(),
+				"grafts inside portrait %s %d" % [U.PLAYABLE[row],col])
+	c.queue_free()
+
+
+func _atlas_edges() -> void:
+	var image := Actors.POSES.get_image()
+	var cell := Vector2i(Actors.CELL*Actors.RES)
+	for row in Actors.ROWS.size():
+		for frame in 14:
+			var bounds := image.get_region(Rect2i(cell*Vector2i(frame,row),cell)).get_used_rect()
+			check(bounds.has_area() and bounds.position.x > 0 and bounds.position.y > 0
+				and bounds.end.x < cell.x and bounds.end.y < cell.y,
+				"clear frame border %s %d %s" % [Actors.ROWS[row],frame,bounds])
+	check(Actors.ORGANS.get_size() == Vector2(Actors.PARTS.size(),2)*Actors.TILE,"organ atlas")
+
+
+func _gate_stack() -> void:
+	var b := _fixture()
+	for i in 8:
+		_place(b,"skeleton",1,C.GATE_X,0,"web_silk")
+	var before := b.state_hash()
+	stage.bind(b)
+	stage.sync_state()
+	var bars := []
+	var feet := []
+	for u in stage._state.units:
+		var box := Rect2(u.bar,Vector2(42,10))
+		check(not bars.any(func(other): return box.intersects(other)),"separate gate bars")
+		check(not u.feet in feet,"separate gate shadows")
+		bars.append(box)
+		feet.append(u.feet)
+	check(before == b.state_hash(),"formation does not move simulation units")
+	_save("gate-stack",await _frame())
+
+
+func _boards() -> void:
+	stage.hide()
+	viewport.size = Vector2i(1600,720)
+	for organs in [false,true]:
+		var cards := Control.new()
+		viewport.add_child(cards)
+		cards.draw.connect(_board.bind(cards,organs))
+		var sheet := await _frame()
+		var path := folder.path_join("portraits-organs.png" if organs else "portraits-units.png")
+		check(sheet.save_png(path) == OK,"atlas review")
+		cards.queue_free()
+	await _check_fusions()
+	for kind in U.PLAYABLE:
+		check(Actors._mounts(kind,[U.DEFS[kind].native]).is_empty(),"native in base "+kind)
+		check(Actors._mounts(kind,Actors.PARTS).size() == 9,"all grafts "+kind)
+	for kind in ["wolf","archer"]:
+		check(Actors._row(kind,true) != Actors._row(kind,false),"faction "+kind)
+	stage.show()
+
+
+func _waves() -> void:
+	for number in [4,5]:
+		var b := Battle.new(Forge.initial_state(),Waves.fog_wave(number))
+		stage.bind_battle(b)
+		stage.set_overlay({})
+		var warning_frames := 0
+		for i in 500:
+			var events := b.step()
+			stage.consume_events(events)
+			stage.tick_visual(C.STEP,false)
+			if number == 4 and i == 414:
+				check(b.d.wave.wave_type == "timed_siege","fortress")
+				_save("w4-fortress",await _frame())
+				await _measure("siege")
+				break
+			if number == 5:
+				if not stage._fx.warnings.is_empty():
+					warning_frames += 1
+				if i == 334:
+					_save("w5-arrival",await _frame())
+				if i == 434:
+					check(warning_frames == 35,"second warning")
+					for event in stage._fx.warnings.values():
+						var origin := Vector2(event.x,event.y)
+						for u in stage._state.units:
+							if not u.enemy and Vector2(u.x,u.y).distance_to(origin) <= event.radius:
+								check(origin.distance_to(u.display_pos) <= event.radius,"feet inside warning")
+					var frame := await _frame()
+					_save("w5-boss",frame)
+					await _measure("boss")
+					stage.tick_visual(0.8,true)
+					var frozen := await _frame()
+					check(frame.get_data() == frozen.get_data(),"boss warning paused")
+					stage.bind_battle(b)
+					check(not stage._fx.warnings.is_empty(),"warning restored")
+				if i == 440:
+					check(events.any(func(e): return e.type == "boss_slam"),"real slam")
+					check(warning_frames == 40 and stage._fx.warnings.is_empty(),"20 ticks per warning")
+					stage.tick_visual(0.12,false)
+					_save("w5-slam",await _frame())
+					break
+
+
+func _dense() -> void:
+	var b := _fixture()
+	b.d.wave = Waves.fog_wave(5)
+	b.d.camp_hp = b.d.wave.camp_hp
+	for row in b.d.wave.plan:
+		if row.due_tick <= b.d.tick:
+			row.actual_tick = row.due_tick
+	for lane in 2:
+		for i in 8:
+			var kind: String = ["iron_guard","archer","skeleton","spider","wolf","brute","bat","skeleton"][i]
+			var card := U.card(str(i),kind)
+			var parts: Array = GRAFTS[(i+lane)%5] if i else ["thorn_shell","leech_fang","venom_sac"]
+			for part in parts:
+				if part != U.DEFS[kind].native:
+					card.grafts[part] = "fixture"
+			var file := (i%2-0.5)*23
+			var u := b._spawn(U.resolve_card(card),lane,485-46*i,false,0)
+			u.y = C.LANE_Y[lane]+file
+			u.hp -= 12
+			kind = ["armored","enemy_spider","bone_guard","archer","wolf","enemy_brute","wolf","bone_guard"][i]
+			if lane == 0 and i == 2:
+				kind = "boss_monarch"
+			var v := b._spawn(U.stats(kind),lane,512+41*i,true,0)
+			v.y = C.LANE_Y[lane]+file
+			if v.is_boss:
+				v.slam_tick = b.d.tick+9
+	b._update_lines()
+	stage.bind(b)
+	stage.set_overlay({})
+	var events := b.step()
+	stage.consume_events(events)
+	for tag in ["leech_heal","poison_apply","plate_block","thorn_reflect"]:
+		check(events.any(func(e): return e.type == tag),"dense "+tag)
+		check(stage._fx.pool.any(func(f): return f.get("type") == tag),"effect "+tag)
+	stage.tick_visual(0.17,false)
+	check(b.d.units.size() >= 30,"dense army")
+	_save("dense-battle",await _frame())
+	await _measure("dense")
+	stage.set_overlay({"hide_text":true})
+	var gray := await _frame()
+	gray.convert(Image.FORMAT_L8)
+	_save("gray-no-text",gray)
+	for i in 20:
+		stage.consume_events(b.step())
+		stage.tick_visual(C.STEP,false)
+	check(stage._fx.pool.any(func(f): return f.get("type") == "poison_tick"),"poison repeats")
+
+
+func _measure(tag: String) -> void:
+	# Count just the 2D stage. Keep viewport active through the readback.
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var samples := []
+	for i in 12:
+		stage.tick_visual(0.0,true)
+		await RenderingServer.frame_post_draw
+		if i >= 3:
+			samples.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_CANVAS,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
+	samples.sort()
+	print("DRAWS ",tag," ",viewport.size.x," units=",stage._state.units.size()," median=",samples[4]," samples=",samples)
+	check(samples[0] > 0 and samples[-1] < 120,"canvas draw budget "+tag)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _reference() -> void:
+	var b := _fixture()
+	for lane in 2:
+		for i in 8:
+			var row := (i%2-0.5)*22
+			_place(b,"skeleton" if i%2 else "spider",lane,480-46*i,row,"web_silk" if i%2 else "bone_marrow")
+			_place(b,["armored","wolf","archer","bone_guard"][i%4],lane,520+42*i,row)
+	b._update_lines()
+	stage.bind(b)
+	stage.set_overlay({})
+	stage.consume_events(b.step())
+	stage.tick_visual(0.11,false)
+	await _measure("reference")
+
+
 func _run() -> void:
 	if DisplayServer.get_name() == "headless":
 		printerr("Run check_army_stage with a graphical rendering driver.")
@@ -311,12 +551,23 @@ func _run() -> void:
 	viewport.disable_3d = true
 	root.add_child(viewport)
 	viewport.add_child(stage)
+	var screen := Sprite2D.new()
+	screen.centered = false
+	screen.texture = viewport.get_texture()
+	root.add_child(screen)
+
 	await _portraits()
+	await _boards()
+	_atlas_edges()
 	check(not stage._font.allow_system_fallback,"bundled font only")
-	for code in "封锁中即时× +0123456789.s".to_utf32_buffer().to_int32_array():
+	for code in "封锁中即时灵·× +0123456789.s".to_utf32_buffer().to_int32_array():
 		check(stage._font.has_char(code),"stage glyph U+%04X" % code)
 	for width in [1280,1600]:
 		viewport.size = Vector2i(width,720)
+		root.size = viewport.size
+		await process_frame
+		print("WINDOW ",root.size," stage=",viewport.size," driver=",DisplayServer.get_name())
+		check(root.size == viewport.size,"window size")
 		stage.set_viewport_size(viewport.size)
 		for lane in 2:
 			for x in [0,80,95,450,550,800,920,1000]:
@@ -326,12 +577,16 @@ func _run() -> void:
 				check(stage.pick_lane(s) == lane,"lane")
 		for p in [Vector2(-1,245),Vector2(500,350),Vector2(1001,455),Vector2(500,50),Vector2(500,650)]:
 			check(stage.pick_lane(stage.world_to_screen(p)) == -1,"outside")
+		await _reference()
 		await _mid()
 		await _zones()
 		await _instant_paused()
 		await _transfer()
 		await _exits()
 		await _recycle()
+		await _waves()
+		await _dense()
+		await _gate_stack()
 	OS.remove_logger(render_log)
 	check(render_log.problems == 0,"no errors or warnings in any rendered scene")
 	print("ARMY_STAGE checks=%d failures=%d" % [checks,failures])

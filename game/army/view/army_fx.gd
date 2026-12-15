@@ -16,6 +16,7 @@ var hurt := {}
 var shakes := {}
 var suppressed := [-1,-1]
 var last_seen := {}
+var warnings := {}
 
 
 func _init() -> void:
@@ -46,7 +47,7 @@ func _at(id: int) -> Vector2:
 	return u.get("display_pos",Vector2(u.x,u.y))
 
 
-func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE, seed_id := 0) -> void:
+func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE, seed_id := 0, source := -1) -> void:
 	var f := pool[cursor]
 	f.type = kind
 	f.p = p
@@ -55,13 +56,17 @@ func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE,
 	f.start = clock
 	f.end = clock+span
 	f.seed_id = seed_id
+	f.source = source
 	cursor = (cursor+1)%LIMIT
 
 
 func consume(events: Array) -> void:
 	# A casualty can also strike in this tick. Resolve all origins before releasing any.
 	var split := {}
+	var victims := {}
 	for e in events:
+		if e.type == "hit":
+			victims[Vector2i(e.uid,e.tick)] = e.target
 		if e.type == "spawn" or (e.type == "kill" and not last_seen.has(e.uid)):
 			last_seen[e.uid] = e
 	for e in events:
@@ -82,8 +87,26 @@ func consume(events: Array) -> void:
 					impact = Vector2(x,C.LANE_Y[lane])
 					shakes[key+str(lane) if key == "post" else key] = clock+0.24
 				_add("spark",impact,0.31,Vector2.ZERO,RED,id)
-				if last_seen.has(id) and last_seen[id].kind in ["spider","archer"]:
+				if last_seen.has(id) and last_seen[id].kind in ["spider","enemy_spider","archer"]:
 					_add("shot",_at(id),0.21,impact,RED if last_seen[id].enemy else ICE)
+			"boss_warning":
+				warnings[id] = e
+			"boss_slam":
+				warnings.erase(id)
+				attack[id] = clock+0.28
+				_add(e.type,Vector2(e.x,e.y),0.62,Vector2(e.radius,0),RED,id)
+				for target in e.targets:
+					hurt[target] = clock+0.2
+			"poison_apply","poison_tick":
+				if last_seen.has(e.target):
+					_add(e.type,_at(e.target),0.65,Vector2.ZERO,Color("98fa29"),e.target)
+			"leech_heal":
+				var source: int = victims.get(Vector2i(id,e.tick),-1)
+				if last_seen.has(id) and last_seen.has(source):
+					_add(e.type,_at(source),0.47,_at(id),RED,id,source)
+			"thorn_reflect","plate_block":
+				if last_seen.has(id):
+					_add(e.type,_at(id),0.35,Vector2.ZERO,ICE,id)
 			"web_root":
 				if last_seen.has(e.target):
 					_add("net",_at(e.target),0.44)
@@ -104,7 +127,7 @@ func consume(events: Array) -> void:
 					else:
 						_add("mist",_at(id),1.15)
 			"wave_end":
-				if e.result == "VICTORY_BREACH":
+				if e.result in ["VICTORY_BREACH","VICTORY_SIEGE"]:
 					_add("breach",Vector2(C.CAMP_X,350),1.3,Vector2.ZERO,RED)
 	for e in events:
 		if e.type in ["kill","despawn","recycle"]:
@@ -117,15 +140,130 @@ func _curve(a: Vector2, b: Vector2, t: float, height: float) -> Vector2:
 	return a.lerp(b,t)-Vector2(0,4*t*(1-t)*height)
 
 
+func sync_warnings(units: Array, tick: int) -> void:
+	# tick is the number of completed steps. The warning is visible on the
+	# twenty snapshots after the warning event, through the one before impact.
+	for u in units:
+		if u.is_boss and tick > u.slam_tick-C.SLAM_WARNING and tick <= u.slam_tick:
+			if not warnings.has(u.uid):
+				warnings[u.uid] = {"x":u.x,"y":u.y,"radius":C.SLAM_RADIUS,"due_tick":u.slam_tick}
+			return
+	warnings.clear()
+
+
+func ground(c: Node2D, projection: Transform2D, units: Array, tick: int) -> void:
+	for u in units:
+		if not u.is_boss:
+			continue
+		var p: Vector2 = u.feet
+		c.draw_texture_rect(GLOW,Rect2(p-Vector2(106,140),Vector2(212,197)),false,Color("ff0429bf"))
+		c.draw_set_transform(p,0,Vector2(1,0.3))
+		for j in 2:
+			Ink.arc(c,Vector2.ZERO,48+j*8,0,TAU,64,Color("ab102e"),4,true)
+		for j in 16:
+			var v := Vector2.from_angle(j*TAU/16+clock*0.27)
+			Ink.fill(c,[v.rotated(-0.09)*51,v*(66+j%2*7),v.rotated(0.09)*51],Color("f43539"))
+		c.draw_set_transform(Vector2.ZERO)
+	for event in warnings.values():
+		var t: float = 1.0-(event.due_tick-tick)/float(C.SLAM_WARNING)
+		var r: float = event.radius
+		c.draw_set_transform_matrix(projection.translated_local(Vector2(event.x,event.y)))
+		Ink.circle(c,Vector2.ZERO,r,Color(0.72,0.01,0.05,0.18+0.2*t))
+		Ink.arc(c,Vector2.ZERO,r,0,TAU,96,Color("5d071b"),7,true)
+		Ink.arc(c,Vector2.ZERO,r,0,TAU,96,Color("ff573d"),3,true)
+		Ink.arc(c,Vector2.ZERO,r*t,0,TAU,96,Color("ff302f9f"),12,true)
+		Ink.arc(c,Vector2.ZERO,r*t,0,TAU,96,Color("ffce98"),2,true)
+		for i in 16:
+			var v := Vector2.from_angle(i*TAU/16)
+			Ink.fill(c,[v.rotated(-0.05)*(r-4),v*(r-15),v.rotated(0.05)*(r-4)],Color("ff8e62"))
+		c.draw_set_transform(Vector2.ZERO)
+		# The formation may spread shoulders away from the simulation point.
+		# Mark the feet of the actual units inside the damage radius.
+		for u in units:
+			if not u.enemy and Vector2(u.x-event.x,u.y-event.y).length() <= r:
+				Ink.arc(c,u.feet,22,0.1,PI-0.1,24,Color("ff5839"),3,true)
+	for f in pool:
+		if f.end <= clock or f.type != "boss_slam":
+			continue
+		var t: float = (clock-f.start)/(f.end-f.start)
+		var r: float = f.q.x
+		c.draw_set_transform_matrix(projection.translated_local(f.p))
+		var radius: float = r*(1-pow(1-t,4))
+		for i in 14:
+			var v := Vector2.from_angle(i*TAU/14)
+			var a := v*(radius*0.33)
+			var b := v.rotated(0.12)*(radius*0.54)
+			var d := v.rotated(-0.05)*(radius*(0.7+i%4*0.1))
+			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("4a0018",1-t),7,true)
+			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("ff5f35",1-t),2,true)
+			Ink.fill(c,[b,b+v*14,b+Vector2(3,-28*(1-t))],Color("f8d6ad",1-t))
+		Ink.arc(c,Vector2.ZERO,radius,0,TAU,96,Color("af0b2e",1-t),15,true)
+		Ink.arc(c,Vector2.ZERO,radius,0,TAU,96,Color("ffd399",1-t),3,true)
+		c.draw_set_transform(Vector2.ZERO)
+
+
+func _poison(c: Node2D, p: Vector2, t: float, seed_id: int) -> void:
+	for i in 7:
+		var q := p+Vector2(sin(seed_id+i*4+t*3)*25,-13-i*3-t*(31+i*5))
+		var size := 2.0+i%3
+		Ink.circle(c,q,size+3,Color("509026",0.4*(1-t)))
+		Ink.circle(c,q,size,Color("adff39",1-t),false,1.5,true)
+		Ink.circle(c,q-Vector2(1,1),1.1,Color("e8ff93",1-t))
+
+
+func _leech(c: Node2D, start: Vector2, end: Vector2, t: float) -> void:
+	for strand in 2:
+		var lift := 22.0+strand*15
+		var prev := start
+		for i in range(1,17):
+			var k := i/16.0
+			var q := _curve(start,end,k,lift)
+			var bright := clampf(1-absf(t-k)*4,0,1)
+			Ink.line(c,prev,q,Color("76082f",1-t),4,true)
+			Ink.line(c,prev,q,Color("ff3251").lerp(Color.WHITE,bright),1.5,true)
+			prev = q
+		Ink.circle(c,_curve(start,end,t,lift),3,Color("ffadb1"))
+	var h := end+Vector2(0,-23*t)
+	Ink.line(c,h-Vector2(6,0),h+Vector2(6,0),Color("84ffac",1-t),3,true)
+	Ink.line(c,h-Vector2(0,6),h+Vector2(0,6),Color("84ffac",1-t),3,true)
+
+
 func draw(c: Node2D, project: Callable) -> void:
+	var lights := []
 	for f in pool:
 		if f.end <= clock:
 			continue
 		var t: float = (clock-f.start)/(f.end-f.start)
 		var p: Vector2 = project.call(f.p)
+		if f.type in ["plate_block","thorn_reflect","poison_apply","poison_tick"] and last_seen.has(f.seed_id):
+			p = project.call(_at(f.seed_id))
 		var fade := 1.0-t
 		var col := Color(f.tint,fade)
 		match f.type:
+			"poison_apply","poison_tick":
+				lights.append([Rect2(p-Vector2(44,77+t*30),Vector2(88,87)),Color(f.tint,fade*0.8)])
+				_poison(c,p,t,f.seed_id)
+			"leech_heal":
+				if last_seen.has(f.source):
+					p = project.call(_at(f.source))
+				var dest: Vector2 = _at(f.seed_id) if last_seen.has(f.seed_id) else f.q
+				var end: Vector2 = project.call(dest)-Vector2(0,31)
+				lights.append([Rect2(end-Vector2(29,29),Vector2(58,58)),Color("ff174a",fade)])
+				_leech(c,p-Vector2(0,22),end,t)
+			"thorn_reflect":
+				p.y -= 29
+				for i in 10:
+					var v := Vector2.from_angle(i*TAU/10+f.seed_id)
+					var a := p+v*(13+25*t)
+					var b := a+v*(23*fade)
+					Ink.fill(c,[a-v.orthogonal()*5,b,a+v.orthogonal()*5],Color("ae4eff",fade))
+					Ink.line(c,a,b,Color("e7bcff",fade),2,true)
+			"plate_block":
+				p += Vector2(20,-34)
+				Ink.arc(c,p,19+t*16,-1.45,1.45,22,col,5*fade,true)
+				for i in 6:
+					var v := Vector2.from_angle(i*TAU/6+0.4)
+					Ink.line(c,p+v*9,p+v*(21+13*t),Color(Color.WHITE,fade),2,true)
 			"return","shot":
 				var home: bool = f.type == "return"
 				var target: Vector2 = project.call(f.q)
@@ -141,13 +279,13 @@ func draw(c: Node2D, project: Callable) -> void:
 						Color(f.tint,k*0.84),k*(4 if home else 2),true)
 				var head := _curve(p,target,t,lift)
 				var size := 38.0 if home else 14.0
-				c.draw_texture_rect(GLOW,Rect2(head-Vector2.ONE*size,Vector2.ONE*size*2),false,f.tint)
+				lights.append([Rect2(head-Vector2.ONE*size,Vector2.ONE*size*2),f.tint])
 				Ink.circle(c, head,4.5 if home else 2.5,Color.WHITE,true,-1,true)
 			"mist","cancel":
 				var fog := Color("c094ed") if f.type == "mist" else RED
 				for i in 12:
 					var center := p+Vector2(sin(i*5+t*4)*(12+20*t),-t*(40+5*i)-i*1.8)
-					c.draw_texture_rect(GLOW,Rect2(center-Vector2(18,27),Vector2(36,54)),false,Color(fog,fade*0.56))
+					lights.append([Rect2(center-Vector2(18,27),Vector2(36,54)),Color(fog,fade*0.56)])
 					Ink.line(c, center,center+Vector2(1,7),Color(fog,fade),2,true)
 			"net":
 				var size := 40+55*t
@@ -156,7 +294,7 @@ func draw(c: Node2D, project: Callable) -> void:
 				var white: bool = f.type == "split"
 				if white:
 					p.y -= 18
-				c.draw_texture_rect(GLOW,Rect2(p-Vector2(62,60),Vector2(124,105)),false,Color(Color.WHITE if white else ICE,fade))
+				lights.append([Rect2(p-Vector2(62,60),Vector2(124,105)),Color(Color.WHITE if white else ICE,fade)])
 				c.draw_set_transform(p,0,Vector2(1,0.88 if white else 0.35))
 				for i in 2:
 					Ink.arc(c, Vector2.ZERO,13+42*t+7*i,0,TAU,52,Color(Color.WHITE if white else ICE,fade),3-i,true)
@@ -169,9 +307,11 @@ func draw(c: Node2D, project: Callable) -> void:
 			"spark","death","breach":
 				var size := 28.0 if f.type == "spark" else (120.0 if f.type == "breach" else 59.0)
 				p.y -= 24
-				c.draw_texture_rect(GLOW,Rect2(p-Vector2.ONE*size,Vector2.ONE*size*2),false,col)
+				lights.append([Rect2(p-Vector2.ONE*size,Vector2.ONE*size*2),col])
 				for i in (9 if size < 32 else 23):
 					var dir := Vector2.from_angle(i*2.4+f.seed_id)*size*(0.65+0.17*(i%4))
 					var head := p+dir*t+Vector2(0,t*t*size*0.7)
 					Ink.line(c, head,head-dir*0.31,Color("ffb047",fade) if i%2 else col,2.5,true)
 					Ink.circle(c, head,1.5,Color(Color.WHITE,fade))
+	for light in lights:
+		c.draw_texture_rect(GLOW,light[0],false,light[1])

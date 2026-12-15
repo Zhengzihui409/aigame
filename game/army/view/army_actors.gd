@@ -10,80 +10,179 @@ const INK := Color("080c18")
 const BONE := Color("f0efda")
 const SOUL := Color("39ffae")
 const RED := Color("ff3d35")
-const ROWS := ["skeleton","web","spider","marrow","bone_thrall","bone_guard","archer","armored","wolf"]
+const Units = preload("res://army/data/units.gd")
+const ROWS := ["skeleton","bone_thrall","spider","wolf","bat","iron_guard","archer","brute",
+	"bone_guard","enemy_archer","armored","enemy_wolf","enemy_spider","enemy_brute","boss_monarch"]
 const CELL := Vector2(192,144)
 const PIVOT := Vector2(90,128)
 const RES := 1.5
 const POSES = preload("res://army/art/poses.png")
-const ALIAS := {"enemy_bone":"bone_guard","enemy_armor":"armored",
-	"enemy_archer":"archer","enemy_wolf":"wolf"}
-# Height on the road, then local art bounds for fitting the portrait.
-const HEIGHT := {"skeleton":66, "bone_thrall":42, "bone_guard":61, "wolf":44,
-	"archer":68, "armored":84, "spider":51}
+const ORGANS = preload("res://army/art/organs.png")
+const TILE := 192
+const PARTS := ["bat_wing","thorn_shell","bone_marrow","iron_plate","web_silk",
+	"venom_sac","giant_heart","wolf_fang","leech_fang","keen_eye"]
+const ALIAS := {"enemy_bone":"bone_guard","enemy_armor":"armored"}
+const HEIGHT := {"skeleton":66,"bone_thrall":42,"bone_guard":61,"wolf":44,"enemy_wolf":44,
+	"archer":68,"enemy_archer":68,"armored":84,"iron_guard":81,"spider":46,"enemy_spider":53,
+	"bat":62,"brute":90,"enemy_brute":93,"boss_monarch":113}
 const BOUNDS := {
-	"skeleton":Rect2(-40,-103,91,108), "bone_thrall":Rect2(-30,-103,62,108),
-	"bone_guard":Rect2(-30,-103,89,108), "archer":Rect2(-40,-110,104,116),
-	"armored":Rect2(-47,-119,107,125), "wolf":Rect2(-73,-65,146,70),
-	"spider":Rect2(-68,-76,138,81)}
+	"skeleton":Rect2(-40,-103,91,108), "bone_thrall":Rect2(-30,-103,69,108),
+	"bone_guard":Rect2(-30,-103,89,108), "archer":Rect2(-42,-110,108,116),
+	"armored":Rect2(-49,-119,109,125), "wolf":Rect2(-73,-65,146,72),
+	"spider":Rect2(-69,-66,138,71), "enemy_spider":Rect2(-70,-79,140,84),
+	"bat":Rect2(-86,-101,172,87),"brute":Rect2(-67,-106,143,112),
+	"enemy_brute":Rect2(-67,-113,155,119),"boss_monarch":Rect2(-79,-126,173,132)}
+# Brow, jaw, sternum and upper back in the same coordinates as the bake.
+const SOCKETS := {
+	"skeleton":[Vector2(7,-90),Vector2(13,-61),Vector2(2,-44),Vector2(-20,-53)],
+	"wolf":[Vector2(37,-46),Vector2(54,-21),Vector2(15,-28),Vector2(-14,-42)],
+	"bat":[Vector2(12,-65),Vector2(22,-43),Vector2(1,-40),Vector2(-17,-55)],
+	"spider":[Vector2(22,-41),Vector2(33,-18),Vector2(-4,-29),Vector2(-25,-44)],
+	"armored":[Vector2(6,-98),Vector2(17,-70),Vector2(2,-49),Vector2(-30,-64)],
+	"brute":[Vector2(22,-90),Vector2(33,-63),Vector2(0,-49),Vector2(-36,-69)]}
 var c: CanvasItem
-var opacity := 1.0
 
 
-## Call from a Control or Node2D _draw(). No dependencies on the live battle.
-static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2) -> void:
+static func _row(kind: String, enemy: bool) -> String:
 	kind = ALIAS.get(kind,kind)
-	if not BOUNDS.has(kind) or not rect.has_area():
+	if enemy and kind in ["wolf","archer"]:
+		return "enemy_"+kind
+	if kind.begins_with("enemy_") and kind not in ROWS:
+		return kind.trim_prefix("enemy_")
+	return kind
+
+
+static func _base(key: String) -> String:
+	return "armored" if key == "iron_guard" else key.trim_prefix("enemy_")
+
+
+static func _bounds(key: String) -> Rect2:
+	return BOUNDS.get(key,BOUNDS.get(_base(key),Rect2()))
+
+
+static func _mounts(key: String, organs: Array) -> Array:
+	var result := []
+	if organs.is_empty():
+		return result
+	var base := _base(key)
+	var native: String = Units.DEFS.get(key,{}).get("native","")
+	var sockets: Array = SOCKETS.get(base,SOCKETS.skeleton)
+	var back: Vector2 = sockets[3]
+	var chest: Vector2 = sockets[2]
+	var jaw: Vector2 = sockets[1]
+	for id in PARTS:
+		if id not in organs or id == native:
+			continue
+		var center := back
+		var size := 36.0
+		match id:
+			"bat_wing":
+				center += Vector2(-30,-24)
+				size = 84
+			"thorn_shell":
+				center += Vector2(-16,-10) if "bone_marrow" in organs and native != "bone_marrow" else Vector2(-10,-12)
+				size = 50
+			"bone_marrow":
+				center += Vector2(3,-19) if "thorn_shell" not in organs else Vector2(4,-27)
+				size = 46
+			"web_silk":
+				center += Vector2(-8,9)
+				size = 45
+			"iron_plate":
+				center = chest+Vector2(-11,-6) if base == "brute" else chest+Vector2(-6,-3)
+				size = 50
+			"venom_sac":
+				center = back+Vector2(-10,18) if "web_silk" not in organs or native == "web_silk" else back+Vector2(-20,25)
+				size = 36
+			"giant_heart":
+				center = chest+Vector2(4,3)
+				size = 34
+			"keen_eye":
+				center = sockets[0]
+				size = 30
+			"wolf_fang":
+				center = jaw+Vector2(7,3)
+			"leech_fang":
+				center = jaw+Vector2(21 if "wolf_fang" in organs and native != "wolf_fang" else 8,11)
+				size = 40
+		result.append([PARTS.find(id),Rect2(center-Vector2.ONE*size*0.5,Vector2.ONE*size)])
+	return result
+
+
+static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2, enemy: bool = false) -> void:
+	var key := _row(kind,enemy)
+	if key not in ROWS or not rect.has_area():
 		return
-	var bounds: Rect2 = BOUNDS[kind]
-	var s := minf(rect.size.x/bounds.size.x,rect.size.y/bounds.size.y)*0.94
-	var face := -1 if kind in ALIAS.values() else 1
-	var scale := Vector2(face,1)*s
-	canvas.draw_set_transform(rect.get_center()-bounds.get_center()*scale,0,scale)
-	_pose(canvas, kind, organs, 0, 0, 0)
-	canvas.draw_set_transform(Vector2.ZERO)
+	var bounds := _bounds(key)
+	var mounts := _mounts(key,organs)
+	for mount in mounts:
+		bounds = bounds.merge(mount[1])
+	var s := minf(rect.size.x/bounds.size.x,rect.size.y/bounds.size.y)*0.96
+	var hostile := enemy or kind.begins_with("enemy_") or kind in ["bone_guard","armored","boss_monarch"]
+	var scale := Vector2(-1 if hostile else 1,1)*s
+	var xf := Transform2D(0,scale,0,rect.get_center()-bounds.get_center()*scale)
+	_pose(canvas,key,xf,4,0)
+	_grafts(canvas,mounts,xf,0)
 
 
-static func _pose(canvas: CanvasItem, kind: String, organs: Array, step: float, reach: float, hurt: float) -> void:
-	var key := kind
-	if kind == "skeleton" and "web_silk" in organs:
-		key = "web"
-	elif kind == "spider" and "bone_marrow" in organs:
-		key = "marrow"
-	# Quantize only the limbs. Feet, recoil, tilt, impact and gait phase remain continuous.
-	var frame := roundi(4 + step * 4)
-	if reach > 0.115:
-		frame = 8 + clampi(roundi(reach / 0.23), 1, 5)
-	var src := Rect2(CELL * RES * Vector2(frame, ROWS.find(key)), CELL * RES)
-	var tint := Color.WHITE + Color(1.6, 1.2, 0.8, 0) * hurt * hurt
-	canvas.draw_texture_rect_region(POSES, Rect2(-PIVOT, CELL), src, tint)
+static func draw_organ_icon(canvas: CanvasItem, organ_id: String, rect: Rect2) -> void:
+	var index := PARTS.find(organ_id)
+	if index < 0 or not rect.has_area():
+		return
+	var size := Vector2.ONE*minf(rect.size.x,rect.size.y)
+	canvas.draw_texture_rect_region(ORGANS,Rect2(rect.get_center()-size/2,size),Rect2(TILE*index,TILE,TILE,TILE))
 
 
-func _color(color: Color) -> Color:
-	return Color(color, color.a * opacity)
+# Transform the quad here, keeping the canvas transform identical across all actors.
+static func _quad(canvas: CanvasItem, tex: Texture2D, xf: Transform2D, box: Rect2, src: Rect2, tint: Color) -> void:
+	var a := box.position
+	var b := box.end
+	var uv := src.position/tex.get_size()
+	var end := src.end/tex.get_size()
+	canvas.draw_primitive([xf*a,xf*Vector2(b.x,a.y),xf*b,xf*Vector2(a.x,b.y)],[tint],
+		[uv,Vector2(end.x,uv.y),end,Vector2(uv.x,end.y)],tex)
+
+
+static func pivot(key: String) -> Vector2:
+	# Reserve extra room above the broken crown and ahead of the sweeping sword.
+	return Vector2(83,133) if key == "boss_monarch" else PIVOT
+
+
+static func _pose(canvas: CanvasItem, key: String, xf: Transform2D, frame: int, hurt: float) -> void:
+	var src := Rect2(CELL*RES*Vector2(frame,ROWS.find(key)),CELL*RES)
+	_quad(canvas,POSES,xf,Rect2(-pivot(key),CELL),src,Color.WHITE+Color(1.25,0.85,0.6,0)*hurt*hurt)
+
+
+static func _grafts(canvas: CanvasItem, mounts: Array, xf: Transform2D, phase: float) -> void:
+	for mount in mounts:
+		var box: Rect2 = mount[1]
+		if PARTS[mount[0]] == "giant_heart":
+			box = box.grow(1.4*sin(phase))
+		_quad(canvas,ORGANS,xf,box,Rect2(TILE*mount[0],0,TILE,TILE),Color.WHITE)
 
 
 func _shape(coords: Array, color: Color, border := 0.0, offset := Vector2.ZERO) -> void:
 	var pts := PackedVector2Array()
 	for i in range(0,coords.size(),2):
 		pts.append(offset+Vector2(coords[i],coords[i+1]))
-	c.draw_colored_polygon(pts,_color(color))
+	c.draw_colored_polygon(pts,color)
 	pts.append(pts[0])
-	c.draw_polyline(pts,_color(INK if border > 0 else color),maxf(border,0.8),true)
+	c.draw_polyline(pts,INK if border > 0 else color,maxf(border,0.8),true)
 
 
 func _oval(p: Vector2, radius: Vector2, color: Color, border := 0.0) -> void:
 	var points := PackedVector2Array()
 	for i in 24:
 		points.append(p+Vector2.from_angle(i*TAU/24)*radius)
-	c.draw_colored_polygon(points,_color(color))
+	c.draw_colored_polygon(points,color)
 	points.append(points[0])
-	c.draw_polyline(points,_color(INK if border > 0 else color),maxf(border,0.8),true)
+	c.draw_polyline(points,INK if border > 0 else color,maxf(border,0.8),true)
 
 
 func _stroke(points: PackedVector2Array, color: Color, width: float, border := 0.0) -> void:
 	if border > 0:
-		c.draw_polyline(points,_color(INK),width+2*border,true)
-	c.draw_polyline(points,_color(color),width,true)
+		c.draw_polyline(points,INK,width+2*border,true)
+	c.draw_polyline(points,color,width,true)
 
 
 func _glow(p: Vector2, radius: float, tint: Color) -> void:
@@ -97,83 +196,131 @@ func _limb(a: Vector2, b: Vector2, width: float, color: Color) -> void:
 	if length < 0.1:
 		return
 	var normal := finish.orthogonal().normalized()*width*0.5
-	c.draw_line(a,b,_color(INK),width+4.6,true)
+	c.draw_line(a,b,INK,width+4.6,true)
 	for p in [a,b]:
-		c.draw_circle(p,width*0.63+2.2,_color(INK),true,-1,true)
-	c.draw_line(a,b,_color(color),width,true)
+		c.draw_circle(p,width*0.63+2.2,INK,true,-1,true)
+	c.draw_line(a,b,color,width,true)
 	for p in [a,b]:
-		c.draw_circle(p,width*0.63,_color(color),true,-1,true)
-	c.draw_line(a+normal*0.56,b+normal*0.56,_color(color.darkened(0.22)),1.2,true)
+		c.draw_circle(p,width*0.63,color,true,-1,true)
+	c.draw_line(a+normal*0.56,b+normal*0.56,color.darkened(0.22),1.2,true)
 
 
-func _body(kind: String, organs: Array, step: float, reach: float) -> void:
-	opacity = 0.67 if kind == "bone_thrall" else 1.0
+func _body(kind: String, step: float, reach: float) -> void:
 	match kind:
-		"spider":
-			_spider(step,reach,"bone_marrow" in organs)
-		"wolf":
-			_wolf(step,reach)
-		"armored":
-			_iron(step,reach)
+		"spider","enemy_spider":
+			_spider(step,reach,kind == "enemy_spider")
+		"wolf","enemy_wolf":
+			_wolf(step,reach,kind == "enemy_wolf")
+		"armored","iron_guard":
+			_iron(step,reach,kind == "armored")
+		"bat":
+			_bat(step,reach)
+		"brute","enemy_brute":
+			_giant(step,reach,kind == "enemy_brute")
+		"boss_monarch":
+			_monarch(step,reach)
 		_:
-			_skeleton(kind,step,reach,"web_silk" in organs)
+			_skeleton(kind,step,reach)
 
 
-func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int,
-		moving: bool, attack: float, hurt: float) -> void:
+func render_army(canvas: Node2D, units: Array, tick: int, moving: Dictionary, fx) -> void:
 	c = canvas
-	var enemy: bool = u.enemy
-	var thrall: bool = u.is_summoned_minion
-	var fused: bool = u.organs.size() > 1 or (u.kind == "skeleton" and "web_silk" in u.organs) or (
-		u.kind == "spider" and "bone_marrow" in u.organs)
-	var kind: String = ALIAS.get(u.kind,u.kind)
-	var phase: float = time * (16 if kind == "wolf" else 11) + u.uid * 1.7
-	var walk := float(moving and u.root_until <= tick)
-	var step := sin(phase) * walk
-	var bob := -absf(step) * 3.2 + sin(time * 3.1 + u.uid) * 1.1
-	var height: float = HEIGHT[kind]
-	var aura := Color("ff3a48") if enemy else Color("25efc4")
-	if thrall or fused:
-		aura = ICE
-	var shadow := Vector2(36,12) if not thrall else Vector2(23,8)
-	c.draw_texture_rect(SHADOW, Rect2(feet-shadow,shadow*2),false)
-	c.draw_texture_rect(SHADOW, Rect2(feet-shadow*0.76,shadow*1.52),false)
-	c.draw_texture_rect(HALO, Rect2(feet - Vector2(48,25),Vector2(96,42)),false,Color(aura,0.57))
-	if enemy:
-		# Barb-shaped bases read as attackers even at zero saturation.
-		for i in 2:
-			var p := feet + Vector2(14*i-23,1)
-			Ink.polyline(c, [p+Vector2(9,-5),p,p+Vector2(9,5)],Color("ff705e"),2,true)
-	elif fused:
-		c.draw_set_transform(feet,0,Vector2(1.17,0.4))
-		Ink.arc(c, Vector2.ZERO,27,0,TAU,48,ICE,2.5,true)
-		for i in 14:
-			var v := Vector2.from_angle(i*TAU/14+time*0.55)
-			Ink.line(c, v*23,v.rotated(0.08)*31,Color.WHITE,1.6,true)
-	else:
-		c.draw_set_transform(feet,0,Vector2(1,0.32))
-		Ink.arc(c, Vector2.ZERO,18,0,TAU,40,aura,2,true)
-	var facing := -1.0 if enemy else 1.0
-	# A quick contact beat followed by the smaller opposite recoil.
-	var reach := attack*(1.0+0.55*sin(attack*PI))
-	var recoil := hurt*sin((1-hurt)*TAU+0.7)
-	var origin := feet + Vector2((reach*7-recoil*7)*facing,bob-absf(recoil)*2)
-	var stretch := Vector2(1.0+reach*0.055-recoil*0.07,1.0-reach*0.045+recoil*0.045)
-	var scale: float = height/(-BOUNDS[kind].position.y)
-	c.draw_set_transform(Vector2.ZERO)
-	if thrall:
-		_glow(feet-Vector2(0,20),30,Color(ICE,0.58))
-	var lean := reach*0.12-recoil*0.16
-	if kind in ["spider","wolf"]:
-		lean *= 0.65
-	c.draw_set_transform(origin,facing*lean,Vector2(facing,1)*scale*stretch)
-	_pose(c,kind,u.organs,step,reach,hurt)
-	c.draw_set_transform(Vector2.ZERO)
-	if u.root_until > tick:
-		c.draw_texture_rect(WEB,Rect2(feet-Vector2(38,62),Vector2(76,72)),false)
-	elif u.slow_until > tick:
-		c.draw_texture_rect(WEB,Rect2(feet-Vector2(26,13),Vector2(52,22)),false,Color(ICE,0.75))
-	if not enemy and u.stable_ticks_left <= 0 and u.decay_rate_per_sec > 0:
+	var time: float = fx.clock
+	for u in units:
+		var feet: Vector2 = u.feet
+		var r := Vector2(24,9) if u.is_summoned_minion else Vector2(44,14)
+		if u.is_boss:
+			r *= 1.6
+		c.draw_texture_rect(SHADOW,Rect2(feet-r,r*2),false)
+		c.draw_texture_rect(SHADOW,Rect2(feet-r*0.73,r*1.46),false)
+	for u in units:
+		var feet: Vector2 = u.feet
+		var aura := RED if u.enemy else (ICE if u.mounts.size() else SOUL)
+		c.draw_texture_rect(HALO,Rect2(feet-Vector2(45,22),Vector2(90,39)),false,Color(aura,0.54))
+	for u in units:
+		var feet: Vector2 = u.feet
+		if u.enemy:
+			for i in 2:
+				var p := feet+Vector2(13*i-24,1)
+				Ink.polyline(c,[p+Vector2(8,-5),p,p+Vector2(8,5)],Color("ff705e"),2,true)
+		else:
+			var fused: bool = not u.mounts.is_empty()
+			var r := Vector2(29,9) if fused else Vector2(18,6)
+			var prev := Vector2.RIGHT
+			for j in range(1,25):
+				var v := Vector2.from_angle(j*TAU/24)
+				Ink.line(c,feet+prev*r,feet+v*r,ICE if fused else SOUL,1.65,true)
+				if fused and j%3 == 0:
+					Ink.line(c,feet+v*r*0.7,feet+v*r*1.32,Color.WHITE,1.7,true)
+				prev = v
+		var kind: String = u.row
+		var facing := -1.0 if u.enemy else 1.0
+		var phase: float = time*(16 if kind in ["wolf","enemy_wolf","bat"] else 11)+u.uid*1.7
+		var step := sin(phase)*float((moving.get(u.uid,false) or kind == "bat") and u.root_until <= tick)
+		var bob := -absf(step)*3.2+sin(time*3.1+u.uid)*1.1
+		var attack := clampf((fx.attack.get(u.uid,time)-time)/0.28,0,1)
+		var hurt := clampf((fx.hurt.get(u.uid,time)-time)/0.2,0,1)
+		var reach := attack*(1.0+0.55*sin(attack*PI))
+		var recoil := hurt*sin((1-hurt)*TAU+0.7)
+		var origin := feet+Vector2((reach*7-recoil*7)*facing,bob-absf(recoil)*2)
+		var stretch := Vector2(1.0+reach*0.055-recoil*0.07,1.0-reach*0.045+recoil*0.045)
+		var lean := reach*0.11-recoil*0.13
+		var frame := roundi(4+step*4)
+		if reach > 0.115:
+			frame = 8+clampi(roundi(reach/0.23),1,5)
+		if u.is_boss and fx.warnings.has(u.uid):
+			lean = -0.04
+			frame = 0
+			origin = feet+Vector2(0,-3)
+		u.xf = Transform2D(facing*lean,Vector2(facing,1)*u.art_scale*stretch,0,origin)
+		u.frame = frame
+		u.flash = hurt
+	for u in units:
+		_pose(c,u.row,u.xf,u.frame,u.flash)
+	for u in units:
+		_grafts(c,u.mounts,u.xf,time*10+u.uid)
+	for u in units:
+		var feet: Vector2 = u.feet
+		if u.root_until > tick:
+			c.draw_texture_rect(WEB,Rect2(feet-Vector2(38,62),Vector2(76,72)),false)
+		elif u.slow_until > tick:
+			c.draw_texture_rect(WEB,Rect2(feet-Vector2(26,13),Vector2(52,22)),false,Color(ICE,0.8))
+	for u in units:
+		_status(u,u.feet,time,tick)
+	for u in units:
+		_bar(u.bar,u)
+
+
+static func prepare(u: Dictionary, bars: Array) -> void:
+	u.row = _row(u.kind,u.enemy)
+	u.art_scale = HEIGHT[u.row]/(-_bounds(u.row).position.y)
+	u.mounts = _mounts(u.row,u.organs)
+	var height: float = HEIGHT[u.row]
+	for mount in u.mounts:
+		height = maxf(height,-mount[1].position.y*u.art_scale)
+	var width := _bar_width(u)+6
+	var box := Rect2(u.feet-Vector2(width/2,height+12),Vector2(width,10))
+	# Each retry moves above at least one occupied interval.
+	for i in bars.size():
+		var top := box.position.y
+		for other: Rect2 in bars:
+			if box.intersects(other):
+				box.position.y = other.position.y-box.size.y
+		if box.position.y == top:
+			break
+	u.bar = box.position+Vector2(width/2,2)
+	bars.append(box)
+
+
+func _status(u: Dictionary, feet: Vector2, time: float, tick: int) -> void:
+	var height: float = HEIGHT[u.row]
+	if u.poison_until > tick:
+		for j in 3:
+			var t := fposmod(time*0.9+j*0.34,1)
+			var drop := feet+Vector2(16+3*sin(j*5+t*4),-height*(1-t)*0.78)
+			Ink.line(c,drop,drop+Vector2.UP*5,Color("6cca38"),2,true)
+			Ink.circle(c,drop,2.3,Color("c7ff74"))
+	if not u.enemy and u.stable_ticks_left <= 0 and u.decay_rate_per_sec > 0:
 		var p := feet - Vector2(7,height*0.72)
 		var crack := PackedVector2Array([p,p+Vector2(7,7),p+Vector2(1,10),p+Vector2(9,21)])
 		Ink.polyline(c, crack,Color("462e60"),3.5,true)
@@ -182,13 +329,12 @@ func render(canvas: Node2D, u: Dictionary, feet: Vector2, time: float, tick: int
 			var t := fposmod(time*0.63+i/7.0,1)
 			var a := feet+Vector2(-13+sin(i*7.0+t*4)*10,-t*height)
 			Ink.line(c, a,a+Vector2(1,-5),Color(0.86,0.64,1,1-t),2,true)
-	_bar(feet-Vector2(0,height+6),u)
 
 
-func _skeleton(kind: String, step: float, reach: float, silk: bool) -> void:
+func _skeleton(kind: String, step: float, reach: float) -> void:
 	var thrall := kind == "bone_thrall"
-	var archer := kind == "archer"
-	var enemy := kind in ["bone_guard","archer"]
+	var archer := kind in ["archer","enemy_archer"]
+	var enemy := kind in ["bone_guard","enemy_archer"]
 	var bone := Color("958b8c") if enemy else (ICE if thrall else BONE)
 	var shade := Color("595161") if enemy else Color("879eae")
 	var eye := RED if enemy else (ICE if thrall else SOUL)
@@ -221,12 +367,12 @@ func _skeleton(kind: String, step: float, reach: float, silk: bool) -> void:
 		_oval(wrist,Vector2(5,5),bone,2.4)
 	if archer:
 		_shape([-15,-52,-38,-57,-26,-67,-33,-84,-21,-99,0,-107,19,-98,27,-78,
-			22,-56,9,-49],Color("601936"),4)
-		_shape([-31,-85,-14,-100,1,-103,16,-97,-5,-96,-26,-78],Color("b12b39"))
+			22,-56,9,-49],Color("471a2a" if enemy else "172c41"),4)
+		_shape([-31,-85,-14,-100,1,-103,16,-97,-5,-96,-26,-78],Color("ad4243" if enemy else "699498"))
 	_skull(bone,shade,eye,thrall)
 	if archer:
-		_shape([-27,-62,-23,-86,-12,-96,4,-101,21,-95,28,-85,12,-90,-7,-84,-12,-69],Color("861d32"),3)
-		_shape([-26,-58,-13,-63,10,-55,19,-59,14,-50,-2,-48],Color("982535"),2)
+		_shape([-27,-62,-23,-86,-12,-96,4,-101,21,-95,28,-85,12,-90,-7,-84,-12,-69],Color("742131" if enemy else "234e60"),3)
+		_shape([-26,-58,-13,-63,10,-55,19,-59,14,-50,-2,-48],Color("9c3841" if enemy else "347179"),2)
 	var grip := Vector2(42,-38) if archer else Vector2(26+reach*11,-37+reach*4)
 	var elbow := Vector2(16+reach*3,-35)
 	_limb(Vector2(12,-50),elbow,thickness,bone)
@@ -244,8 +390,6 @@ func _skeleton(kind: String, step: float, reach: float, silk: bool) -> void:
 			for side in [-1,1]:
 				_oval(end+Vector2(side*4,side),Vector2(4.8,5),BONE,2)
 	_oval(grip,Vector2(5,5),bone,2.4)
-	if silk and not enemy and not thrall:
-		_silk(wrist,grip)
 
 
 func _skull(bone: Color, shade: Color, eye: Color, broken: bool) -> void:
@@ -265,32 +409,11 @@ func _skull(bone: Color, shade: Color, eye: Color, broken: bool) -> void:
 		c.draw_circle(Vector2(x+0.5,-75),0.95,Color.WHITE,true,-1,true)
 	_shape([7,-70,10,-65,5,-65],INK)
 	for i in 3:
-		c.draw_line(Vector2(1+i*5,-61),Vector2(1+i*5,-56),_color(INK),1.9,true)
+		c.draw_line(Vector2(1+i*5,-61),Vector2(1+i*5,-56),INK,1.9,true)
 	if broken:
 		_shape([-17,-93,-7,-99,-3,-89,-9,-90,-8,-83],INK)
 	else:
 		_stroke([Vector2(-9,-94),Vector2(-2,-91),Vector2(-6,-87)],shade,2)
-
-
-func _silk(wrist: Vector2, grip: Vector2) -> void:
-	var sac := Vector2(-21,-56)
-	_glow(sac,25,Color("36ccffce"))
-	_oval(sac,Vector2(12,16),Color("1876ab"),3.5)
-	_oval(sac+Vector2(-2,-3),Vector2(8,10),Color("69dfff"))
-	_oval(sac+Vector2(-4,-6),Vector2(3,5),Color.WHITE)
-	for i in 2:
-		var a := sac+Vector2(-10,3+i*4)
-		var end := Vector2(15,-49+i*15)
-		_stroke([a,sac+Vector2(3,8+i*3),end],Color("238ecd"),4)
-		_stroke([a,sac+Vector2(3,8+i*3),end],Color("d5fbff"),1.9)
-	_stroke([sac+Vector2(0,-13),Vector2(-10,-51),Vector2(12,-39),grip],ICE,2.9)
-	_stroke([sac+Vector2(-9,2),wrist+Vector2(-7,14),wrist,Vector2(-8,-36)],ICE,2)
-	_stroke([wrist+Vector2(-7,14),Vector2(-12,-30),Vector2(10,-47)],ICE,1.6)
-	_stroke([Vector2(-28,-48),Vector2(-24,-38),Vector2(-14,-39),Vector2(-7,-44)],ICE,1.6)
-	_glow(grip,16,Color("60deffb3"))
-	for i in 3:
-		var p := grip+Vector2(-12+i*5,2)
-		_stroke([p+Vector2(-3,-4),p+Vector2(2,4)],ICE,2.8)
 
 
 func _bow(draw: Vector2) -> void:
@@ -298,13 +421,13 @@ func _bow(draw: Vector2) -> void:
 	for i in 16:
 		var t := i/15.0
 		curve.append(Vector2(24+19*sin(PI*t),-87+t*82))
-	_stroke(curve,Color("c48960"),4.3,2.8)
+	_stroke(curve,Color("d5c9aa"),4.3,2.8)
 	_stroke([curve[0],draw,curve[-1]],Color("ece0c7"),1.8)
 	_stroke([draw,Vector2(55,-43)],Color("d5c498"),2.2,1.2)
 	_shape([49,-48,62,-43,49,-38],Color("d9d8c4"),1.5)
 
 
-func _iron(step: float, reach: float) -> void:
+func _iron(step: float, reach: float, enemy: bool) -> void:
 	var plate := Color("30384a")
 	var steel := Color("737d8e")
 	for side in [-1,1]:
@@ -315,14 +438,20 @@ func _iron(step: float, reach: float) -> void:
 	_shape([-32,-32,-6,-39,17,-33,9,-25],Color("101622"))
 	_shape([-44,-54,-35,-75,-19,-80,0,-67,-10,-48,-34,-46],plate,5)
 	_stroke([Vector2(-41,-55),Vector2(-32,-72),Vector2(-20,-76),Vector2(-5,-69)],steel,4)
-	# Closed iron visor behind a single heavy kite shield.
-	_shape([-22,-77,-24,-96,-14,-109,4,-115,21,-107,27,-94,21,-70,5,-62],plate,5)
-	_shape([-21,-97,-12,-107,4,-112,19,-106,3,-106,-12,-96],steel)
-	_shape([-18,-91,7,-85,26,-92,24,-79,7,-71,-17,-79],INK)
-	_shape([-13,-87,4,-82,2,-77,-10,-81],RED)
-	_shape([12,-82,24,-88,20,-80,13,-77],RED)
-	_shape([4,-103,11,-97,10,-73,5,-67,2,-92],steel)
-	_glow(Vector2(4,-81),17,Color("ff333388"))
+	if not enemy:
+		_skull(BONE,Color("738792"),SOUL,false)
+		_shape([-29,-85,-24,-103,-6,-113,12,-109,27,-98,29,-88,7,-82],plate,4)
+		_stroke([Vector2(-26,-87),Vector2(7,-83),Vector2(27,-89)],Color("81b0bd"),3)
+		_shape([-40,-65,-34,-71,-25,-75,-11,-69,-21,-66],Color("8ca8bc"))
+	else:
+		# Closed iron visor behind a single heavy kite shield.
+		_shape([-22,-77,-24,-96,-14,-109,4,-115,21,-107,27,-94,21,-70,5,-62],plate,5)
+		_shape([-21,-97,-12,-107,4,-112,19,-106,3,-106,-12,-96],steel)
+		_shape([-18,-91,7,-85,26,-92,24,-79,7,-71,-17,-79],INK)
+		_shape([-13,-87,4,-82,2,-77,-10,-81],RED)
+		_shape([12,-82,24,-88,20,-80,13,-77],RED)
+		_shape([4,-103,11,-97,10,-73,5,-67,2,-92],steel)
+		_glow(Vector2(4,-81),17,Color("ff333388"))
 	var offset := Vector2(8*reach,0)
 	_shape([-5,-64,24,-74,52,-64,49,-29,24,-6,-3,-28],steel,5,offset)
 	_shape([1,-60,24,-68,46,-60,43,-32,24,-14,2,-31],Color("121928"),2,offset)
@@ -332,7 +461,7 @@ func _iron(step: float, reach: float) -> void:
 		c.draw_circle(p+offset,2.7,Color("bbc3c9"),true,-1,true)
 
 
-func _spider(step: float, reach: float, marrow: bool) -> void:
+func _spider(step: float, reach: float, enemy: bool) -> void:
 	# Alternating diagonal leg groups around a low abdomen.
 	for side in [-1,1]:
 		for i in 4:
@@ -341,41 +470,33 @@ func _spider(step: float, reach: float, marrow: bool) -> void:
 			var foot := Vector2(side*(63-14*i)+7*sway,-2+minf(sway,0)*10)
 			var joint := knee.lerp(foot,0.5)+Vector2(side*3,0)
 			_stroke([Vector2(side*7,-26),knee,joint],INK,7.3)
-			_stroke([Vector2(side*7,-26),knee,joint],Color("246061"),3.7)
-			c.draw_colored_polygon([joint+Vector2(-4,-2),joint+Vector2(4,-2),foot],_color(INK))
-			c.draw_line(knee,knee.lerp(joint,0.54),Color("5a9d99"),1.5,true)
-	_oval(Vector2(-12,-36),Vector2(28,25),Color("0c3039"),4.5)
-	_oval(Vector2(-16,-44),Vector2(20,13),Color("184754"))
-	_stroke([Vector2(-33,-46),Vector2(-27,-53),Vector2(-12,-58)],Color("43817d"),2.7)
-	if marrow:
-		_glow(Vector2(-14,-46),38,Color("389ae3ba"))
-		for i in range(-1,2):
-			var p := Vector2(-15+14*i,-57+4*absi(i))
-			_shape([-7,6,-3,-15,5,1],BONE,2.7,p)
-		_shape([-34,-47,-28,-58,-14,-61,-2,-57,4,-47,1,-35,-5,-32,-6,-24,
-			-24,-26,-25,-32,-33,-36],BONE,3)
-		_oval(Vector2(-24,-43),Vector2(6,6),INK)
-		_oval(Vector2(-8,-43),Vector2(6,6),INK)
-		_shape([-16,-40,-13,-34,-19,-34],INK)
-		for i in 3:
-			var p := Vector2(-22+6*i,-26)
-			c.draw_line(p,p-Vector2(0,5),INK,2,true)
-		for i in 5:
-			var p := Vector2(-37+i*7,-34+i*3)
-			_stroke([p+Vector2(-3,3),p+Vector2(3,-4)],ICE,2.8,1.2)
+			_stroke([Vector2(side*7,-26),knee,joint],Color("712f50" if enemy else "246061"),3.7)
+			c.draw_colored_polygon([joint+Vector2(-4,-2),joint+Vector2(4,-2),foot],INK)
+			c.draw_line(knee,knee.lerp(joint,0.54),Color("bc5562" if enemy else "5a9d99"),1.5,true)
+	_oval(Vector2(-12,-36),Vector2(28,25),Color("311629" if enemy else "0c3039"),4.5)
+	_oval(Vector2(-16,-44),Vector2(20,13),Color("542039" if enemy else "184754"))
+	_stroke([Vector2(-33,-46),Vector2(-27,-53),Vector2(-12,-58)],Color("a7485d" if enemy else "43817d"),2.7)
+	if enemy:
+		for i in 4:
+			var p := Vector2(-36+i*12,-47-sin(i*0.9)*10)
+			_shape([-5,8,-9,-14-i*2,6,1,7,8],Color("642c49"),3,p)
+			_shape([-8,-12-i*2,5,1,1,4],Color("cb656e"),0,p)
 	var face := Vector2(18+reach*4,-24)
 	_oval(face,Vector2(20,16),Color("102835"),4)
+	if enemy:
+		for i in 4:
+			_oval(face+Vector2(-10+7*i,-8),Vector2(2.4,2.6),RED,1)
 	for side in [-1,1]:
 		var eye := face+Vector2(side*8+3,-1)
-		_glow(eye,11,Color("29ffb474"))
-		_shape([-5,-5,4,-1,5,2,2,5,-3,3],SOUL,0,eye)
+		_glow(eye,11,Color("ff2222be" if enemy else "29ffb474"))
+		_shape([-5,-5,4,-1,5,2,2,5,-3,3],RED if enemy else SOUL,0,eye)
 		var fang := face+Vector2(side*7+3,10)
 		_shape([-4,0,4,-1,1,11],BONE,1.8,fang)
 
 
-func _wolf(step: float, reach: float) -> void:
-	var red := Color("832536")
-	var dark := Color("391d31")
+func _wolf(step: float, reach: float, enemy: bool) -> void:
+	var red := Color("6e3037" if enemy else "44586d")
+	var dark := Color("341d2a" if enemy else "1a2539")
 	for side in [-1,1]:
 		for i in 2:
 			var stride: float = step*(1 if i else -1)*side
@@ -389,19 +510,174 @@ func _wolf(step: float, reach: float) -> void:
 	_shape([-33,-37,-17,-44,13,-50,24,-39,12,-27,-11,-32],red)
 	_shape([-11,-55,13,-50,20,-61,35,-48,44,-57,47,-40,52,-34,
 		67,-30,63,-20,45,-17,35,-21,16,-13,18,-25,1,-19,8,-34,-8,-31,3,-43],red,4)
-	_shape([20,-54,33,-43,22,-45,12,-37,17,-47],Color("d44543"))
+	_shape([20,-54,33,-43,22,-45,12,-37,17,-47],Color("ba5548" if enemy else "879bb0"))
 	_shape([18,-26,27,-36,47,-38,50,-31,63,-29,61,-23,42,-20,34,-27,24,-18],Color("251727"))
-	_shape([30,-37,44,-35,40,-30],Color("ff483a"))
-	_glow(Vector2(39,-33),11,Color("ff3f36ac"))
-	c.draw_line(Vector2(36,-35),Vector2(41,-34),Color("ffcf91"),2,true)
+	_shape([30,-37,44,-35,40,-30],RED if enemy else SOUL)
+	_glow(Vector2(39,-33),11,Color(RED if enemy else SOUL,0.78))
+	c.draw_line(Vector2(36,-35),Vector2(41,-34),Color("ffcf91" if enemy else "bcfff1"),2,true)
 	_shape([43,-25,63,-24,54,-17+reach*4,42,-21],INK)
 	for i in 2:
 		_shape([0,0,5,0,2,7],BONE,0,Vector2(46+i*9,-25))
 	_shape([61,-31,68,-30,65,-25,61,-26],INK)
 
 
+func _bat(step: float, reach: float) -> void:
+	for side in [-1,1]:
+		var tip := -79-19*step
+		var elbow := -93-10*step
+		var lift := step*24
+		_shape([side*6,-52,side*29,elbow,side*35,elbow-6,side*36,elbow+2,
+			side*58,elbow+4,side*83,tip,side*69,tip+6,side*64,-44-lift,
+			side*57,-51-lift,side*45,-49-lift,side*39,-32-lift,
+			side*30,-43-lift*0.6,side*21,-41-lift*0.5,side*8,-29],Color("302241"),3)
+		var joint := Vector2(side*32,elbow+5)
+		for i in 3:
+			var end := Vector2(side*(12+i*26),-33-i*6-lift)
+			_shape([joint.x,joint.y,end.x,end.y-6,end.x-side*6,end.y-12],Color("614275"))
+			_stroke([joint,end],Color("1a152d"),2)
+		_stroke([Vector2(6*side,-51),joint,Vector2(side*55,elbow+6),Vector2(side*79,tip)],
+			Color("917694"),2.4,1.3)
+		_stroke([Vector2(side*4,-37),Vector2(side*13,-23),Vector2(side*19,-26)],Color("85668c"),2,1)
+	_shape([-15,-55,0,-66,11,-54,9,-35,-9,-18,-6,-31,-19,-28],Color("191528"),3)
+	var head := Vector2(12+reach*6,-54)
+	_shape([-14,4,-19,-24,-6,-15,6,-14,13,-26,14,-6,20,1,12,11,1,14],Color("291d39"),3,head)
+	_shape([-16,-19,-8,-12,-10,-5],Color("986794"),0,head)
+	_shape([-6,2,17,1,10,11,2,9],INK,0,head)
+	for i in 2:
+		var eye := head+Vector2(-3+13*i,-4)
+		_glow(eye,9,Color(SOUL,0.5))
+		_shape([-4,-2,3,0,0,3],SOUL,0,eye)
+		_shape([-1,9,3,9,1,16],BONE,0,eye)
+
+
+func _giant(step: float, reach: float, enemy: bool) -> void:
+	var bone := Color("68606a" if enemy else "d5d4bf")
+	var shade := Color("382e41" if enemy else "72798a")
+	var rim := Color("afa09a" if enemy else "fff7d8")
+	for side in [-1,1]:
+		var foot := Vector2(side*(23+step*10),-8+minf(0,step*side*10))
+		_limb(Vector2(side*14,-42),foot,17,shade)
+		_limb(foot,foot+Vector2(12,1),12,bone)
+		_oval(foot+Vector2(3,-13),Vector2(11,9),bone,3)
+	_shape([-39,-63,-33,-90,-18,-99,14,-98,44,-80,36,-43,15,-23,-17,-28],shade,5)
+	for i in 4:
+		var y := -77+i*12
+		var r := 35-i*4
+		_shape([-r,y,-r+12,y-4,4,y+6,r,y-3,r-3,y+5,5,y+16,-r+4,y+8],bone,2.6)
+		_stroke([Vector2(-r+4,y+1),Vector2(1,y+9)],rim,1.9)
+	if not enemy:
+		_shape([-2,-48,6,-54,15,-48,10,-32,3,-34,-3,-40],INK,2)
+		_shape([0,-46,5,-45,9,-49,12,-46,7,-35,1,-40],Color("6efbff"))
+		_glow(Vector2(6,-42),13,Color("29defabb"))
+	for side in [1,-1]:
+		var shoulder := Vector2(side*36,-73+side*5)
+		var elbow := shoulder+Vector2(side*14,27)
+		var fist := Vector2(side*43+reach*(15 if side == 1 else 9),-19-reach*13)
+		if enemy and side == 1:
+			fist = Vector2(47+reach*12,-44+reach*10)
+			_stroke([fist+Vector2(-9,22),fist+Vector2(12,-39)],Color("968174"),7,3)
+			var hammer := fist+Vector2(12,-42+reach*6)
+			_shape([-22,-18,16,-12,23,-19,24,14,12,10,-23,16,-18,6],shade,4,hammer)
+			_shape([-17,-13,15,-8,19,-11,18,-3,-15,-6],bone,0,hammer)
+			for j in [-1,1]:
+				_stroke([hammer+Vector2(11*j,-14),hammer+Vector2(8*j,11)],rim,3)
+		_limb(shoulder,elbow,18,shade)
+		_limb(elbow,fist,20,bone)
+		_shape([-20,1,-14,-17,3,-22,17,-13,21,6,10,16,-10,14],bone,4,shoulder)
+		_shape([-17,-1,-11,-14,2,-19,14,-11,-5,-10],rim,0,shoulder)
+		_shape([-14,4,4,11,15,1,11,12,2,15],shade,0,shoulder)
+		_oval(fist,Vector2(16,12),shade,3)
+		for j in 4:
+			var knuckle := fist+Vector2(j*7-10,-3+absf(j-1.5)*2)
+			_limb(knuckle,knuckle+Vector2(2,10),6,bone)
+	if enemy:
+		for i in 9:
+			var link := Vector2(-41+i*9,-78+i*4+sin(i*0.35)*15)
+			_oval(link,Vector2(7,5 if i%2 else 3),INK,2)
+			_stroke([link+Vector2(-4,-2),link+Vector2(4,0)],Color("a89487"),2.5)
+	var head := Vector2(20,-81)
+	_shape([-21,-1,-19,-14,-8,-21,10,-19,21,-9,20,8,14,12,11,22,-6,18,-8,10,-18,6],bone,4,head)
+	_shape([-16,-10,-5,-19,10,-17,-6,-13],rim,0,head)
+	_shape([-14,-5,5,-1,19,-6,16,5,7,8,3,4,-6,8,-13,3],INK,0,head)
+	for i in 2:
+		var p := head+Vector2(-4+i*16,2)
+		_glow(p,14,RED if enemy else SOUL)
+		_shape([-4,-2,2,0,0,3],Color.WHITE,0,p)
+	for i in 4:
+		_limb(head+Vector2(i*5-4,13),head+Vector2(i*5-4,19),3,rim)
+
+
+func _monarch(step: float, reach: float) -> void:
+	var blood := Color("7f122d")
+	var brass := Color("bc8b6c")
+	var steel := Color("342739")
+	var drift := step*5
+	# Ragged train, fur mantle and ribs of a long reliquary.
+	_shape([-21,-84,-44,-74,-55,-58,-72,-56+drift,-61,-48,-74,-32,-56,-38,
+		-70,-13+drift,-47,-20,-59,1,-31,-9,-23,-2,4,-19,32,-8,21,-63],Color("230e21"),4)
+	_shape([-20,-82,-48,-68,-65,-55,-48,-59,-71,-19,-44,-42,-50,-23,-26,-47],blood)
+	_shape([-18,-66,-32,-30,-46,-5,-31,-14,-15,-4,0,-10,18,-2,26,-10,42,-5,26,-44,21,-68],steel,4)
+	_shape([-19,-60,-24,-30,-36,-12,-21,-19,-18,-10,-6,-41,-4,-56],blood)
+	_shape([9,-41,23,-13,31,-11,23,-41],Color("591529"))
+	for i in 4:
+		var y := -65+i*8
+		_shape([-19,y,-4,y+6,19,y,15,y+6,-3,y+12,-15,y+7],brass,2)
+	_shape([-10,-43,0,-47,13,-44,8,-28,2,-9,-5,-26],blood,2)
+	_shape([-5,-42,1,-46,7,-40,2,-29],RED)
+	for side in [-1,1]:
+		var p := Vector2(side*23,-67)
+		_shape([-19,5,-18,-16,-8,-9,1,-19,9,-11,15,-17,20,8,6,3,1,10,-10,6,-16,12],steel,3,p)
+		_stroke([p+Vector2(-16,5),p+Vector2(-8,1),p+Vector2(3,6),p+Vector2(15,0)],brass,2)
+	_limb(Vector2(-27,-60),Vector2(-32,-37),8,steel)
+	for i in 4:
+		_stroke([Vector2(-33+i*3,-38),Vector2(-39+i*4,-30),Vector2(-39+i*3,-24)],BONE,2.3,1)
+	# Blade sweeps from upright through a diagonal arc on impact.
+	var grip := Vector2(39-reach*4,-44+reach*10-step*5)
+	_limb(Vector2(25,-55),grip,10,steel)
+	var axis := Vector2.UP.rotated(0.34+reach*1.57+step*0.31)
+	var cross := axis.orthogonal()
+	_stroke([grip-axis*17,grip+axis*13],brass,5,2)
+	var guard := grip+axis*11
+	var tip := guard+axis*(63-16*reach)
+	_stroke([guard+cross*17+axis*6,guard,guard-cross*17+axis*6],brass,4,2)
+	var blade := PackedVector2Array([guard,guard+cross*11+axis*7,guard+cross*7+axis*19,
+		tip,guard-cross*7+axis*19,guard-cross*11+axis*7])
+	c.draw_colored_polygon(blade,BONE)
+	blade.append(guard)
+	c.draw_polyline(blade,INK,2.8,true)
+	c.draw_colored_polygon([guard,guard+cross*8+axis*7,guard+cross*6+axis*19,tip],Color("99817c"))
+	_stroke([guard,tip-axis*14],blood,3)
+	for i in 3:
+		var tooth := guard+axis*(11+i*8)
+		c.draw_colored_polygon([tooth-cross*5,tooth-cross*(14-i*2)+axis*6,tooth-cross*5+axis*10],BONE)
+	_oval(guard,Vector2(4,4),RED,1.6)
+	for i in 3:
+		_stroke([grip+axis*(i*4-4)-cross*4,grip+axis*(i*4-4)+cross*4],BONE,2.6,1)
+	_shape([-18,-85,-13,-94,0,-99,16,-95,23,-85,21,-74,16,-71,13,-57,-3,-59,-6,-70,-15,-73],Color("dbcaaf"),3)
+	_shape([-15,-83,-6,-91,8,-94,19,-87,-3,-88,-9,-76],Color("fff2cf"))
+	_shape([-13,-85,6,-80,22,-86,18,-74,10,-72,6,-76,-2,-72,-11,-75],INK)
+	_shape([5,-71,9,-66,2,-66],INK)
+	for i in 5:
+		_stroke([Vector2(-3+i*4,-65),Vector2(-3+i*4,-58)],INK,1.7)
+	for x in [-3,15]:
+		_glow(Vector2(x,-78),17,Color("ff0307e0"))
+		_shape([-6,-1,-11,-8,-1,-4,3,-7,3,0,0,3],RED,0,Vector2(x,-78))
+		_stroke([Vector2(x-3,-79),Vector2(x+1,-77)],Color("fff5ab"),2)
+	# Broken crown floats clear of the skull.
+	for i in range(-2,3):
+		var p := Vector2(3+i*10,-108-absf(i)*1.7+drift*0.25)
+		var h := 14 if i == 0 else (8 if absi(i) == 1 else 11)
+		_shape([-4,-3,i*3,-h,4,-3,3,4,-3,3],brass,1.7,p)
+		_shape([-3,-3,i*3,-h+2,0,1],BONE,0,p)
+		_oval(p,Vector2(1.8,2.6),RED)
+
+
+static func _bar_width(u: Dictionary) -> float:
+	return 82.0 if u.is_boss else (24.0 if u.is_summoned_minion else 36.0)
+
+
 func _bar(p: Vector2, u: Dictionary) -> void:
-	var width := 28.0 if u.is_summoned_minion else 42.0
+	var width := _bar_width(u)
 	var x := roundf(p.x-width/2)
 	var y := roundf(p.y)
 	var cap: float = width*u.current_max_hp/u.initial_max_hp

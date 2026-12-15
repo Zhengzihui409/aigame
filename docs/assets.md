@@ -8,7 +8,7 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
-| `game/army/art/` | 项目内军团战场与兵种代码，由 [Godot 烘焙脚本](../game/army/tools/bake_army.gd) 生成 | 项目自制，复用本表中的山谷与光效 | 无外部底图，更新原画后用 Godot 4.8 运行 `--path game --script res://army/tools/bake_army.gd` 并重新导入 | 两档古道背景与九种兵种的动作图集 |
+| `game/army/art/` | 项目内军团战场与兵种代码，由 [Godot 烘焙脚本](../game/army/tools/bake_army.gd) 生成 | 项目自制，复用本表中的山谷与光效 | 无外部底图，更新原画后用 Godot 4.8 运行 `--path game --script res://army/tools/bake_army.gd` 并重新导入 | 两档古道背景、15 种敌我造型各 14 帧的 poses.png、十种移植挂件和对应徽章共用的 organs.png。均为项目内程序绘制，未引入外部素材 |
 | `game/art/cards/soul_cards.png` 与 [制图脚本](../design/s1/bake.py) | 2026-12-14 项目 Codex 协作。以已确认 S0 的原创部件为基础，在 `design/s0/art/` 增加铸币坊、熔炉、重甲兵和缚影 SVG。渡鸦复用本项目的 `raven.svg` 和 `wing.svg` | 项目自制，数字沿用 Noto Sans CJK | 无外部底图和图像模型。游戏包继续包含 OFL。复用 S0 的离线渲染依赖 | S1 卡面图集，8 列、7 行，按 1.5 倍烘焙。卡名、组合和状态由游戏绘制 |
 | [design/s0](../design/s0/README.md) 的 SVG、Python 绘图模块和预览页 | 2026-12-14 本项目 Codex 协作，依据项目 V0.5 截图原创描绘夜谷、骨王、守卫、狼、建筑、蜘蛛、法术和缝具 | 项目自制 | 未用外部底图或图像模型。渲染用下列 Noto 字体。旧画面对照仅来自本机专用模拟器 | S0 静态样稿，未进入游戏 |
 | `game/art/valley.svg`、`citadel.svg`、`beacon.svg`、`halo.svg`、`ember.svg`、`shadow.svg` | 2026-12-14 本项目 AI 编程协作，原创 SVG 路径、渐变和程序化布景 | 项目自制 | 无外部底图或图像模型输入 | V0.1 原型 |
