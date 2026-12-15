@@ -10,7 +10,7 @@ var viewport := SubViewport.new()
 var stage := Stage.new()
 var failures := 0
 var checks := 0
-var folder := ProjectSettings.globalize_path("res://../build/verify-v06-art")
+var folder := ProjectSettings.globalize_path("res://../build/verify-v09-art")
 
 
 class RenderLog extends Logger:
@@ -45,7 +45,7 @@ func _fixture() -> Battle:
 
 
 func _place(b: Battle, kind: String, lane: int, x: float, file: float, graft := "") -> Dictionary:
-	var enemy := kind not in ["skeleton","spider","bone_thrall"]
+	var enemy := kind in U.ENEMIES
 	var card := U.stats(kind)
 	if not enemy and kind != "bone_thrall":
 		var source := U.card(str(b.d.uid),kind)
@@ -338,32 +338,51 @@ func _board(c: Control, organs: bool) -> void:
 				Actors.draw_portrait(c,kind,[],cell.grow(-8),kind in ["wolf","archer"])
 
 
-func _paint_fusions(c: Control) -> void:
+const FUSION_CELL := Vector2i(122,80)
+const FUSION_RECT := Rect2i(11,5,100,70)
+
+
+func _paint_fusions(c: Control, count: int) -> void:
 	c.draw_rect(Rect2(0,0,1600,720),Color.BLACK)
-	# 这张 720 高的旧图集固定验证原七行，不随模拟器兵种池扩展。
-	for row in U.CLASSIC.size():
+	for row in U.PLAYABLE.size():
 		for col in Actors.PARTS.size():
 			var ids := []
-			for j in 5:
-				ids.append(Actors.PARTS[(col+j*3)%Actors.PARTS.size()])
-			Actors.draw_portrait(c,U.CLASSIC[row],ids,Rect2(160*col+30,100*row+6,100,88))
+			for j in count:
+				var offset := j+1 if count == 12 else j
+				ids.append(Actors.PARTS[(col+offset*3)%Actors.PARTS.size()])
+			var box := FUSION_RECT
+			box.position += FUSION_CELL*Vector2i(col,row)
+			Actors.draw_portrait(c,U.PLAYABLE[row],ids,box)
 
 
 func _check_fusions() -> void:
 	var c := Control.new()
 	viewport.add_child(c)
-	c.draw.connect(_paint_fusions.bind(c))
-	var frame := await _frame()
-	for row in U.CLASSIC.size():
-		for col in Actors.PARTS.size():
-			var cell := frame.get_region(Rect2i(160*col,100*row,160,100))
-			var inside := Rect2i(30,6,100,88)
-			var visible := cell.get_region(inside)
-			cell.fill_rect(inside,Color.BLACK)
-			var blank := Image.create_empty(160,100,false,cell.get_format())
-			blank.fill(Color.BLACK)
-			check(cell.get_data() == blank.get_data() and visible.get_data() != blank.get_region(inside).get_data(),
-				"grafts inside portrait %s %d" % [U.CLASSIC[row],col])
+	var reference := {}
+	# Compare each graft both by itself and by removing it from a full build.
+	# Use identical screen positions to exclude subpixel sampling differences.
+	for count in [0,1,5,13,12]:
+		var draw := _paint_fusions.bind(c,count)
+		c.draw.connect(draw,CONNECT_ONE_SHOT)
+		c.queue_redraw()
+		var frame := await _frame()
+		if count > 0:
+			check(frame.save_png(folder.path_join("v09-mounts-%d.png" % count)) == OK,"graft matrix")
+		var blank := Image.create_empty(FUSION_CELL.x,FUSION_CELL.y,false,frame.get_format())
+		blank.fill(Color.BLACK)
+		for row in U.PLAYABLE.size():
+			var kind: String = U.PLAYABLE[row]
+			for col in Actors.PARTS.size():
+				var cell := frame.get_region(Rect2i(FUSION_CELL*Vector2i(col,row),FUSION_CELL))
+				var visible := cell.get_region(FUSION_RECT).get_data()
+				cell.fill_rect(FUSION_RECT,Color.BLACK)
+				check(cell.get_data() == blank.get_data() and visible != blank.get_region(FUSION_RECT).get_data(),
+					"grafts inside portrait %s %d %d" % [kind,col,count])
+				if count in [0,13]:
+					reference[Vector2i(col,row)] = visible
+				if count in [1,12]:
+					check((reference[Vector2i(col,row)] == visible) == (U.DEFS[kind].native == Actors.PARTS[col]),
+						"visible graft %s %s count %d" % [kind,Actors.PARTS[col],count])
 	c.queue_free()
 
 
@@ -377,10 +396,20 @@ func _atlas_edges() -> void:
 				and bounds.end.x < cell.x and bounds.end.y < cell.y,
 				"clear frame border %s %d %s" % [Actors.ROWS[row],frame,bounds])
 	check(Actors.ORGANS.get_size() == Vector2(Actors.PARTS.size(),2)*Actors.TILE,"organ atlas")
+	check(Actors.POSES.get_size() == Vector2(cell)*Vector2(14,19),"19 complete pose rows")
+	check(Actors.INSIGNIA.get_size() == Vector2(9,1)*Actors.TILE,"relic and crest atlas")
+	for tex in [Actors.INSIGNIA,Actors.ORGANS]:
+		var pixels: Image = tex.get_image()
+		for i in range(0 if tex == Actors.INSIGNIA else 10,roundi(tex.get_width()/float(Actors.TILE))):
+			for j in (1 if tex == Actors.INSIGNIA else 2):
+				var tile := Vector2i.ONE*Actors.TILE
+				var used := pixels.get_region(Rect2i(tile*Vector2i(i,j),tile)).get_used_rect()
+				check(used.has_area() and Rect2i(Vector2i.ZERO,tile).grow(-1).encloses(used),"new badge gutter")
 
 
 func _gate_stack() -> void:
 	var b := _fixture()
+	stage.set_overlay({"hide_text":true})
 	for i in 8:
 		_place(b,"skeleton",1,C.GATE_X,0,"web_silk")
 	var before := b.state_hash()
@@ -410,12 +439,81 @@ func _boards() -> void:
 		check(sheet.save_png(path) == OK,"atlas review")
 		cards.queue_free()
 	await _check_fusions()
-	for kind in U.CLASSIC:
+	for kind in U.PLAYABLE:
 		check(Actors._mounts(kind,[U.DEFS[kind].native]).is_empty(),"native in base "+kind)
-		check(Actors._mounts(kind,Actors.PARTS).size() == 9,"all grafts "+kind)
+		check(Actors._mounts(kind,Actors.PARTS).size() == 12,"all grafts "+kind)
+	for kind in ["enemy_mage","enemy_wraith"]:
+		check(Actors._mounts(kind,U.stats(kind).organs).is_empty(),"hostile native in base "+kind)
 	for kind in ["wolf","archer"]:
 		check(Actors._row(kind,true) != Actors._row(kind,false),"faction "+kind)
 	stage.show()
+
+
+# The review sheets use the same public calls as the codex and forge.
+func _niche(c: Control, box: Rect2, tint: Color) -> void:
+	var p := box.get_center()
+	var w := box.size.x*0.5-5
+	var h := box.size.y*0.5-6
+	c.draw_set_transform(p)
+	var edge := PackedVector2Array([Vector2(-w,h-9),Vector2(-w,24-h),Vector2(-w*0.65,10-h),
+		Vector2(0,-h),Vector2(w*0.65,10-h),Vector2(w,24-h),Vector2(w,h-9),Vector2(0,h)])
+	c.draw_colored_polygon(edge,Color("151f31"))
+	edge.append(edge[0])
+	c.draw_polyline(edge,Color(tint,0.38),1.4,true)
+	c.draw_texture_rect(Stage.LIGHT,Rect2(-w,-h,w*2,h*2),false,Color(tint,0.22))
+	c.draw_line(Vector2(-w*0.45,h-12),Vector2(w*0.45,h-12),tint,1.5)
+	c.draw_set_transform(Vector2.ZERO)
+
+
+func _review(c: Control, badges: bool) -> void:
+	c.draw_rect(Rect2(0,0,1600,720),Color("080e1b"))
+	var gold := Color("e9b573")
+	var sea := Color("69dec7")
+	var red := Color("e65d5c")
+	if not badges:
+		for row in 2:
+			var kinds := U.PLAYABLE+["bone_thrall"] if row == 0 else [
+				"bone_guard","enemy_spider","wolf","armored","archer","enemy_brute",
+				"enemy_mage","enemy_wraith","boss_monarch"]
+			for i in kinds.size():
+				var box := Rect2(10+158*i,10+350*row,316 if row == 1 and i == 8 else 158,350)
+				var id: String = kinds[i]
+				_niche(c,box,sea if row == 0 else red)
+				Actors.draw_portrait(c,id,[],box.grow(-40 if id == "bone_thrall" else -9),
+					row == 1 and id in ["wolf","archer"])
+		return
+	for i in Actors.PARTS.size():
+		Actors.draw_organ_icon(c,Actors.PARTS[i],Rect2(24+120*i,17,112,112))
+	for y in [145,337]:
+		c.draw_line(Vector2(28,y),Vector2(1572,y),Color(gold,0.52),1.3)
+		c.draw_colored_polygon([Vector2(791,y),Vector2(800,y-6),Vector2(809,y),Vector2(800,y+6)],gold)
+	for i in Actors.RELICS.size():
+		Actors.draw_relic_icon(c,Actors.RELICS[i],Rect2(23+166*i,163,156,156))
+	c.draw_line(Vector2(1012,177),Vector2(1012,305),Color(gold,0.52),1.3)
+	for i in Actors.LORDS.size():
+		Actors.draw_lord_crest(c,Actors.LORDS[i],Rect2(1034+186*i,153,176,176))
+	var combos := [["necromancer",["frost_touch","volatile_core"]],
+		["wraith",["soul_siphon","bat_wing"]],["iron_guard",["soul_siphon","frost_touch"]],
+		["wolf",["volatile_core","thorn_shell"]],["spider",["soul_siphon","frost_touch","volatile_core"]]]
+	for i in combos.size():
+		var box := Rect2(10+316*i,346,316,369)
+		_niche(c,box,gold)
+		Actors.draw_portrait(c,combos[i][0],combos[i][1],box.grow(-21))
+
+
+func _reviews() -> void:
+	stage.hide()
+	for badges in [false,true]:
+		var card := Control.new()
+		card.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		viewport.add_child(card)
+		card.draw.connect(_review.bind(card,badges))
+		var frame := await _frame()
+		var name := "v09-organs-relics-lords" if badges else "v09-portraits-all"
+		check(frame.save_png(folder.path_join(name+".png")) == OK,"review "+name)
+		card.queue_free()
+	stage.show()
+
 
 
 func _waves() -> void:
@@ -461,7 +559,75 @@ func _waves() -> void:
 					break
 
 
-func _dense() -> void:
+func _new_combat(render: bool) -> void:
+	var b := _fixture()
+	_place(b,"wraith",0,203,-10,"bat_wing")
+	var patient := _place(b,"skeleton",0,245,11,"soul_siphon")
+	patient.hp -= 60
+	var caster := _place(b,"necromancer",0,352,-10)
+	caster.siphon_hits = 2
+	_place(b,"iron_guard",0,432,-10)
+	var spirit := _place(b,"wraith",0,481,11)
+	var frost := _place(b,"enemy_wraith",0,511,11)
+	_place(b,"armored",0,572,-11)
+	_place(b,"enemy_mage",0,637,10)
+	_place(b,"enemy_wraith",0,716,-9)
+	_place(b,"necromancer",1,182,10,"volatile_core")
+	_place(b,"spider",1,260,-9,"frost_touch")
+	_place(b,"wraith",1,336,8,"soul_siphon")
+	_place(b,"necromancer",1,402,-12)
+	var core := _place(b,"bat",1,494,5,"volatile_core")
+	core.hp = 1
+	_place(b,"enemy_brute",1,519,5)
+	_place(b,"enemy_wraith",1,600,-9)
+	_place(b,"enemy_mage",1,683,12)
+	_place(b,"bone_guard",1,740,-12)
+	b._update_lines()
+	stage.bind(b)
+	stage.set_overlay({})
+	var events := b.step()
+	var before := b.state_hash()
+	stage.consume_events(events)
+	var fx = stage._fx
+	for tag in ["siphon_heal","frost_apply","volatile_blast"]:
+		check(events.any(func(e): return e.type == tag),"real V0.9 "+tag)
+		check(fx.pool.any(func(f): return f.get("type") == tag),"render V0.9 "+tag)
+	check(fx.pool.any(func(f): return f.get("type") == "siphon_heal" and f.source == caster.uid \
+		and f.seed_id == patient.uid),"healing direction")
+	check(spirit.frost_until > b.d.tick and frost.frost_until > b.d.tick,"both sides chilled")
+	for event in events:
+		if event.type == "volatile_blast":
+			check(event.uid == core.uid and not fx.last_seen.has(core.uid) and fx.pool.any(
+				func(f): return f.get("type") == event.type and f.p == Vector2(event.x,event.y) \
+					and f.q.x == event.radius),"blast origin and radius survive death")
+	stage.tick_visual(0.245,false)
+	if render:
+		var live := await _frame()
+		_save("v09-new-combat",live)
+		stage.tick_visual(0.4,true)
+		check(live.get_data() == (await _frame()).get_data(),"paused new combat")
+	stage.tick_visual(1,false)
+	check(fx.pool.all(func(f): return f.end <= fx.clock),"expire hit particles")
+	stage.bind(b)
+	check(before == b.state_hash(),"V0.9 visual effects preserve simulation")
+	if render:
+		var frozen := await _frame()
+		stage.set_overlay({"hide_text":true})
+		var gray := await _frame()
+		gray.convert(Image.FORMAT_L8)
+		_save("v09-gray",gray)
+		stage.set_overlay({})
+		var pos := Vector2i(stage._fx.last_seen[spirit.uid].feet)
+		var ring := Rect2i(pos-Vector2i(36,13),Vector2i(72,28))
+		spirit.frost_until = b.d.tick
+		stage.sync_state()
+		var warm := await _frame()
+		check(frozen.get_region(ring).get_data() != warm.get_region(ring).get_data(),
+			"frost ring after rebind ends on exact simulation tick")
+
+
+
+func _dense(rogue := false) -> void:
 	var b := _fixture()
 	b.d.wave = Waves.fog_wave(5)
 	b.d.camp_hp = b.d.wave.camp_hp
@@ -471,39 +637,58 @@ func _dense() -> void:
 	for lane in 2:
 		for i in 8:
 			var kind: String = ["iron_guard","archer","skeleton","spider","wolf","brute","bat","skeleton"][i]
+			if rogue and i in [1,2]:
+				kind = "wraith" if i == 1 else "necromancer"
 			var card := U.card(str(i),kind)
 			var parts: Array = GRAFTS[(i+lane)%5] if i else ["thorn_shell","leech_fang","venom_sac"]
+			if rogue and i in [1,2]:
+				parts = ["bat_wing","soul_siphon"] if i == 1 else ["frost_touch","volatile_core"]
 			for part in parts:
 				if part != U.DEFS[kind].native:
 					card.grafts[part] = "fixture"
 			var file := (i%2-0.5)*23
 			var u := b._spawn(U.resolve_card(card),lane,485-46*i,false,0)
+			if rogue and i == 1:
+				u.x = 484
+			if rogue and i == 2:
+				u.siphon_hits = 2
 			u.y = C.LANE_Y[lane]+file
 			u.hp -= 12
 			kind = ["armored","enemy_spider","bone_guard","archer","wolf","enemy_brute","wolf","bone_guard"][i]
+			if rogue and i in [1,3]:
+				kind = "enemy_wraith" if i == 1 else "enemy_mage"
 			if lane == 0 and i == 2:
 				kind = "boss_monarch"
 			var v := b._spawn(U.stats(kind),lane,512+41*i,true,0)
 			v.y = C.LANE_Y[lane]+file
 			if v.is_boss:
 				v.slam_tick = b.d.tick+9
+	if rogue:
+		# The doomed carrier disappears before sampling. 32 fighters remain.
+		_place(b,"bat",1,537,11,"volatile_core").hp = 1
 	b._update_lines()
 	stage.bind(b)
 	stage.set_overlay({})
 	var events := b.step()
 	stage.consume_events(events)
-	for tag in ["leech_heal","poison_apply","plate_block","thorn_reflect"]:
+	var tags := ["leech_heal","poison_apply","plate_block","thorn_reflect"]
+	if rogue:
+		tags.append_array(["siphon_heal","frost_apply","volatile_blast"])
+	for tag in tags:
 		check(events.any(func(e): return e.type == tag),"dense "+tag)
 		check(stage._fx.pool.any(func(f): return f.get("type") == tag),"effect "+tag)
 	stage.tick_visual(0.17,false)
-	check(b.d.units.size() >= 30,"dense army")
-	_save("dense-battle",await _frame())
-	await _measure("dense")
+	check(b.d.units.size() == 32 and not stage._fx.warnings.is_empty(),"32 fighters with monarch")
+	var name := "dense-v09" if rogue else "dense"
+	_save(name+"-battle",await _frame())
+	await _measure(name)
 	# Reuse the same crowd and frozen FX clock to isolate the atmosphere cost.
 	for theme in Stage.Landscape.AIR:
 		b.d.wave.theme = theme
-		await _measure("dense-"+theme)
+		await _measure(name+"-"+theme)
 	b.d.wave.erase("theme")
+	if rogue:
+		return
 	stage.tick_visual(0.0,true)
 	_save("frontline-zero",await _frame())
 	stage.set_camera_x(stage.min_camera_x())
@@ -805,6 +990,9 @@ func _run() -> void:
 		print("WINDOW ",root.size," stage=",viewport.size," driver=",DisplayServer.get_name())
 		check(root.size == viewport.size,"window size")
 		stage.set_viewport_size(viewport.size)
+		if renders and width == 1600:
+			await _reviews()
+		await _new_combat(renders)
 		for lane in 2:
 			for x in [0,80,95,450,550,800,920,1000]:
 				var p := Vector2(x,C.LANE_Y[lane])
@@ -834,6 +1022,7 @@ func _run() -> void:
 		await _recycle()
 		await _waves()
 		await _dense()
+		await _dense(true)
 		await _gate_stack()
 	OS.remove_logger(render_log)
 	check(render_log.problems == 0,"no errors or warnings in any rendered scene")

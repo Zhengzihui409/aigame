@@ -6,6 +6,9 @@ const GLOW := preload("res://art/halo.svg")
 const WEB := preload("res://art/web.svg")
 const ICE := Color("a7ecff")
 const RED := Color("ff5745")
+const MINT := Color("60ffb2")
+const FROST := Color("54eaff")
+const FIRE := Color("ff5320")
 const LIMIT := 256
 const Citadel = preload("res://army/view/army_citadel.gd")
 const HOME := Vector2(C.GATE_X-34,300)
@@ -111,6 +114,8 @@ func consume(events: Array, city := {}) -> void:
 				_add("spark",impact,0.31,Vector2.ZERO,RED,id)
 				if last_seen.has(id) and last_seen[id].kind in ["spider","enemy_spider","archer"]:
 					_add("shot",_at(id),0.21,impact,RED if last_seen[id].enemy else ICE)
+				elif last_seen.has(id) and last_seen[id].kind in ["necromancer","enemy_mage"]:
+					_add("shot",_at(id),0.21,impact,RED if last_seen[id].enemy else MINT)
 			"boss_warning":
 				warnings[id] = e
 			"boss_slam":
@@ -126,6 +131,16 @@ func consume(events: Array, city := {}) -> void:
 				var source: int = victims.get(Vector2i(id,e.tick),-1)
 				if last_seen.has(id) and last_seen.has(source):
 					_add(e.type,_at(source),0.47,_at(id),RED,id,source)
+			"siphon_heal":
+				if last_seen.has(id) and last_seen.has(e.target):
+					_add(e.type,_at(id),0.73,_at(e.target),MINT,e.target,id)
+			"frost_apply":
+				if last_seen.has(e.target):
+					_add(e.type,_at(e.target),0.46,Vector2.ZERO,FROST,e.target)
+			"volatile_blast":
+				_add(e.type,Vector2(e.x,e.y),0.56,Vector2(e.radius,0),FIRE,id)
+				for target in e.targets:
+					hurt[target] = clock+0.2
 			"thorn_reflect","plate_block":
 				if last_seen.has(id):
 					_add(e.type,_at(id),0.35,Vector2.ZERO,ICE,id)
@@ -250,6 +265,101 @@ func _leech(c: Node2D, start: Vector2, end: Vector2, t: float) -> void:
 	Ink.line(c,h-Vector2(0,6),h+Vector2(0,6),Color("84ffac",1-t),3,true)
 
 
+# Use the same untextured primitive batch as hit sparks. Glow textures are
+# queued for the common final pass, including when multiple cores detonate.
+func _siphon(c: Node2D, start: Vector2, end: Vector2, t: float, lights: Array) -> void:
+	var gold := Color("ffe89a")
+	var lead := minf(t*2.6,1)
+	var tail := clampf((t-0.24)*2.6,0,1)
+	var lift := 33+minf(32,start.distance_to(end)*0.17)
+	if tail < lead:
+		for strand in 2:
+			var prev := _curve(start,end,tail,lift)
+			for i in range(1,19):
+				var k := lerpf(tail,lead,i/18.0)
+				var q := _curve(start,end,k,lift)
+				q.y += (1-strand*2)*sin(k*PI)*sin(k*TAU*1.5-t*9)*6
+				var tint := MINT if strand == 0 else gold
+				Ink.line(c,prev,q,Color(tint,0.19),7,true)
+				Ink.line(c,prev,q,tint,2.7 if strand == 0 else 1.6,true)
+				prev = q
+			Ink.circle(c,prev,3.5,Color.WHITE)
+			lights.append([Rect2(prev-Vector2.ONE*24,Vector2.ONE*48),MINT])
+	if t < 0.29:
+		return
+	var phase := (t-0.29)/0.71
+	var strength := sin(phase*PI)
+	var r := 20+19*phase
+	lights.append([Rect2(end-Vector2(49,58),Vector2(98,116)),Color(MINT,strength)])
+	Ink.arc(c,end,r,0,TAU,38,Color(MINT,0.22*strength),8,true)
+	Ink.arc(c,end,r,0,TAU,38,Color(gold,strength),1.5,true)
+	for i in 5:
+		var p := end+Vector2((i-2)*11,19-phase*51+(i%2)*12)
+		var size := 3+2*sin(i*2.6+phase*PI)
+		Ink.line(c,p-Vector2(size,0),p+Vector2(size,0),Color(gold,strength),2,true)
+		Ink.line(c,p-Vector2(0,size+1),p+Vector2(0,size+1),Color(MINT,strength),2.3,true)
+
+
+func _crystal(c: Node2D, p: Vector2, spine: Vector2, opacity: float) -> void:
+	var side := spine.orthogonal()*0.29
+	var a := p-spine*0.4
+	var b := p+spine
+	c.draw_primitive([a,p-side,b,p+side],[Color("1589dd",opacity),Color(FROST,opacity),
+		Color(Color.WHITE,opacity),Color("34a8ee",opacity)],[])
+	Ink.line(c,p,b,Color("efffff",opacity),1.5,true)
+
+
+func _frost_shards(c: Node2D, p: Vector2, t: float, uid: int, lights: Array) -> void:
+	lights.append([Rect2(p-Vector2.ONE*43,Vector2.ONE*86),Color(FROST,1-t)])
+	for i in 12:
+		var v := Vector2.from_angle(i*TAU/12+uid)
+		var q := p+v*(8+(28+i%3*8)*t*(2-t))+Vector2(0,28*t*t-15*t)
+		_crystal(c,q,v.rotated(t*0.46)*(8+i%4*3)*(1.0-t*0.67),1-t*t)
+
+
+func frost_ring(c: Node2D, feet: Vector2, uid: int) -> void:
+	var scale := Vector2(32,11)
+	var prev := feet+Vector2(scale.x,0)
+	for i in range(1,25):
+		var p := feet+Vector2.from_angle(i*TAU/24)*scale
+		Ink.line(c,prev,p,Color("0f5cbbbc"),5,true)
+		Ink.line(c,prev,p,FROST,1.9,true)
+		prev = p
+	for i in 7:
+		var dir := Vector2.from_angle(i*PI/6)
+		var h := 6+3*cos(clock*3+uid+i*2)+4*absf(dir.x)
+		_crystal(c,feet+dir*scale,Vector2(dir.x*6,-h),1)
+
+
+func _blast(c: Node2D, project: Callable, origin: Vector2, radius: float, t: float, lights: Array) -> void:
+	var p: Vector2 = project.call(origin)
+	# Project the two radius vectors, including the battlefield shear. The
+	# leading edge reaches the event radius, regardless of aspect ratio.
+	var x: Vector2 = project.call(origin+Vector2.RIGHT*radius)-p
+	var y: Vector2 = project.call(origin+Vector2.DOWN*radius)-p
+	var scale := 1.0-pow(1-minf(1,t*1.8),3)
+	var fade := 1-t*t
+	var prev := p+x*scale
+	for i in range(1,49):
+		var v := Vector2.from_angle(i*TAU/48)
+		var q := p+(x*v.x+y*v.y)*scale
+		Ink.line(c,prev,q,Color("d42216",fade*0.39),14,true)
+		Ink.line(c,prev,q,Color(FIRE,fade),6,true)
+		Ink.line(c,prev,q,Color("fff1bd",fade),2,true)
+		prev = q
+	for i in 16:
+		var v := Vector2.from_angle(i*TAU/16+0.3)
+		var q := p+(x*v.x+y*v.y)*scale*(0.43+0.16*(i%4))
+		q.y -= 16+4*t*(1-t)*(23+13*(i%3))
+		var axis := v.rotated(i+t*7)*(4+i%3)
+		Ink.line(c,q-axis,q+axis,Color("fff6d5",fade),3,true)
+		Ink.circle(c,q+axis,2.6,Color("fff6d5",fade))
+		Ink.line(c,q-axis,q-axis*2,Color(FIRE,fade),2,true)
+	var size := Vector2(x.length(),y.length())*2.7
+	lights.append([Rect2(p-size/2,size),Color(FIRE,fade)])
+
+
+
 func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 	var lights := []
 	for f in pool:
@@ -261,11 +371,20 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 			p = project.call(_at(f.seed_id))
 		if f.type == "construction" and p.x < visible.position.x-96:
 			continue
-		if p.x > visible.end.x+160 and f.type not in ["return","shot","leech_heal"]:
+		if p.x > visible.end.x+160 and f.type not in ["return","shot","leech_heal","siphon_heal"]:
 			continue
 		var fade := 1.0-t
 		var col := Color(f.tint,fade)
 		match f.type:
+			"siphon_heal":
+				if last_seen.has(f.source):
+					p = project.call(_at(f.source))
+				var dest: Vector2 = _at(f.seed_id) if last_seen.has(f.seed_id) else f.q
+				_siphon(c,p-Vector2(0,48),project.call(dest)-Vector2(0,32),t,lights)
+			"frost_apply":
+				_frost_shards(c,p-Vector2(0,28),t,f.seed_id,lights)
+			"volatile_blast":
+				_blast(c,project,f.p,f.q.x,t,lights)
 			"construction":
 				c.draw_set_transform(p+Vector2(0,24),0,Vector2(1,0.36))
 				Ink.arc(c,Vector2.ZERO,42+51*(1-fade*fade),0,TAU,64,col,4*fade,true)

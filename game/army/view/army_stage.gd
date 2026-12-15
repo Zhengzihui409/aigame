@@ -419,6 +419,10 @@ func _paint() -> void:
 		units = units.filter(func(u): return u.feet.x < visible_area.end.x+130)
 	_fx.ground(c,_projection,units,_state.tick)
 	_actors.render_army(c,units,_state.tick,_moving,_fx)
+	# Persistent frost is independent of transient hit FX, webs and poison.
+	for u in units:
+		if u.frost_until > _state.tick:
+			_fx.frost_ring(c,u.feet,u.uid)
 	_fx.draw(c,_map,visible_area)
 	for lane in 2:
 		var line: Dictionary = _state.lanes[lane]

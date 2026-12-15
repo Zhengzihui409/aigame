@@ -26,7 +26,7 @@ func _poses(c: Node2D) -> void:
 # Both rows use the same hand-drawn anatomy. The second adds a recessed
 # medallion and a larger negative space rim for small inventory slots.
 const ACCENTS := ["65deff","bf91ff","88f9ff","a2d5ff","56eaff",
-	"abff43","ff526a","fff9db","ff244a","38efff"]
+	"abff43","ff526a","fff9db","ff244a","38efff","5affba","7eeeff","ff6337"]
 
 
 func _organs(canvas: Node2D) -> void:
@@ -135,6 +135,46 @@ func _part(a: Actors, id: String, tint: Color) -> void:
 			a._stroke([Vector2(-20,-12),Vector2(-12,-17),Vector2(1,-11),Vector2(21,-12)],tint,3)
 			if leech:
 				a._shape([13,23,17,15,20,24,17,28],Actors.RED,1)
+		"soul_siphon":
+			a._stroke([Vector2(-7,-9),Vector2(-10,-19),Vector2(0,-26),Vector2(10,-19),
+				Vector2(7,-9)],GOLD,3,1.5)
+			a._shape([-18,-8,0,-19,18,-8,13,14,0,26,-13,14],Color("88532f"),2.5)
+			a._shape([-14,-7,14,-7,10,14,0,20,-10,14],dark,2)
+			a._glow(Vector2(0,5),21,Color("20ffabca"))
+			a._shape([-8,8,-7,0,-4,3,2,-9,4,2,7,0,7,10,0,16],tint)
+			a._shape([-3,9,1,1,4,10,0,14],Color("fffba6"))
+			for y in [-8,15]:
+				a._stroke([Vector2(-17,y),Vector2(0,y+2),Vector2(17,y)],GOLD,3.1,1.1)
+			a._shape([-6,-11,0,-20,6,-11],GOLD)
+			a._oval(Vector2(0,23),Vector2(3.5,4),GOLD,1.2)
+		"frost_touch":
+			a._shape([-25,6,-19,-6,-24,-15,-13,-13,-11,-24,5,-12,19,-11,23,3,
+				13,14,-9,21,-20,16],dark,2.5)
+			for i in 3:
+				var p := Vector2(-13+i*10,6-i*5)
+				var h := 16+i*2
+				a._shape([-8,-8,2,-h,7,-6,6,2,11,14,2,9,-4,3],Color("439ccf"),2,p)
+				a._shape([-5,-7,2,-h,1,-2,10,13,-2,5],tint,0,p)
+				a._shape([2,-h,6,-6,1,1],white,0,p)
+			a._stroke([Vector2(-25,10),Vector2(-14,16),Vector2(-6,23),Vector2(19,19)],tint,1.9)
+			a._shape([16,-19,19,-26,22,-19,19,-14],white)
+		"volatile_core":
+			a._oval(Vector2.ZERO,Vector2(21,22),Color("641425"),3)
+			a._oval(Vector2.ZERO,Vector2(17,18),Color("cd3116"))
+			for j in 6:
+				var v := Vector2.from_angle(j*PI/3)
+				var n := v.orthogonal()
+				var p := v*(24+3*(j%2))
+				var shell := PackedVector2Array([p+n*5,p-n*6,v*14-n*9,v*12+n*2,v*17+n*10])
+				a.c.draw_colored_polygon(shell,bone.darkened(0.13))
+				shell.append(shell[0])
+				a._stroke(shell,ink,2.1)
+				a._stroke([v*14-n*7,v*12+n*2,v*17+n*9],tint,2.5)
+			a._glow(Vector2.ZERO,28,Color("ff4513ee"))
+			for j in 3:
+				var v := Vector2.from_angle(j*TAU/3-0.8)
+				a._stroke([Vector2.ZERO,v*9+v.orthogonal()*4,v*15,v*21],Color("ffcf54"),2.6)
+			a._shape([-9,0,-3,-5,0,-12,5,-4,10,2,4,4,-1,12,-3,4],Color("fff6ac"))
 		"keen_eye":
 			a._shape([-28,0,-18,-4,-10,-11,0,-23,10,-12,18,-5,28,0,13,10,0,19,-12,11],dark,2.6)
 			a._shape([-23,-1,-10,-11,0,-15,12,-10,23,0,8,10,-8,10],white,1.8)
@@ -144,7 +184,210 @@ func _part(a: Actors, id: String, tint: Color) -> void:
 			a._stroke([Vector2(-22,1),Vector2(-8,13),Vector2(0,17),Vector2(17,6)],tint,2)
 
 
-func _render(size: Vector2i, path: String, paint: Callable) -> bool:
+# Relics share the blackened bronze rim. Lord crests have free silhouettes
+# so a shield, an astrolabe and a standard read differently at card scale.
+func _relics(canvas: Node2D) -> void:
+	pen = canvas
+	var colors := ["ffb45a","69eeff","589bff","44eeff","ff9c44","5fffa3","ff7528","59ceff","3884ff"]
+	var ids := Actors.RELICS+Actors.LORDS
+	for i in ids.size():
+		var center := Vector2(i+0.5,0.5)*Actors.TILE
+		var tint := Color(colors[i])
+		canvas.draw_set_transform(center,0,Vector2.ONE*1.9)
+		if i < Actors.RELICS.size():
+			pen.draw_circle(Vector2.ZERO,45,Color("100f1d"),true,-1,true)
+			for r in [42,38]:
+				pen.draw_arc(Vector2.ZERO,r,0,TAU,96,BRASS if r == 42 else Color("55404a"),1.3,true)
+			for j in 4:
+				var k := j*PI/2
+				var p := Vector2.from_angle(k)*42
+				pen.draw_arc(Vector2.ZERO,42,k-0.32,k+0.32,16,GOLD,2.1,true)
+				_jewel(p.x,p.y,4,tint)
+		_shine(0,0,88,Color(tint,0.52))
+		match ids[i]:
+			"empty_coffin_drum": _drum()
+			"stitch_needle": _needle()
+			"soul_bell": _bell()
+			"lantern_path": _lantern()
+			"blank_deed": _deed()
+			"vigil_candle": _candle()
+			"warden": _warden()
+			"stitcher": _stitcher()
+			"harbinger": _harbinger()
+	canvas.draw_set_transform(Vector2.ZERO)
+
+
+func _fire(x: float, y: float, h: float, tint: Color) -> void:
+	_shine(x,y-h*0.42,h*1.6,Color(tint,0.89))
+	_face([x,y,x-h*0.24,y-h*0.17,x-h*0.26,y-h*0.53,x-h*0.14,y-h*0.41,
+		x+h*0.08,y-h,x+h*0.14,y-h*0.55,x+h*0.27,y-h*0.65,x+h*0.23,y-h*0.18],tint,1)
+	_face([x,y,x-h*0.15,y-h*0.2,x+h*0.04,y-h*0.65,x+h*0.1,y-h*0.18],Color("fffbe1"))
+
+
+func _drum() -> void:
+	_face([-26,-9,26,-9,24,20,14,25,-5,27,-23,21],Color("743820"),3)
+	_panel(-15,-5,30,27,Color("ae5b2e"),Color("481f25"))
+	for i in 4:
+		var x := -24+i*12
+		_line([x,-4,x+6,18-absf(x+6)*0.17,x+12,-4],BLACK,5)
+		_line([x,-4,x+6,18-absf(x+6)*0.17,x+12,-4],Actors.BONE,2.2)
+	_line([-24,17,-12,21,0,22,12,21,24,17],BLACK,7)
+	_line([-24,17,-12,21,0,22,12,21,24,17],BRASS,4.5)
+	_line([-23,16,-12,20,0,21,12,20,23,16],GOLD,1.6)
+	_face([-27,-12,-17,-17,0,-20,18,-17,27,-12,27,-5,13,1,-13,1,-27,-5],BRASS,2.3)
+	_face([-25,-12,-15,-16,0,-18,16,-16,25,-12,13,-6,-13,-6],Actors.BONE)
+	_line([-21,-9,-11,-5,11,-5,21,-9],GOLD,2.1)
+	for s in [-1,1]:
+		var a := Vector2(s*25,-24)
+		var b := Vector2(s*6,-12)
+		pen.draw_line(a,b,BLACK,7,true)
+		pen.draw_line(a,b,GOLD,3.8,true)
+		for offset in [-2,2]:
+			pen.draw_circle(b+Vector2(offset,0),4.4,BLACK)
+			pen.draw_circle(b+Vector2(offset,0),3,Actors.BONE)
+	_jewel(0,12,6,FIRE)
+
+
+func _thread(xy: Array, tint: Color) -> void:
+	var v := _path(xy)
+	var pts := PackedVector2Array([v[0]])
+	for i in range(0,v.size()-1,3):
+		for j in range(1,19):
+			pts.append(v[i].bezier_interpolate(v[i+1],v[i+2],v[i+3],j/18.0))
+	pen.draw_polyline(pts,BLACK,5.5,true)
+	pen.draw_polyline(pts,tint,3.4,true)
+	pen.draw_polyline(pts,Color.WHITE,1.0,true)
+
+
+func _needle() -> void:
+	_thread([-19,25,-45,-8,-5,1,16,4,40,8,28,26,7,19,-28,5,-27,-19,14,-20],BLUE)
+	_face([-25,29,11,-24,18,-29,24,-28,27,-23,24,-15,16,-10],Color("95bcd2"),2.5)
+	_face([-24,28,11,-23,20,-28,13,-18],Color("fffde5"))
+	_line([16,-18,21,-23],BLACK,5)
+	_thread([19,-21,7,-27,-6,-29,-27,-12],BLUE)
+	_jewel(-4,3,6,Color.WHITE)
+
+
+func _bell() -> void:
+	pen.draw_arc(Vector2(0,-23),7,0,TAU,40,BLACK,7,true)
+	pen.draw_arc(Vector2(0,-23),7,0,TAU,40,GOLD,3.5,true)
+	pen.draw_circle(Vector2(0,14),7,BLACK)
+	pen.draw_circle(Vector2(0,14),5,BLUE)
+	_face([-27,13,-18,2,-15,-13,-8,-20,8,-20,15,-13,18,2,27,13],BRASS,3)
+	_face([-18,6,-11,-10,-4,-17,0,-17,-7,6],GOLD)
+	_face([0,-16,8,-14,13,5,21,10,0,10],Color("603637"))
+	_line([-21,6,21,6],BLACK,3)
+	_line([-24,10,24,10],GOLD,3)
+	_jewel(0,-3,8,BLUE)
+	_shine(0,11,55,Color("307affc3"))
+	for j in 2:
+		var y := 18+j*6
+		_line([-24+j*6,y,-13,y+4,-3,y+3,7,y,15,y+2,23-j*6,y],BLUE if j else Actors.ICE,2.3)
+
+
+func _lantern() -> void:
+	_line([-10,-16,-10,-25,0,-32,10,-25,10,-16],GOLD,3.8)
+	_face([-26,-9,0,-24,26,-9,19,-6,15,16,22,21,0,29,-22,21,-15,16,-19,-6],Color("1b2c47"),3)
+	_line([-24,-10,0,-24,24,-10],GOLD,2.5)
+	_line([-21,-8,21,-8],BRASS,4)
+	for s in [-1,1]:
+		_line([s*19,-6,s*15,15,s*4,21],GOLD,2.2)
+		_fire(s*7,14,23,Color("57efff"))
+	_line([0,-7,0,18],BRASS,2)
+	_line([-20,20,0,27,20,20],GOLD,2.8)
+	_jewel(0,-14,6,BLUE)
+	_jewel(0,26,7,BLUE)
+
+
+func _deed() -> void:
+	_face([-24,-25,18,-25,26,-19,24,-10,17,-10,13,13,18,19,14,25,-21,25,
+		-27,20,-25,12,-20,10,-16,-13,-22,-13],Color("8f562e"),2.8)
+	_face([-17,-22,18,-22,13,-17,9,14,-20,14,-14,-15],Color("eed49a"))
+	_face([-17,-22,18,-22,13,-17,-14,-17,-18,12,-21,12],GOLD)
+	_line([-21,-14,-23,-21,-18,-24,19,-24,23,-20],GOLD,2)
+	_line([-22,13,11,13,15,19,11,22,-18,22],BLACK,3)
+	_line([-23,15,10,15,13,20],GOLD,3.5)
+	_line([-11,-11,9,-11],BRASS,2)
+	_line([-12,-6,1,-6],BRASS,1.6)
+	_face([6,4,18,8,25,24,16,21,10,30,7,14,0,20,1,7],Color("a21428"),2)
+	pen.draw_circle(Vector2(12,5),11,BLACK,true,-1,true)
+	pen.draw_circle(Vector2(12,5),9.5,Color("d13724"),true,-1,true)
+	pen.draw_arc(Vector2(12,5),7,0,TAU,36,Color("ff9553"),1.8,true)
+	_jewel(12,5,5,GOLD)
+
+
+func _candle() -> void:
+	_panel(-7,-12,14,26,GOLD,BRASS)
+	_line([-6,4,-6,-11,6,-11,6,2],Actors.BONE,3.5)
+	_line([-1,-11,-1,-3],Actors.BONE,3.5)
+	_fire(0,-11,24,Color("54ffab"))
+	_face([-20,8,-11,4,11,4,20,8,16,20,10,21,8,29,-8,29,-10,21,-16,20],Color("c6b793"),2.5)
+	_face([-16,10,-11,6,9,6,-1,10,-8,20,-13,19],Actors.BONE)
+	for s in [-1,1]:
+		_face([s*4,13,s*14,10,s*12,17,s*5,18],BLACK)
+		_line([s*4,24,s*4,29],BLACK,1.7)
+		_line([s*14,7,s*25,1,s*28,-9],BRASS,3.6)
+		_jewel(s*28,-9,5,GOLD)
+	_face([-3,22,0,16,3,22],BLACK)
+
+
+func _warden() -> void:
+	_face([-39,-23,0,-12,39,-23,32,15,20,32,0,45,-20,32,-32,15],Color("64292a"),4)
+	for s in [-1,1]:
+		_face([0,-16,37*s,-23,29*s,15,18*s,30,0,43],BRASS,2)
+		_face([0,-12,30*s,-17,23*s,14,0,36],Color("38202a" if s > 0 else "592831"),2)
+		_line([s*37,-22,s*30,12,s*18,29,0,42],GOLD,2.4)
+		for i in 2:
+			var x: int = s*(12+i*14)
+			var y := -25-4*i
+			_face([x-7,-10,x-7,y,x-3,y,x-3,y+5,x+3,y+5,x+3,y,x+7,y,x+7,-10],BRASS,1.7)
+			_line([x-6,y+1,x-6,-11],GOLD,1.6)
+	_face([-12,-10,-10,-27,0,-45,10,-27,12,-10],Color("693436"),2)
+	_line([-11,-26,0,-44,11,-26],GOLD,3)
+	_arch(0,-13,4,16,BLACK,FIRE)
+	_line([-31,-15,0,-9,31,-15],BLACK,7)
+	_line([-31,-15,0,-9,31,-15],GOLD,3)
+	_fire(0,26,42,FIRE)
+	_jewel(0,35,5,Color("ffe89a"))
+
+
+func _stitcher() -> void:
+	pen.draw_circle(Vector2.ZERO,35,BLACK,true,-1,true)
+	_crown(0,0,35,BLUE)
+	for s in [-1,1]:
+		_thread([s*9,-23,s*38,-1,-s*36,-4,-s*15,20,-s*10,27,s*8,25,s*18,17],BLUE)
+		for j in 3:
+			var x: int = (13+j*3)*s
+			var y := -7-j*6
+			_line([x-4,y-2,x+3,y+3],GOLD,2)
+	_face([0,44,-6,-22,-7,-34,0,-45,7,-34,6,-22],Color("85a3c2"),2.5)
+	_face([0,42,-5,-33,0,-43],Actors.BONE)
+	_jewel(0,-30,8,BLUE)
+	_face([-23,0,-5,-4,0,-18,5,-4,23,0,5,4,0,19,-5,4],Actors.ICE,2)
+	_jewel(0,0,7,BLUE)
+	_shine(0,0,51,Color("51cbffaf"))
+
+
+func _harbinger() -> void:
+	for s in [-1,1]:
+		for j in 3:
+			var x: int = s*(44-4*j)
+			var y := -31+14*j
+			_face([s*9,y+10,s*23,y+6,x,y,x-s*7,y+11,s*22,y+19,s*10,y+21],Color("ad9986"),2.2)
+			_face([s*14,y+12,s*24,y+7,x,y,x-s*12,y+10,s*19,y+15],Actors.BONE)
+		_line([s*9,-14,s*23,-20,s*40,-29],BLACK,5)
+		_line([s*9,-14,s*23,-20,s*40,-29],Actors.BONE,2.4)
+	_face([-20,-22,20,-22,18,14,25,31,9,25,0,43,-9,25,-25,31,-18,14],Color("821332"),3)
+	_face([-14,-18,14,-18,10,17,0,35,-10,17],Color("1e2144"),1.7)
+	_line([-26,-22,26,-22],BLACK,7)
+	_line([-25,-22,25,-22],GOLD,3.3)
+	_jewel(0,-30,14,Color("86cdff"))
+	_fire(0,23,41,Color("338aff"))
+	_jewel(0,26,5,BLUE)
+
+
+
+func _raster(size: Vector2i, paint: Callable) -> Image:
 	var viewport := SubViewport.new()
 	viewport.size = size
 	viewport.transparent_bg = true
@@ -158,14 +401,25 @@ func _render(size: Vector2i, path: String, paint: Callable) -> bool:
 	var image := viewport.get_texture().get_image()
 	viewport.queue_free()
 	image.fix_alpha_edges()
+	return image
+
+
+func _render(size: Vector2i, path: String, paint: Callable, original := Vector2i.ZERO) -> bool:
+	var image := await _raster(size,paint)
+	if original != Vector2i.ZERO:
+		# Raster precision varies with viewport size. Repaint the original cells
+		# at the old resolution to keep their antialiasing byte-for-byte stable.
+		var base := await _raster(original,paint)
+		image.blit_rect(base,Rect2i(Vector2i.ZERO,original),Vector2i.ZERO)
 	print(path, " ", image.get_size())
 	return image.save_png("res://army/art/" + path + ".png") == OK
 
 
 func _bake() -> void:
 	var size := Vector2i(Actors.CELL * Actors.RES * Vector2(14, Actors.ROWS.size()))
-	var ok := await _render(size, "poses", _poses)
-	ok = await _render(Vector2i(Actors.PARTS.size(),2)*Actors.TILE,"organs",_organs) and ok
+	var ok := await _render(size, "poses", _poses,Vector2i(Actors.CELL*Actors.RES)*Vector2i(14,15))
+	ok = await _render(Vector2i(Actors.PARTS.size(),2)*Actors.TILE,"organs",_organs,Vector2i(10,2)*Actors.TILE) and ok
+	ok = await _render(Vector2i(Actors.RELICS.size()+Actors.LORDS.size(),1)*Actors.TILE,"relics",_relics) and ok
 	for w in [1280,1600]:
 		var paint := func(canvas): Landscape.new().paint(canvas, Stage.projection(w), w)
 		ok = await _render(Vector2i(w,720), "road%d" % w, paint) and ok
