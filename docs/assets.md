@@ -6,6 +6,7 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
+| 本机 `build/home-design-v11/` 与 `build/Nightwatch-Hub-Preview.zip` | Google Flow · Nano Banana 3。文字起稿 `moon-court.jpg`，据此微调 `court-night.jpg`，再向两侧扩画 `court-wide.jpg`。另复用第四轮主城、迁城、战场夜色稿及 V0.10 模拟器截图。原图关系与提示词见 `sources.csv`、`prompts.txt` | 仅供内部评审。正式采用前核对生成服务条款和授权。项目字体子集随附[完整 OFL](../game/art/type/OFL.txt) | SVG 图标为本项目绘制，预览截图取自本地样稿。未入库或发行包 | 局外主城双画幅构图、地标识别和存档入口演示 |
 | 本机 `build/flow-muted-v10/`，四景初稿与夜色稿各 4 张 | Google Flow · Nano Banana 3。迁城由文字起稿，主城沿用巨兽背上建筑，城内与战场复用主城和第二轮 B3c 参考。详见同目录 `sources.csv` 和 `prompts.txt` | 仅内部选型，正式采用前核对生成服务条款和授权 | 未入库、未入包。`prev-` 开头的对照图来自上轮内置模型 | 第四轮水彩夜色与界面试画 |
 | 本机 `build/storybook-city-v10/` 的 01–04 四张概念图 | OpenAI 内置图像模型，以第二轮 Flow 的 B1c、B3c 为风格参考，复用新主城图统一其余场景。具体对应见同目录 `sources.csv` | 仅内部选型，正式采用前核对参考图与生成服务的使用条款 | 未入库、未入包。V010 前缀文件是本作模拟器截图 | 对照主城、迁城、城内与战场的统一风格 |
 | 本机 `build/flow-storybook-v10/`，B1、B2、B3 各 a–d 四稿 | Google Flow 的 Nano Banana 3。每组 a、b 参考上轮 B1 绘制，c、d 按同一战斗设定独立构图。媒体标识见同目录 `sources.csv` | 仅内部风格对照，正式采用前核对服务条款和发行授权 | 未入库，未入游戏包 | 暗黑童话第二轮，待选 |

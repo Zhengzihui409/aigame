@@ -13,11 +13,17 @@
 | 构建 | 游戏提交 `ce4e6d9`，Godot 4.8，版本 0.10.0。双击 [Play.cmd](../Play.cmd) 或运行本机 `build/verify-v10-final/Nightwatch-Army-V0.10.exe`。同目录含 `Nightwatch-Army-V0.10-debug.apk`、`REPORT.md` 与截图，均不入库 |
 | 验证 | 10 套无界面回归 16,604 项及 18 组矩阵，双画幅窗口战场 2,476 项、界面 11,080 项。五首领 32 人均 83 次绘制。Windows 主城烟测、模拟器 1280×720 普通与 1600×720 血月十波通关。模拟器两次冷启动各有一次着色器缓存重编译警告 |
 | 边界 | 包名 `org.aigame.nightwatch.army`。单局 `user://army-fog-campaign.save` 仍为 schema 2，雾谷新局规则版本 10，旧档按原规则续玩。长期档案 `user://army-meta-profile-profile.save` 仍为 schema 1。未测手机、ARM64 运行或同场性能 |
-| 美术选型反馈 | 第二轮倾向 B1 经典暗黑童话与 B3 怪诞可爱童话。B2 过于严肃，首轮 D 恐怖感偏强。[下一轮试画建议](visual-plan.md)用 B1 的环境、B3 的角色和统一的绘本界面，未定稿，未替换资产 |
+| 美术方向 | 用户认可第四轮低饱和水彩夜景的整体方向。以 B1 的环境、B3 的角色逐场景细化，优先用 Google Flow 的 Nano Banana 3。见[视觉计划](visual-plan.md)。未替换游戏资产 |
 | 第二轮试画 | 经典暗黑童话、精致哥特童话、怪诞可爱童话各四稿。对照页 `build/flow-storybook-v10/index.html`，离线包 `build/Nightwatch-Flow-Storybook.zip`。选定后再验证密集兵群和真实操作栏 |
 | 第三轮试画 | 用户认可 B1 与 B3 的组合，反馈内置模型稿偏华丽鲜艳。后续优先用 Flow，保留构图和角色，降低底色饱和度与高光密度。对照页 `build/storybook-city-v10/index.html`，离线包 `build/Nightwatch-Storybook-City.zip`。未换游戏素材 |
-| 第四轮试画 | 优先用 Flow 的 Nano Banana 3。四景各有初稿和夜色微调稿，见本机 `build/flow-muted-v10/index.html` 或 `build/Nightwatch-Flow-Muted.zip`。待用户选稿，尚未实装 |
-| 下一步 | **等用户亲手试玩 V0.10 后再按反馈推进 V0.11 集中优化**。先记录反馈对应的种子、难度、路线、波次与操作，复现后按同场景验收 |
+| 第四轮试画 | 四景各有初稿和夜色微调稿，见本机 `build/flow-muted-v10/index.html` 或 `build/Nightwatch-Flow-Muted.zip`。保留作色调和连续性对照 |
+| 主城交互样稿 | 本机 `build/home-design-v11/index.html` 或 `build/Nightwatch-Hub-Preview.zip`。建议稿「石书夜色」提供独立宽屏构图，可切换旧稿「老树夜色」和 V0.10 截图。仅浏览器样稿，未发布 V0.11 |
+| 下一步 | 打开样稿，关路标找四个入口，再切「有存档」试取消重开和再战。重点评审是否认得石书、是否误触远征门。后续沿远征门细化世界地图和巨兽迁城，交由开发端接入时复验双画幅触控和存档 |
+
+### 2026-12-16 · 局外主城交互样稿
+
+- **设计**　获准继续逐场景细化。用 Flow Nano Banana 3 从石书广场暮色稿调至夜景，再向两侧扩画。三张原图、来源、提示词和双画幅截图已留存本机。短按钮保留出征或续玩，统计收进建筑。具体构图和图标方案为设计建议。
+- **验证**　Orca 浏览器 1280×720 与 1600×720 各点选线轴、城门、石书、王冠，八次都进入对应页面。两种画稿均检查初访、未完局、通关后状态和重开、再战、取消。修正路标首字被遮、宽屏「继续征程」与石书热区重叠、世界地图示意弹窗溢出后复验。完整校验离线包 16 个文件的散列。仅展示示例数据，未接游戏逻辑、读写存档或运行模拟器。
 
 ### 2026-12-16 · 战斗美术与界面选型
 
