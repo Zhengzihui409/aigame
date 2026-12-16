@@ -6,6 +6,7 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
+| 本机 `build/flow-art-v10/`，A0–A2、B1–B2、C1–C2、D1–D2 | 本作 V0.10 骨王战截图作构图参考，经 Google Flow 生成。原图与媒体标识对应表见同目录 `sources.csv` | 仅内部选型，正式采用前核对生成服务条款及发行授权 | 不能据此认定发行许可，原图不入游戏包 | 四种画风与少字战斗界面对照，尚未定稿 |
 | `game/army/art/road1280.png`、`road1600.png` | 项目内军团战场代码，由 [Godot 烘焙脚本](../game/army/tools/bake_army.gd) 生成 | 项目自制，复用本表中的山谷与光效 | 无外部底图，按下方命令重建 | 两档古道背景 |
 | `game/army/art/poses.png`、`organs.png` | [角色造型与挂点](../game/army/view/army_actors.gd)和[器官烘焙代码](../game/army/tools/bake_army.gd)，Godot 4.8 离线生成 | 项目自制，复用本表光晕 | 无外部底图。保留 mipmaps，按原画布尺寸重绘旧区 | V0.10 主图集 4032×3240，保留原 15 行角色，每行 9 帧行进、5 帧攻击。13 列挂件与圆章，2496×384 |
 | `game/army/art/poses_ext.png` | [首领与施法者绘制代码](../game/army/view/army_actors.gd)，由 Godot 4.8 离线烘焙 | 项目自制，复用本表光晕 | 无外部底图，启用 mipmaps | V0.10 扩展图集 4032×1728，8 行 × 14 帧。前四行沿用死灵术士、幽冥怨灵、敌亡灵法师、敌寒霜怨灵，后四行依次为朝左的噬月狼王、毒巢蛛后、黑铁巨像、墓园巫妖。肖像统一调用 `Actors.draw_portrait` |
