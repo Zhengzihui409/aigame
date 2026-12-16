@@ -96,9 +96,12 @@ func advance(seconds: float) -> void:
 func run() -> void:
 	out = OS.get_environment("ARMY_UI_OUT")
 	if out == "":
-		out = ProjectSettings.globalize_path("res://../build/verify-v10-ui")
+		out = ProjectSettings.globalize_path("res://../build/verify-v11-ui")
 	DirAccess.make_dir_recursive_absolute(out)
 	for width in [1280, 1600]:
+		var requested := OS.get_environment("ARMY_UI_WIDTH")
+		if requested and width!=int(requested):
+			continue
 		screen = width
 		slot = "ui_%d_%d" % [OS.get_process_id(), width]
 		root.size = Vector2i(width, 720)
@@ -117,10 +120,15 @@ func run() -> void:
 		u.free()
 		slot += "_chapter"
 		await chapter()
+		await timeout_loss()
 		u.free()
 		for test_slot in [slot,slot.trim_suffix("_chapter")]:
 			cleanup(test_slot)
-	await create_timer(1.1).timeout
+	# The dummy audio mixer drains in wall time even with --fixed-fps.
+	var drain := Time.get_ticks_msec()+1400
+	while Time.get_ticks_msec()<drain:
+		OS.delay_msec(10)
+		await process_frame
 	print("ARMY_UI checks=", checks, " failures=", failures, " rendered=", renders)
 	quit(int(failures > 0))
 
@@ -137,6 +145,20 @@ func exercise() -> void:
 	await mount()
 	check(u.phase == Main.HUB and not u.has_run and not u.regions.has("continue"),"fresh hub")
 	await shot("v07-hub-fresh")
+	check(u.regions["landmark/depart"].has_point(Vector2(screen*.51,357)) and
+		not u.regions.depart.intersects(u.regions.monument),"stone book and gate hit areas")
+	var chars := {}
+	for folder in ["view","sim","data","tests","tools"]:
+		var path: String = "res://army/"+folder
+		for file in DirAccess.get_files_at(path):
+			if file.ends_with(".gd"):
+				for letter in FileAccess.get_file_as_string(path.path_join(file)):
+					var code: int = letter.unicode_at(0)
+					if code>=32 and code!=0x3000:
+						chars[code] = true
+	for code in chars:
+		check(u.SANS.has_char(code) and u.SERIF.has_char(code),"both fonts U+%04X"%code)
+	print("V11 runtime font coverage ",chars.size()," script characters")
 	await click("hall",true)
 	var switches := u.regions.keys().filter(func(key): return not key.begins_with("hall_tab/"))
 	check(switches==["close"],"no inactive switches before unlocking")
@@ -158,10 +180,29 @@ func exercise() -> void:
 	await click("embark",true)
 	check(u.phase == Main.PREP and u.width == screen and not u.in_hub, "direct prep from gate")
 	check(not u.SANS.allow_system_fallback and not u.SERIF.allow_system_fallback,"local fonts")
-	await click("page/forge",true)
-	await click("select/s1")
+	check(u.stage.visible and u.is_in_city() and u._camera()==u._limit(true),"prep city entry")
+	await shot("v11-city")
+	var untouched := u.run.snapshot()
+	await click("journey")
+	await shot("v11-migration-n0")
+	await click("skip_migration")
+	check(untouched==u.run.snapshot(),"first destination view is read-only")
+	drag([Vector2(222,320),Vector2(422,320)])
+	var rest := u._camera()
+	u._process(1.2)
+	check(rest>u._limit(true) and is_equal_approx(u._camera(),rest),"manual scouting stays put")
+	await swipe(false)
+	await shot("v11-scout")
+	await swipe(true)
+	await prep_site("workshop")
+	await click("workshop")
+	await click("host/s1")
 	await click("select/p2")
+	var preview := Forge.preview_fusion(u.prep,"s1","p2")
+	check(preview.ok and preview.empty_slot==1 and "超载" in u.workshop.burden(preview.after),"loss and overload preview")
+	await shot("v11-forge-preview")
 	await click("swap")
+	await shot("v11-forge-swap")
 	check(u.workshop.base == "p2", "swapped")
 	await click("cancel")
 	check(u.prep.cards.size() == 2 and u.workshop.base == "", "cancel without loss")
@@ -171,14 +212,24 @@ func exercise() -> void:
 	await click("fill/0")
 	await click("fill_card/s1")
 	await click("fuse")
+	check(u.reveal_left>0 and u.regions.size()==1 and "skip_reveal" in u.regions,"exclusive first discovery")
+	await shot("v11-reveal")
+	await skip_reveal()
 	check(u.prep.barracks[1].card_id == "" and u.prep.barracks[0].card_id == "c3", "web skeleton in place")
 	check(u.profile.d.creations.has("skeleton|web_silk"),"fusion recorded immediately")
 	await click("remove/web_silk")
 	await click("detach")
 	check(u.prep.mana == 31 and u.prep.materials.size() == 1, "detach")
-	await click("select/m4")
+	await click("menu")
+	await click("home")
+	await click("creations")
+	await click("creation/skeleton|web_silk")
+	var before_remake := u.run.snapshot()
+	await click("remake")
+	check(u.workshop.base=="c3" and u.workshop.mat=="m4" and before_remake==u.run.snapshot(),"remake previews existing stock only")
+	await shot("v11-remake")
 	await click("fuse")
-	check(u.prep.materials.is_empty() and u.prep.cards.size() == 1, "reuse graft")
+	check(u.reveal_left==0 and u.prep.materials.is_empty() and u.prep.cards.size() == 1, "reuse graft")
 	# A donor with both a duplicate and an inheritable organ.
 	u.prep.cards.p6 = Units.card("p6","spider")
 	u.prep.cards.p6.grafts.giant_heart = "fixture"
@@ -196,20 +247,22 @@ func exercise() -> void:
 	check(u.prep.cards.has("p6"),"cancel discarding conflict")
 	await click("fuse")
 	await click("discard")
+	await skip_reveal()
 	check(u.prep.cards.c7.grafts.size()==2 and u.prep.barracks[1].card_id=="","explicit discard")
-	await click("page/city")
+	await page("city")
 	u.prep.gold = 120
 	u.prep.gate_hp -= 14
 	u.refresh()
+	await prep_site("hall")
 	await click("repair")
 	check(u.prep.gate_hp==800 and u.prep.gold==119,"partial repair")
 	for i in 3:
-		await click("plot/%d"%i)
+		await prep_site("plot/%d"%i)
 		await click("build/barrack")
-	await click("upgrade/barrack_4")
-	await click("upgrade/barrack_4")
+	await upgrade("upgrade/barrack_4")
+	await upgrade("upgrade/barrack_4")
 	check(not u.regions.has("upgrade/barrack_4"),"max level")
-	await click("page/scout")
+	await page("scout")
 	await click("start")
 	await shot("battle-five-camps")
 	check(u.view.city.barracks.size()==5,"all free plots allow a camp")
@@ -253,7 +306,7 @@ func archer_journey() -> void:
 	check(u.battle.paused and u.hud.menu and u.battle.state_hash()==hash_before,"pause and return")
 	await click("resume")
 	await advance(120)
-	await click("skip")
+	await end_animation()
 	var reward: Dictionary = u.run.d.reward.duplicate(true)
 	await click("menu")
 	await click("home")
@@ -264,48 +317,53 @@ func archer_journey() -> void:
 	check("archer" in u.profile.d.discoveries.units,"recruit unlocked in atlas")
 	await click("next")
 	await click("finish")
-	await click("page/forge")
-	await click("select/c3")
+	await page("forge")
+	await click("host/c3")
 	await click("select/p2")
 	await click("cancel")
 	var key := "archer|web_silk"
 	check(not u.profile.d.creations.has(key),"archer preview stays private")
-	await click("select/c3")
+	await click("host/c3")
 	await click("select/p2")
 	await click("fuse")
+	await skip_reveal()
 	check(u.profile.d.creations[key].first_wave==2 and not u.profile.has_starter_choice(),"fusion before clear")
 	var saved := Store.load_run(slot)
 	check(saved.snapshot.meta_log.profile_receipt.new_creations==[key],"receipt persisted")
+	await page("city")
 	await click("camp/1")
 	await click("assign/c4")
+	await page("forge")
 	await click("menu")
 	await click("home")
 	u.free()
 	await mount()
 	await click("continue")
 	check(u.run.d.run_id==id and u.workshop.page=="forge" and u.prep.barracks[1].card_id=="c4","cold prep resume")
-	await click("page/scout")
+	await page("scout")
 	await click("start")
 	await advance(120)
 	check(u.phase==Campaign.REWARD and u.profile.has_starter_choice(),"deployed creation clears second wave")
 	if u.phase!=Campaign.REWARD:
 		return
-	await click("skip")
+	await end_animation()
 	await click("next")
 	await click("finish")
-	await click("page/forge")
-	await click("select/c4")
+	await page("forge")
+	await click("host/c4")
 	await click("remove/web_silk")
 	await click("detach")
+	await page("city")
 	for i in 2:
 		await click("camp/%d"%i)
 		await click("assign/")
-	await click("page/scout")
+	await page("scout")
 	await click("start")
 	await click("force_start")
 	u.profile_slot = "unwritable-test"
 	await advance(120)
 	check(u.phase==Campaign.CAMPAIGN_LOSS and u.profile.d.runs[0].run_id==id,"loss after disassembly")
+	await end_animation()
 	await click("again")
 	check(u.sync_pending and u.run.d.run_id==id and Store.load_run(slot).snapshot.phase==Campaign.CAMPAIGN_LOSS,
 		"durable terminal snapshot protected if archive save fails")
@@ -353,7 +411,7 @@ func archer_journey() -> void:
 	await click("start")
 	await advance(120)
 	check(u.run.d.reward==reward,"identical reward roll on replay")
-	await click("skip")
+	await end_animation()
 	await click("menu")
 	await click("home")
 	await click("hall")
@@ -378,7 +436,7 @@ func four_camps() -> void:
 	var previous := Rect2()
 	for b in u.view.city.barracks:
 		var r: Rect2 = u.regions["summon/"+b.card_id]
-		check(r.position.x>238 and r.end.x<u.regions["tab/0"].position.x and not previous.intersects(r),"deck separation")
+		check(r.position.x>0 and r.end.x<u.regions["lane/0"].position.x and not previous.intersects(r),"deck separation")
 		previous = r
 	# Current card pool cannot naturally exceed the cap. Exercise the UI on a detached view.
 	u.view.city.barracks[3].card.over_mana_cap = true
@@ -396,10 +454,17 @@ func four_camps() -> void:
 func controls() -> void:
 	await click("start")
 	check(u.phase == Main.BATTLE,"start")
-	await click("command/HOLD")
+	check("command/HOLD" not in u.regions,"collapsed commands")
 	check(u.hud.lane == -1 and u.view.lanes[0].command == B.ATTACK, "no implicit order")
-	await click("tab/0", true)
-	await click("tab/1", true)
+	await shot("v11-hud-collapsed")
+	for key in u.regions:
+		if u.regions[key].position.y>=Main.Hud.TRAY_Y:
+			check(key.begins_with("lane/") or key.begins_with("summon/"),"avatars and standards only")
+	await click("lane/0", true)
+	for key in ["command/HOLD","command/RETREAT","command/ATTACK","flag"]:
+		var r: Rect2 = u.regions[key]
+		check(r.size.x>=48 and r.size.y>=48,"command target "+key)
+	await click("lane/1", true)
 	check(u.hud.lane == 1, "tray switches lane")
 	await click("lane/1")
 	check(u.hud.lane == -1, "badge collapses selection")
@@ -412,13 +477,20 @@ func controls() -> void:
 	await click("lane/0")
 	await click("command/RETREAT")
 	check(u.view.lanes[0].command == B.RETREAT and u.view.lanes[1].command == B.ATTACK, "independent lanes")
+	await click("lane/0")
 	await click("flag")
 	await tap(point(1, 180))
 	check(u.view.lanes[0].hold_x == C.NEAR_END, "reject other lane flag")
 	await tap(point(0, 180), true)
 	check(absf(u.view.lanes[0].hold_x - 180) < 0.1 and u.view.lanes[0].command == B.HOLD, "hold flag")
+	await click("lane/0")
 	await click("command/ATTACK")
 	await advance(12)
+	await click("lane/1")
+	await shot("v11-hud-one-lane")
+	await tap(blank_ground())
+	check("command/HOLD" not in u.regions,"tap dismisses single lane")
+	await inspect_gestures()
 	check(not u.stage._overlay.show_world_bars, "no duplicate health bars")
 	await click("help", true)
 	var before_help := u.battle.state_hash()
@@ -435,7 +507,7 @@ func controls() -> void:
 	check(u.hud.summon == "s1" and not u.battle.paused, "keep summons after reading")
 	await tap(point(1, 870))
 	check(u.view.reserved == 0 and u.hud.mode == "summon", "invalid target")
-	await tap(Vector2(screen * 0.75, 350))
+	await tap(blank_ground())
 	check(u.hud.mode == "", "blank cancel")
 	await click("summon/s1")
 	await tap(point(0, 275))
@@ -447,10 +519,11 @@ func controls() -> void:
 	u.back()
 	await frame()
 	check(not u.hud.legend and u.battle.paused and not u.hud.menu, "back preserves manual pause")
-	await click("transfer")
+	await click("lane/0")
 	check(not u.regions["resume"].intersects(u.regions["ratio/all"]), "paused transfer clear of resume")
-	await click("cancel")
-	await tap(point(1, 190))
+	await tap(blank_ground())
+	check(u.hud.lane<0,"blank closes orders")
+	await click("lane/1")
 	await click("command/HOLD")
 	var tick: int = u.view.tick
 	await advance(1)
@@ -477,12 +550,11 @@ func controls() -> void:
 	await click("embark")
 	await click("start")
 	await click("lane/0")
-	await click("transfer")
 	check(not u.regions.has("ratio/third"), "no troops disabled")
-	await click("cancel")
+	await click("lane/0")
 	for key in ["third","half","all"]:
 		await advance(6.1)
-		await click("transfer")
+		await click("lane/0")
 		var p := u.battle.preview_transfer(0,key)
 		await click("ratio/"+key)
 		var moved := 0
@@ -490,6 +562,7 @@ func controls() -> void:
 			if unit.to_lane == 1 and unit.uid in p.uids:
 				moved += 1
 		check(moved > 0 and moved == p.count, "transfer "+key)
+	await click("lane/1")
 	u.back()
 	check(u.hud.lane == -1 and not u.hud.menu, "back first clears command lane")
 	u.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
@@ -501,9 +574,9 @@ func controls() -> void:
 
 
 func campaign() -> void:
-	await click("page/city")
+	await page("city")
 	await shot("prep-city")
-	await click("plot/0")
+	await prep_site("plot/0")
 	await shot("prep-build")
 	await click("build/mine")
 	check(u.prep.gold == 8 and u.prep.income == 24,"income and cost")
@@ -511,27 +584,28 @@ func campaign() -> void:
 	for wave in range(1,6):
 		check(u.run.d.wave_index==wave,"wave carry")
 		if wave==2:
-			await click("page/city")
-			await click("plot/1")
+			await page("city")
+			await prep_site("plot/1")
 			await click("build/barrack")
-			await click("page/forge")
+			await page("city")
 			await click("camp/2")
 			await click("assign/"+additions.pop_front())
 			await click("lane/2")
 		if wave>=2:
-			await click("page/forge")
+			await page("forge")
 			for id in additions:
-				if not u.workshop.base:
-					await click("select/"+u.prep.barracks[2].card_id)
+				if u.workshop.base!=u.prep.barracks[2].card_id:
+					await click("host/"+u.prep.barracks[2].card_id)
 				if id in u.prep.materials:
 					await click("pool/1")
 				await click("select/"+id)
 				await click("fuse")
+				await skip_reveal()
 			additions.clear()
 			if wave in [3,4]:
-				await click("page/city")
-				await click("upgrade/barrack_2" if wave==3 else "upgrade/hall")
-		await click("page/scout")
+				await page("city")
+				await upgrade("upgrade/barrack_2" if wave==3 else "upgrade/hall")
+		await page("scout")
 		if wave==5:
 			await shot("prep-scout")
 			await click("enemy/boss_monarch/0")
@@ -545,12 +619,11 @@ func campaign() -> void:
 				if preview.blocked_count and preview.eligible_count:
 					break
 				u._process(C.STEP)
-			await click("tab/0")
-			await click("transfer")
+			await click("lane/0")
 			var t := u.battle.preview_transfer(0,"all")
 			check(t.blocked_count>0 and t.lane_total==t.eligible_count+t.blocked_count,"transfer accounting")
 			await shot("battle-w4-siege")
-			await click("cancel")
+			await click("lane/0")
 		if wave==5:
 			await advance(6)
 			await shot("battle-w5-arrival")
@@ -561,11 +634,11 @@ func campaign() -> void:
 			return
 		var history: Array = u.run.d.history
 		if wave%2:
-			await click("skip")
+			await end_animation()
 		else:
 			u._process(1.9)
 			await frame()
-		check(history.size()==wave and not u.stage.visible and not u.run.commit_battle_result(),"exactly once")
+		check(history.size()==wave and u.stage.visible==(wave<5) and not u.run.commit_battle_result(),"exactly once")
 		if wave==5:
 			break
 		var r: Dictionary = u.run.d.reward
@@ -637,7 +710,7 @@ func campaign() -> void:
 func check_wave(wave: int) -> bool:
 	print("UI W",wave," ",u.phase," tick=",u.view.tick," result=",u.view.result)
 	var ok: bool = u.phase==(Campaign.REWARD if wave<5 else Campaign.CAMPAIGN_WIN)
-	check(ok and u.recycle_time>0 and Store.load_run(slot).snapshot.phase==u.phase,"settled and saved")
+	check(ok and (u.recycle_time>0 or u.finale_left>0) and Store.load_run(slot).snapshot.phase==u.phase,"settled and saved")
 	return ok
 
 
@@ -651,20 +724,30 @@ func loss() -> void:
 	await shot("v06-empty-confirm")
 	await click("regroup")
 	check(u.workshop.page=="forge","regroup at workshop")
-	await click("page/scout")
+	await page("scout")
 	await click("start")
 	await click("force_start")
 	await swipe(true)
+	var critical := -1
 	for i in 1800:
-		if u.phase != Main.BATTLE or u.view.lanes[0].danger.level==2:
+		if u.phase!=Main.BATTLE:
+			break
+		critical = u.view.lanes.find_custom(func(line): return line.danger.level==2)
+		if critical>=0:
 			break
 		u._process(C.STEP*4)
 	await frame()
-	check(u.phase==Main.BATTLE and "danger/0" in u.regions,"upper critical alert")
+	var warning := "danger/%d"%critical
+	check(u.phase==Main.BATTLE and critical>=0 and warning in u.regions,"actual critical lane")
 	await shot("v06-city-critical")
-	await click("danger/0")
+	await click(warning,true)
+	await advance(.3)
+	check(not u.is_in_city() and is_equal_approx(u._camera(),u._limit(false)),"critical defense returns to front")
 	await advance(130)
 	check(u.phase==Campaign.CAMPAIGN_LOSS and not u.recycle_time,"lost without recycling")
+	u._process(.9)
+	await shot("v11-final-loss")
+	await end_animation()
 	await shot("recap-loss")
 	var previous: int = u.run.d.run_seed
 	await click("retry")
@@ -741,7 +824,7 @@ func camera_replay() -> void:
 		check(still.state_hash()==moving.state_hash(),"camera invariant step %d"%tick)
 	check(still.d.result.begins_with("VICTORY") and u.phase==Campaign.REWARD,"identical through settlement")
 	print("UI REPLAY ",screen," matched ticks=",still.d.tick," result=",still.d.result)
-	await click("skip")
+	await end_animation()
 
 
 func city_controls() -> void:
@@ -749,10 +832,10 @@ func city_controls() -> void:
 	u.transition()
 	u.prep.gold = 250
 	u.prep.gate_hp -= 14
-	await click("page/city")
-	await click("upgrade/barrack_0")
-	await click("page/forge")
-	await click("select/s1")
+	await page("city")
+	await upgrade("upgrade/barrack_0")
+	await page("forge")
+	await click("host/s1")
 	await click("select/p2")
 	var p := Forge.preview_fusion(u.prep,"s1","p2")
 	check(u.workshop.interval_text(p)=="5.3 → 6.6s" and is_equal_approx(u.workshop._resolved(u.prep,"s1").interval_sec,5.3),"level two exact periods")
@@ -760,14 +843,14 @@ func city_controls() -> void:
 	await click("cancel")
 	u.prep.cards.c3 = Units.card("c3","archer")
 	u.prep.next_id = 4
-	await click("page/scout")
+	await page("scout")
 	await click("start")
 	await advance(3)
 	var digest := u.battle.state_hash()
-	for pos in [Vector2(500,16),Vector2(80,640),u.regions["command/HOLD"].get_center(),point(1,220)]:
+	for pos in [Vector2(500,16),Vector2(80,640),u.regions["lane/0"].get_center(),point(1,220)]:
 		drag([pos,pos-Vector2(78,0),pos])
 		check(u.hud.lane == -1 and digest==u.battle.state_hash(),"out and back no command")
-	await click("tab/0")
+	await click("lane/0")
 	for key in ["flag","summon/s1"]:
 		await click(key)
 		var pos := point(0,180)
@@ -838,8 +921,8 @@ func city_controls() -> void:
 	await advance(320)
 	check(u.phase==Campaign.REWARD and not u.city.open() and u.prep.barracks[1].card_id=="p2","wave end discards preview")
 	u._process(0.3)
-	check(not u.is_in_city(),"wave end recenters")
-	await click("skip")
+	check(u.is_in_city() and u.stage.visible,"wave end preserves location")
+	await end_animation()
 
 
 func rescue() -> void:
@@ -848,14 +931,14 @@ func rescue() -> void:
 	for wave in [1,2]:
 		await click("start")
 		await advance(130)
-		await click("skip")
+		await end_animation()
 		if wave==1:
 			await click("pick/archer")
 			await click("claim")
 		await click("next")
 		await click("finish")
 	await click("start")
-	await click("tab/1")
+	await click("lane/1")
 	await click("command/HOLD")
 	await click("speed")
 	await advance(15.05)
@@ -903,7 +986,7 @@ func rescue() -> void:
 	check(u.phase==Campaign.REWARD and u.prep.plots[1]=="barrack_2" and u.prep.gold==gold-20+u.prep.income and
 		u.prep.barracks[2].card_id==archer and u.prep.barracks[2].lane==1,"third camp and cash inherited")
 	print("UI RESCUE ",screen," tick=",u.view.tick," gold=",gold," - 20 + ",u.prep.income," = ",u.prep.gold)
-	await click("skip")
+	await end_animation()
 
 
 func recovery() -> void:
@@ -932,7 +1015,8 @@ func recovery() -> void:
 	await click("accept")
 	await click("next")
 	await click("finish")
-	await click("page/city")
+	await page("city")
+	await prep_site("plot_0")
 	await shot("prep-morgue")
 	await click("remain/"+id+"/revive")
 	await click("accept")
@@ -969,7 +1053,7 @@ func _map_step(id: String, step: int) -> void:
 		await click("continue",true)
 		# The saved envelope also carries the two presentation preferences.
 		before.muted = u.sound.muted
-		before.prep_page = "scout"
+		before.prep_page = "city"
 		check(u.phase==Campaign.MAP and u.run.available_next_nodes()==options and u.run.snapshot()==before,
 			"cold map route, assets and receipt")
 	await click("node/"+id,true)
@@ -1005,7 +1089,7 @@ func _map_step(id: String, step: int) -> void:
 		u._process(1.1)
 		await frame()
 	check(u.run.snapshot()==arrived and u.phase==Main.PREP and u.run.d.stage_wave==1 and
-		u.workshop.page=="scout" and not u.migration_left and "start" in u.regions,"skip, cold arrival or timeout")
+		u.workshop.page=="city" and u.is_in_city() and not u.migration_left and "start" in u.regions,"skip, cold arrival or timeout")
 
 
 func chapter() -> void:
@@ -1033,10 +1117,10 @@ func chapter() -> void:
 	check(u.run.restore(preload("res://army/tests/v08_fixture.gd").chapter(1214)), "V0.8 fixed chapter fixture")
 	u.transition()
 	var branch := ["n1b","n2b","n3"] if screen==1280 else ["n1a","n2a","n3"]
-	await click("page/city")
-	await click("plot/0")
+	await page("city")
+	await prep_site("plot/0")
 	await click("build/mine")
-	await click("page/scout")
+	await page("scout")
 	for i in range(1,9):
 		var wave: Dictionary = u.run.d.wave
 		check(wave.wave_index==i and wave.stage_wave==(i-1)%2+1,"chapter wave "+str(i))
@@ -1056,7 +1140,7 @@ func chapter() -> void:
 		check(u.phase==(Campaign.CAMPAIGN_WIN if i==8 else Campaign.REWARD),"chapter result "+str(i))
 		if u.phase==Campaign.CAMPAIGN_LOSS:
 			return
-		await click("skip")
+		await end_animation()
 		if i==8:
 			break
 		var rw: Dictionary = u.run.d.reward
@@ -1072,26 +1156,28 @@ func chapter() -> void:
 		if i%2==0:
 			var step := floori(i/2.0)
 			await _map_step(branch[step-1],step)
-		await click("page/city")
+		await page("city")
 		if i==1:
-			await click("upgrade/barrack_0")
-			await click("page/forge")
-			await click("select/s1")
+			await upgrade("upgrade/barrack_0")
+			await page("forge")
+			await click("host/s1")
 			await click("select/"+card)
 			await click("fuse")
+			await skip_reveal()
+			await page("city")
 			await click("lane/0")
 		elif i<=3:
-			await click("plot/%d"%(i-1))
+			await prep_site("plot/%d"%(i-1))
 			await click("build/barrack")
-			await click("page/forge")
+			await page("city")
 			await click("camp/%d"%i)
 			await click("assign/"+card)
 			if i==2:
 				await click("lane/0")
 				await click("lane/2")
 		else:
-			await click("upgrade/barrack_%d"%((i-3)%4))
-		await click("page/scout")
+			await upgrade("upgrade/barrack_%d"%((i-3)%4))
+		await page("scout")
 	var report: Dictionary = u.run.d.report
 	var expected := ["n0"]+branch
 	check(report.stages_cleared=="4/4" and report.route==expected and report.waves.size()==8,"whole route")
@@ -1237,6 +1323,12 @@ func _v09_archive() -> void:
 			await click("close")
 			total += 1
 	check(total==35,"all entries reached")
+	await click("atlas_tab/relics")
+	await shot("v11-guide-relics")
+	for i in 6:
+		await click("entry/%d"%i)
+		check(u.hub.detail.id==Main.RogueUI.Relics.DEFS.keys()[i],"relic guide")
+		await click("close")
 	await click("close")
 	await click("continue")
 
@@ -1253,12 +1345,12 @@ func _v09_relics() -> void:
 	u.back()
 	await frame()
 	check(u.regions.has("rogue/show") and u.regions.has("start"),"minimize")
-	await click("page/city")
-	await click("plot/1")
+	await page("city")
+	await prep_site("plot/1")
 	await click("close")
-	await click("page/forge")
+	await page("forge")
 	await click("pool/1")
-	await click("page/scout")
+	await page("scout")
 	await click("menu")
 	await click("home")
 	u.free()
@@ -1310,8 +1402,8 @@ func _v09_events() -> void:
 	await click("rogue/part/m8")
 	await click("rogue/page/0")
 	await click("rogue/close")
-	await click("page/forge")
-	await click("select/s1")
+	await page("forge")
+	await click("host/s1")
 	await click("pool/1")
 	await click("select/m3")
 	await click("rogue/show")
@@ -1333,15 +1425,16 @@ func _v09_events() -> void:
 	await click("start")
 	u.battle.d.camp_hp = 0
 	await advance(0.05)
-	await click("skip")
+	await end_animation()
 	check(c.d.history.back().roguelike.mine_iou==-8,"income settled")
 	await shot("v09-reward-iou")
 	c = _event_run("mine_iou")
 	await _show_run(c)
 	await click("rogue/close")
-	await click("page/city")
-	await click("plot/0")
+	await page("city")
+	await prep_site("plot/0")
 	await click("build/morgue")
+	await click("close")
 	await click("rogue/show")
 	check(not u.regions.has("rogue/event/borrow") and u.regions.has("rogue/event/skip"),"revalidate loan after building")
 	await click("rogue/event/skip")
@@ -1375,21 +1468,22 @@ func _v09_prices() -> void:
 	check(u.workshop._resolved(s,"s1").cost==12 and c.preview_opening().advance_ticks==40,"stitcher and drum")
 	check(Main.RogueUI.discounts(u).size()==3,"only live discounts")
 	await shot("v09-prep-discounts")
-	await click("page/city")
+	await page("city")
+	await prep_site("plot_1")
 	await shot("v09-city-discounts")
 	await click("remain/r1_2/revive")
 	await shot("v09-candle-revive")
 	await click("accept")
 	check(s.mana==25 and not s.morgue,"revive cost")
-	await click("upgrade/plot_0")
+	await upgrade("upgrade/plot_0")
 	check(s.gold==46 and Main.RogueUI.used(c.d.roguelike,"blank_deed",false),"14 gold upgrade")
-	await click("page/forge")
-	await click("select/s1")
+	await page("forge")
+	await click("host/s1")
 	await click("remove/web_silk")
 	await shot("v09-needle-detach")
 	await click("detach")
 	check(s.mana==24 and Store.load_run(slot).snapshot.roguelike.prep_used.size()==3 and Main.RogueUI.discounts(u).is_empty(),"three discounts consumed")
-	await click("page/scout")
+	await page("scout")
 	check(c.preview_opening().reason!="","drum status after detaching")
 	await shot("v09-prep-spent")
 
@@ -1421,8 +1515,7 @@ func _v09_battle() -> void:
 	await click("rogue/info/soul_bell")
 	check(not b.paused and "渡魂铃" in u.message and "pause" in u.regions,"passive battle detail")
 	u.message_time = 0
-	await click("tab/0")
-	await click("transfer")
+	await click("lane/0")
 	check("渡魂铃 · 4.0s" in u.hud.transfer_text(b.preview_transfer(0,"all")),"bell eta")
 	await shot("v09-battle-relics")
 	await click("ratio/all")
@@ -1452,6 +1545,7 @@ func _v09_battle() -> void:
 	check(u.phase==Campaign.CAMPAIGN_LOSS and u.profile.d.runs[0].lord_id=="harbinger","lord persisted in record")
 	check("stitcher" in u.profile.d.runs[0].new_lords and "stitcher" in u.run.d.meta_log.profile_receipt.new_lords,
 		"new lord in both receipts")
+	await end_animation()
 	await shot("v09-lord-report")
 	await click("findings")
 	await shot("v09-lord-findings")
@@ -1536,6 +1630,13 @@ func _v10_branch(id: String) -> void:
 		await shot({"n1a":"v10-branch-3wave","n1b":"v10-branch-nest",
 			"n2a":"v10-branch-siege","n2b":"v10-branch-hold"}[id])
 	await click("migrate",true)
+	var manifest := Main.MapUI.manifest(u.prep)
+	check(manifest.size()==original.city.buildings.size(),"each travelling building")
+	for entry in manifest:
+		var b: Dictionary = original.city.buildings[entry.id]
+		check(entry.kind==b.kind and entry.level==b.level,"same grade "+entry.id)
+	u._process(.48)
+	await shot("v11-migration-"+id)
 	await click("skip_migration")
 	check(u.run.d.current_node==id and u.phase==Main.PREP,"arrived "+id)
 
@@ -1554,11 +1655,13 @@ func _v10_offer(blood: bool) -> void:
 			check(not offer.has("event_id") and "start" not in u.regions,"enemy modal isolation")
 			await shot("v10-enemy-nest" if blood else "v10-enemy-choice")
 			await click("rogue/close")
-			await click("page/city")
+			await page("city")
 			check(u.run.extra_choice()==offer,"browse with unchanged dossiers")
 			await click("rogue/show",true)
 			var selected: Dictionary = offer.options[0 if blood else 1]
 			await click("rogue/enemy/"+selected.option_id,true)
+			u._process(.3)
+			await frame()
 			var saved := Campaign.new()
 			check(saved.restore(Store.load_run(slot).snapshot) and saved.d.wave==selected.wave,"locked plan persisted")
 			check(u.run.d.wave==selected.wave and u.workshop.page=="scout" and "rogue/show" not in u.regions,
@@ -1589,8 +1692,8 @@ func _v10_furnace() -> void:
 			await advance(1)
 			check(u.view.tick==5 and u.is_in_city(),"quarter speed inspector")
 		else:
-			await click("page/city")
-			await click("plot/2")
+			await page("city")
+			await prep_site("plot/2")
 		var tag := "v10-battle-furnace" if combat else "v10-city-furnace"
 		var prefix := "city/" if combat else ""
 		await shot(tag)
@@ -1626,14 +1729,14 @@ func _v10_prepare(n: int,card_id: String) -> void:
 				check(u.run.confirm_fusion(s.barracks[i].card_id,card_id).ok,"chapter graft")
 				break
 	if n in [5,6,7]:
-		await click("page/city")
+		await page("city")
 		if n==5:
-			await click("plot/2")
+			await prep_site("plot/2")
 			await click("build/furnace")
 		else:
-			await click("upgrade/plot_2")
+			await upgrade("upgrade/plot_2")
 		check(s.furnace_mana==n-4,"chapter furnace level")
-		await click("page/scout")
+		await page("scout")
 	elif n>2:
 		City.confirm_upgrade(s,"barrack_%d"%((n-3)%4))
 	u.refresh()
@@ -1677,6 +1780,7 @@ func _v10_prize(n: int,blood: bool) -> String:
 # hold timer and enrage are sampled with the real UI accumulator.
 func _v10_fight(n: int,blood: bool) -> void:
 	var wave: Dictionary = u.run.d.wave
+	await page("scout")
 	var suffix := "-trial" if n==10 and blood else ""
 	if wave.boss_name:
 		var enemy: String = "enemy/%s/%d"%[wave.boss_kind,wave.boss_lane]
@@ -1746,8 +1850,17 @@ func _v10_fight(n: int,blood: bool) -> void:
 		u.refresh()
 		check(u.run.commit_battle_result(),"settle fast-forward")
 		u.transition()
-	if u.recycle_time>0:
-		await click("skip")
+	if u.recycle_time>0 or u.finale_left>0:
+		if n==10:
+			await shot("v11-final-victory")
+		elif n==5 and not blood:
+			check(u.first_boss==wave.boss_kind,"first boss highlight")
+			await shot("v11-first-boss")
+		await end_animation()
+	if n<10:
+		check(u.stage.visible and u.bound_battle==b,"draft retains resolved battlefield")
+		if n==1:
+			await shot("v11-draft")
 	print("V10 UI ",screen," ",wave.difficulty," ",wave.stage_wave_key," ",b.d.result," tick=",b.d.tick)
 
 
@@ -1778,12 +1891,12 @@ func _v10_route(blood: bool) -> void:
 	var fixed := 1214 if blood else 1184898622
 	check(u.run.start(fixed,u.run.d.starter_id,"fog_valley",u.run.d.lord_id,null,diff),"fix seed")
 	u.transition()
-	await click("page/city")
-	await click("plot/0")
+	await page("city")
+	await prep_site("plot/0")
 	check("build/furnace" not in u.regions,"blueprint locked on restart")
 	await shot("v10-city-locked-trial" if blood else "v10-city-locked")
 	await click("close")
-	await click("page/scout")
+	await page("scout")
 	for n in range(1,11):
 		check(u.run.d.wave_index==n and not u.sync_pending,"numbered wave")
 		await _v10_fight(n,blood)
@@ -1893,3 +2006,143 @@ func protect_saves() -> void:
 	check(u.archive_error!="" and not u.regions.has("continue") and FileAccess.get_file_as_bytes(path)==bad,
 		"unrecoverable archive protected")
 	check(Store.load_run(slot).snapshot.run_id==id,"no unintended replacement")
+
+
+func end_animation() -> void:
+	await frame()
+	if u.finale_left>0:
+		var id: String = u.run.d.run_id
+		check(u.regions.size()==1 and "skip_finale" in u.regions,"exclusive finale")
+		await tap(Vector2(screen*.5+140,671),true)
+		check(u.run.d.run_id==id and "retry" in u.regions and not u.in_hub,"final tap consumed")
+	else:
+		await click("skip")
+
+
+func skip_reveal() -> void:
+	if u.reveal_left>0:
+		var before := u.run.snapshot()
+		await tap(Vector2(screen*.5+80,663),true)
+		check(u.reveal_left==0 and before==u.run.snapshot(),"reveal cannot confirm again")
+
+
+func page(id: String) -> void:
+	await frame()
+	if u.workshop.city.modal:
+		await click("close")
+	if u.workshop.page=="forge" and id!="forge":
+		await click("page/city")
+		u._process(.25)
+		await frame()
+	if u.workshop.page!=id:
+		await click("page/"+id,true)
+		u._process(.25)
+		await frame()
+	check(u.workshop.page==id,"page "+id)
+
+
+func prep_site(id: String) -> void:
+	await page("city")
+	var p := city_point(id)
+	check(u.hit(p)=="ground","real prep footprint "+id)
+	await tap(p,true)
+	check(u.workshop.city.modal==("build" if id.begins_with("plot/") else "site"),"prep site "+id)
+
+
+func upgrade(action: String) -> void:
+	await prep_site(action.get_slice("/",1))
+	await click(action)
+
+
+# Projection, zoom and formation can all move the roads or a unit under a
+# fixed pixel. A cancel must test genuinely empty ground on either stage.
+func blank_ground() -> Vector2:
+	for y in range(118,502,23):
+		for x in range(355,screen-244,32):
+			var at := Vector2(x,y)
+			if u.hit(at)=="ground" and u.world_x(at)>=C.DROP_MIN and u.pick(at)<0 and not u.unit_at(at) and not u.pick_city_slot(at):
+				return at
+	check(false,"available blank ground")
+	return Vector2.ZERO
+
+
+func inspect_gestures() -> void:
+	var digest := u.battle.state_hash()
+	var p := Vector2(screen*.5,165)
+	var wheel := InputEventMouseButton.new()
+	wheel.position = p
+	wheel.pressed = true
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	root.push_input(wheel,true)
+	await frame()
+	check(u.zoom_level()>1 and "zoom_reset" in u.regions,"wheel zoom")
+	await click("zoom_reset")
+	check(is_equal_approx(u.zoom_level(),1),"reset control")
+	for down in [true,false]:
+		for i in 2:
+			var finger := InputEventScreenTouch.new()
+			finger.index = i
+			finger.position = p+Vector2(160*i,0)
+			finger.pressed = down
+			root.push_input(finger,true)
+		if down:
+			var move := InputEventScreenDrag.new()
+			move.index = 1
+			move.position = p+Vector2(220,0)
+			root.push_input(move,true)
+	await frame()
+	check(u.zoom_level()>1 and not u.pinching and u.finger==-1,"two-finger zoom and release")
+	drag([p,p+Vector2(35,26)])
+	p = blank_ground()
+	await tap(p,true)
+	await tap(p,true)
+	check(is_equal_approx(u.zoom_level(),1),"double tap reset")
+	await click("pause")
+	await click("health")
+	await click("shake")
+	check(u.hp_mode=="always" and not u.shaking,"pause preferences")
+	await shot("v11-pause")
+	await click("health")
+	await click("health")
+	await click("shake")
+	await click("observe")
+	var found := false
+	for y in range(152,554,12):
+		for x in range(120,screen-130,12):
+			var at := Vector2(x,y)
+			if u.hit(at)=="ground" and u.unit_at(at):
+				await tap(at,true)
+				found = true
+				break
+		if found:
+			break
+	check(found and not u.hud.inspected.is_empty() and "inspect_panel" in u.regions,"unit in paused field")
+	await shot("v11-inspected")
+	await tap(blank_ground(),true)
+	check(not u.hud.inspected,"blank clears inspector")
+	await click("resume")
+	check(u.battle.state_hash()==digest,"camera and settings leave battle untouched")
+
+
+func timeout_loss() -> void:
+	var c := Campaign.new(1214)
+	for i in 3:
+		_breach(c)
+	await _show_run(c)
+	await click("start")
+	check(u.view.wave.wave_type=="timed_siege","real siege clock")
+	var hp: int = u.view.city.gate_hp
+	u.battle.d.tick = u.battle.d.wave.time_limit_ticks-1
+	await advance(C.STEP)
+	check(u.phase==Campaign.CAMPAIGN_LOSS and u.prep.gate_hp==hp and hp>0 and
+		u.run.d.history.back().result==B.DEFEAT_TIMEOUT,"timeout preserves the gate")
+	await shot("v11-final-timeout")
+	var id: String = u.run.d.run_id
+	var retry := Vector2(screen*.5+140,671)
+	touch_event(retry,true)
+	u._process(Main.LOSS_SECONDS+.05)
+	await frame()
+	touch_event(retry,false)
+	await frame()
+	check(u.run.d.run_id==id and u.phase==Campaign.CAMPAIGN_LOSS and "retry" in u.regions,"held tap cannot restart after auto finish")
+	await shot("v11-recap-timeout")
