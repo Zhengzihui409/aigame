@@ -6,6 +6,7 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
+| 本机 `build/nightwatch-motion/`、`build/Nightwatch-Motion-Play.zip`、`build/Nightwatch-Motion-Source.zip` | 沿用上一轮 ChatGPT 图片 4 张及 Flow Nano Banana 3 原画 6 张，按身体局部与场景层调用。骨骼、程序绘制、月灯图标、分帧图集和录制由项目制作 | 沿用原图的内部评审范围，正式采用前复核。中文字体子集保留 [OFL](../game/art/type/OFL.txt) | `release/sources.csv` 列出图源，视频为 Godot 画面，使用 FFmpeg 编码，无音频 | [战线试镜](motion-study.md)，未装入 V0.10 |
 | 本机 `build/nightwatch-frontline/` 与 `build/Nightwatch-Frontline-Study.zip` | 复用前两轮的 `panB.jpg`、`balanced.png`、`wings.png`、`foes.jpg` 和 `bossgrid.jpg`，详见同目录 `sources.csv` | 沿用原图的内部评审范围，字体附[完整 OFL](../game/art/type/OFL.txt) | 原图内嵌于 `plates.js`，浏览器按画格显示，另存两张对照截图 | [动态战线静态构图](art-studio.md)，未进入游戏 |
 | 本机 `build/nightwatch-character-study/` 与 `build/Nightwatch-Character-Study.zip` | Orca 内置浏览器的 ChatGPT 图片功能生成 3 张九宫格与 2 张双路战场。复用上一轮 Flow 的兵种、蝠翼和全景原图，另存本轮 4 张浏览器截图 | 仅供内部评审，发行前核对生成服务和参考素材授权。项目字体附[完整 OFL](../game/art/type/OFL.txt) | 图片来源及生成关系见包内 `sources.csv`，文字起稿和微调提示词见 `prompts.txt` | [兵种比例对照](art-studio.md)，不进入游戏发行包 |
 | 本机 `build/nightwatch-art-studio/` 和 `build/Nightwatch-Art-Studio.zip` | Google Flow · Nano Banana 3。新增 2 张全景、17 张方格原画、3 张领主、5 张首领与 1 张工坊室内图，复用主城与远征 21 张。7 张游戏截图来自本作，18 张浏览器截图见 `evidence/` | 仅内部评审，正式采用前复查服务条款与参考图权利。字体附[完整 OFL](../game/art/type/OFL.txt) | 37 种示意搭配使用项目自绘 SVG 挂件，见 `combinations.csv`。原图及来源见 `sources.csv`，本轮提示词见 `prompts.txt` | [军团美术评审](art-studio.md)。不进入游戏发行包，未提交大图 |
