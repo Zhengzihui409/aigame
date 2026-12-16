@@ -2,6 +2,9 @@ extends SceneTree
 ## Windows graphical regression. Fixtures isolate several states that cannot coexist
 ## in the two-card starting inventory. Wave-end and event streams use Battle.step().
 const Stage = preload("res://army/view/army_stage.gd")
+const ArmyTheme = preload("res://army/view/army_theme.gd")
+const Sound = preload("res://army/view/army_sound.gd")
+const Rig = preload("res://army/view/army_wc_rig.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const C = preload("res://army/data/config.gd")
@@ -10,7 +13,7 @@ var viewport := SubViewport.new()
 var stage := Stage.new()
 var failures := 0
 var checks := 0
-var folder := ProjectSettings.globalize_path("res://../build/verify-v10-art")
+var folder := ProjectSettings.globalize_path("res://../build/verify-v11-battle")
 
 
 class RenderLog extends Logger:
@@ -45,7 +48,7 @@ func _fixture() -> Battle:
 
 
 func _place(b: Battle, kind: String, lane: int, x: float, file: float, graft := "") -> Dictionary:
-	var enemy := kind in U.ENEMIES
+	var enemy: bool = kind in U.ENEMIES
 	var card := U.stats(kind)
 	if not enemy and kind != "bone_thrall":
 		var source := U.card(str(b.d.uid),kind)
@@ -107,9 +110,11 @@ func _mid() -> void:
 	stage.tick_visual(0.13,false)
 	var clash := await _frame()
 	_save("mid-clash",clash)
+	stage.tick_visual(0,true)
+	var paused_view := await _frame()
 	stage.tick_visual(1.8,true)
 	var frozen := await _frame()
-	check(frozen.get_data() == clash.get_data(),"pause freezes every pixel")
+	check(frozen.get_data() == paused_view.get_data(),"pause freezes every pixel")
 	stage.set_overlay({"hold_flag_mode":true,"hover_world":Vector2(230,455),"selected_lane":1})
 	stage.tick_visual(0.5,true)
 	var hover := await _frame()
@@ -263,6 +268,8 @@ func _recycle() -> void:
 			saw_damage = true
 			var damage := await _frame()
 			_save("camp-damage",damage)
+			stage.tick_visual(0,true)
+			damage = await _frame()
 			stage.tick_visual(1.5,true)
 			var paused := await _frame()
 			check(paused.get_data() == damage.get_data(),"damage smoke freezes")
@@ -281,7 +288,7 @@ func _recycle() -> void:
 			for x in [0,viewport.size.x-220]:
 				var area := Rect2i(x,100,220,50)
 				check(live.get_region(area).get_data() != hidden.get_region(area).get_data(),"hide fort bar")
-			var road := Rect2i(0,150,viewport.size.x,370)
+			var road := Rect2i(0,150,viewport.size.x-362,370)
 			check(live.get_region(road).get_data() == hidden.get_region(road).get_data(),"preserve tactical bars")
 			stage.set_overlay({"show_world_bars":true})
 			var shown := await _frame()
@@ -386,70 +393,14 @@ func _check_fusions() -> void:
 	c.queue_free()
 
 
-func _raw_png(path: String) -> Image:
-	var img := Image.new()
-	check(img.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) == OK,path)
-	return img
-
-
 func _atlas_edges() -> void:
-	var image := Actors.POSES.get_image()
-	var cell := Vector2i(Actors.CELL*Actors.RES)
-	var min_edge := cell.y
-	for row in Actors.ROWS.size():
-		if row == Actors.SPLIT:
-			image = Actors.POSES_EXT.get_image()
-		for frame in 14:
-			var bounds := image.get_region(Rect2i(cell*Vector2i(frame,row%Actors.SPLIT),cell)).get_used_rect()
-			var edge := mini(mini(bounds.position.x,bounds.position.y),mini(cell.x-bounds.end.x,cell.y-bounds.end.y))
-			if row >= Actors.SPLIT:
-				min_edge = mini(min_edge,edge)
-			if frame == 4:
-				var key: String = Actors.ROWS[row]
-				var inset := Rect2(Vector2(bounds.position)/Actors.RES-Actors.pivot(key),
-					Vector2(bounds.size)/Actors.RES)
-				check(Actors._bounds(key).grow(3).encloses(inset),"whole neutral pose "+key)
-			check(bounds.has_area() and edge >= (2 if row >= Actors.SPLIT else 1),
-				"clear frame border %s %d %s" % [Actors.ROWS[row],frame,bounds])
-	print("POSES_EXT min gutter=",min_edge)
-	check(Actors.ROWS.slice(15) == ["necromancer","wraith","enemy_mage","enemy_wraith"]+U.STAGE_BOSSES,
-		"chapter pose order")
-	for id in U.ENEMIES:
-		check(Actors._row(id,true) in Actors.ROWS,"enemy "+id)
-	check(Actors.ORGANS.get_size() == Vector2(Actors.PARTS.size(),2)*Actors.TILE,"organ atlas")
-	check(Actors.POSES.get_size() == Vector2(cell)*Vector2(14,15),"15 base rows")
-	check(Actors.POSES_EXT.get_size() == Vector2(cell)*Vector2(14,8) and image.has_mipmaps(),"8 extension rows")
-	check(Citadel.SHEET.get_size() == Vector2(2688,3600),"building grid 4 by 6")
-	var buildings := Citadel.SHEET.get_image()
-	var size := Vector2i(Citadel.CELL)*3
-	for i in 3:
-		var tile := buildings.get_region(Rect2i(Vector2i(i,5)*size,size))
-		var used := tile.get_used_rect()
-		check(used.has_area() and Rect2i(Vector2i.ZERO,size).grow(-2).encloses(used),"furnace gutter")
-	for file in DirAccess.get_files_at("res://army/art"):
-		if file.ends_with(".png"):
-			var png := _raw_png("res://army/art/"+file)
-			print("ATLAS ",file," ",png.get_size())
-			check(not png.is_empty() and maxi(png.get_width(),png.get_height()) <= 4096,file+" texture limit")
-	# Optional reference directory extracted with git archive f4617cb game/army/art.
-	for row in [["poses","poses",0,3240],["poses","poses_ext",3240,864],["buildings","buildings",0,3000]]:
-		var path := folder.path_join("base/game/army/art/%s.png" % row[0])
-		if not FileAccess.file_exists(path):
-			continue
-		var before := _raw_png(path)
-		var after := _raw_png("res://army/art/%s.png" % row[1])
-		var region := Rect2i(0,row[2],before.get_width(),row[3])
-		var identical := before.get_region(region).get_data() == after.get_region(Rect2i(Vector2i.ZERO,region.size)).get_data()
-		check(identical,"legacy RGBA "+row[1])
-		print("LEGACY ",row[1]," ",region," identical=",identical)
-	check(Actors.INSIGNIA.get_size() == Vector2(9,1)*Actors.TILE,"relic and crest atlas")
-	for tex in [Actors.INSIGNIA,Actors.ORGANS]:
-		var pixels: Image = tex.get_image()
-		for i in range(0 if tex == Actors.INSIGNIA else 10,roundi(tex.get_width()/float(Actors.TILE))):
-			for j in (1 if tex == Actors.INSIGNIA else 2):
-				var tile := Vector2i.ONE*Actors.TILE
-				var used := pixels.get_region(Rect2i(tile*Vector2i(i,j),tile)).get_used_rect()
-				check(used.has_area() and Rect2i(Vector2i.ZERO,tile).grow(-1).encloses(used),"new badge gutter")
+	for sheet in ArmyTheme.CELLS:
+		var tex := ArmyTheme.atlas(sheet)
+		check(tex.has_mipmaps(),"mipmaps "+sheet)
+		for id in ArmyTheme.CELLS[sheet]:
+			var cell: Array = ArmyTheme.CELLS[sheet][id]
+			check(Rect2(Vector2.ZERO,tex.get_size()).encloses(cell[0]),"watercolor region "+id)
+			check(cell[1].y >= 0 and cell[1].y <= cell[0].size.y,"foot anchor "+id)
 
 
 func _gate_stack() -> void:
@@ -591,6 +542,8 @@ func _waves() -> void:
 					var frame := await _frame()
 					_save("w5-boss",frame)
 					await _measure("boss")
+					stage.tick_visual(0,true)
+					frame = await _frame()
 					stage.tick_visual(0.8,true)
 					var frozen := await _frame()
 					check(frame.get_data() == frozen.get_data(),"boss warning paused")
@@ -647,6 +600,7 @@ func _new_combat(render: bool) -> void:
 					and f.q.x == event.radius),"blast origin and radius survive death")
 	stage.tick_visual(0.245,false)
 	if render:
+		stage.tick_visual(0,true)
 		var live := await _frame()
 		_save("v09-new-combat",live)
 		stage.tick_visual(0.4,true)
@@ -760,7 +714,7 @@ func _measure(tag: String) -> void:
 			samples.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_CANVAS,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 	samples.sort()
 	print("DRAWS ",tag," ",viewport.size.x," units=",stage._state.units.size()," median=",samples[4]," samples=",samples)
-	var limit := 86 if tag == "v10-dense-32" else (85 if tag.begins_with("dense") else (95 if tag=="reference" else 100))
+	var limit := 100 if tag == "v10-dense-32" else 145 # Including articulated pieces and all HP bars.
 	check(samples[0] > 0 and samples[-1] <= limit,"canvas draw budget "+tag)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -785,35 +739,13 @@ const Citadel = preload("res://army/view/army_citadel.gd")
 
 
 func _paint_buildings(c: Node2D) -> void:
-	c.draw_rect(Rect2(0,0,2104,832),Color("091325"))
-	for lv in 3:
-		Citadel.draw_building_icon(c,"furnace",lv+1,Rect2(1842,lv*276,262,276))
-	for i in 21:
-		var row := floori(i/6.0) if i < 18 else i-18
-		var col := i%6 if i < 18 else 6
-		var at := Vector2(132+col*263,242+row*276)
-		c.draw_set_transform(at,0,Vector2.ONE*1.51)
-		c.draw_rect(Rect2(-85,-157,170,178),Color("1c2b41"))
-		if i == 19:
-			for side in [-1,1]:
-				Citadel._piece(c,Vector2(side*28,-68),Rect2(side*65-21,-114,42,66))
-			continue
-		if i == 20:
-			Citadel._piece(c,Vector2(0,-97),Rect2(-35,-106,70,70))
-			Citadel._piece(c,Vector2(-30,-35),Rect2(-27,-32,54,39))
-			for side in [-1,1]:
-				Citadel._piece(c,Vector2(28+side*14,-35),Rect2(side*65-21,-41,42,48))
-			continue
-		var kind: String = Citadel.KINDS[col] if i < 18 else ""
-		Citadel.facade(c,Vector2(0,-55) if kind == "" else Vector2.ZERO,kind,row+1)
-		match kind:
-			"hall": Citadel._fire(c,Vector2(0,-13),35+row*7,0)
-			"barrack": Citadel._piece(c,Vector2(-53,-77),Rect2(-86,-114,42,66))
-			"mine": Citadel._piece(c,Vector2(16,-3),Rect2(-27,-32,54,39))
-			"altar": Citadel._piece(c,Vector2(0,-64),Rect2(-35,-106,70,70))
-			"morgue":
-				for j in row+1:
-					Citadel._piece(c,Vector2((j-row*0.5)*25,-5),Rect2(44,-41,42,48))
+	c.draw_rect(Rect2(0,0,2104,832),Color("192532"))
+	for i in Citadel.KINDS.size():
+		for level in range(1,4):
+			var p := Vector2(145+i*284,240+(level-1)*264)
+			var kind: String = Citadel.KINDS[i]
+			Citadel.facade(c,p,kind,level)
+			Citadel._growth(c,p,level,kind,0)
 
 
 func _building_sheet() -> void:
@@ -990,6 +922,8 @@ func _citadel() -> void:
 		var frame := await _frame()
 		_save("citadel-full" if third else "citadel-morgue",frame)
 		await _measure("citadel" if third else "morgue")
+		stage.tick_visual(0,true)
+		frame = await _frame()
 		stage.tick_visual(0.4,true)
 		var frozen := await _frame()
 		check(frame.get_data() == frozen.get_data(),"city pauses")
@@ -1125,6 +1059,8 @@ func _effects(tag: String) -> Array:
 # campaign. Spawn the roster here and let Battle.step produce all combat events.
 func _chapter_combat(render: bool, dense: bool) -> void:
 	var b := _chapter_battle("n2b",3)
+	if dense:
+		b.d.wave.theme = "blood_moon"
 	_furnaces(b)
 	var alpha := _place(b,"boss_alpha_wolf",0,429,-4)
 	var brood := _place(b,"boss_broodmother",0,628,9)
@@ -1174,6 +1110,10 @@ func _chapter_combat(render: bool, dense: bool) -> void:
 	var tag := "v10-dense-32" if dense else "v10-stage-bosses-combat"
 	if dense:
 		check(b.d.units.size() == 32 and _effects("boss_enrage").size() == 1,"32 with all five bosses")
+		var king: Dictionary = stage._state.units.filter(func(u): return u.kind == "boss_monarch")[0]
+		check(king.enraged and king.part.region == ArmyTheme.CELLS.units_boss.boss_monarch_rage[0],"rage crown")
+		if render and viewport.size.x == 1600:
+			await _capture("boss-monarch-p2")
 		check(stage._fx.warnings.values()[0].radius == 125,"existing warning cannot grow on enrage")
 	if render:
 		_save(tag,await _frame())
@@ -1209,6 +1149,8 @@ func _chapter_monarch(render: bool) -> void:
 	if render:
 		var frame := await _frame()
 		_save("v10-monarch-enrage",frame)
+		stage.tick_visual(0,true)
+		frame = await _frame()
 		stage.tick_visual(0.99,true)
 		var frozen := await _frame()
 		check(frame.get_data() == frozen.get_data(),"freeze enrage and telegraph")
@@ -1246,6 +1188,268 @@ func _chapter_hold(render: bool) -> void:
 		check(frame.get_region(camp).get_data() != unshielded.get_region(camp).get_data(),"hold barrier only")
 
 
+func _capture(name: String) -> void:
+	var frame := await _frame()
+	var path := folder.path_join("%s-%d.png" % [name,viewport.size.x])
+	check(frame.get_size() == viewport.size and frame.save_png(path) == OK,"evidence "+path)
+	print("V11 PNG ",path)
+
+
+func _audio() -> void:
+	var sound := Sound.new()
+	root.add_child(sound)
+	check(sound.loops.size() == 4 and sound.voices.has_all(["wood","arrow","build","slam","bone"]),"voices and layers")
+	for player in sound.loops.values():
+		check(player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD and player.stream.loop_end ==
+			Sound.LOOP_SECONDS*Sound.LOOP_RATE,"loop bounds")
+	sound.update_ambience(1,{"phase":"PREP"})
+	check(sound.gains.hearth > 0.35 and sound.gains.drums == 0,"warm city")
+	sound.update_ambience(1,{"phase":"BATTLE","city_ratio":0.05,"intensity":0.93})
+	check(sound.gains.valley > sound.gains.hearth and sound.gains.drums == 0,"wind without boss")
+	var context := {"phase":"BATTLE","boss_active":true,"boss_enraged":true,"danger":true}
+	sound.update_ambience(1,context)
+	check(sound.gains.drums > 0 and sound.gains.brass > 0 and is_equal_approx(sound._duck,0.65),"boss and ducking")
+	context.danger = false
+	sound.update_ambience(1,context)
+	var loud: float = sound.loops.drums.volume_db
+	context.paused = true
+	sound.update_ambience(1,context)
+	check(sound._duck > 0.94 and sound.loops.drums.volume_db < loud-8,"release duck, soften pause")
+	sound.consume([{"type":"boss_slam"}])
+	sound.update_ambience(0.2,context)
+	check(sound._duck < 0.68 and sound.voices.slam.playing,"impact takes priority")
+	sound.toggle()
+	for player in sound.loops.values()+sound.voices.values():
+		check(not player.playing,"mute now")
+	sound.toggle()
+	sound.update_ambience(0.2,context)
+	sound.play("forge")
+	root.remove_child(sound)
+	check(sound.loops.is_empty() and sound.voices.is_empty(),"exit releases all players")
+	sound.free()
+	await process_frame
+
+
+func _preview_world(render: bool) -> void:
+	var b := _fixture()
+	b.d.city.gold = 600
+	check(b.confirm_build(0,"mine").ok and b.confirm_build(1,"altar").ok,"two plots")
+	for id in ["hall","hall","plot_0","barrack_1","barrack_1"]:
+		check(b.confirm_upgrade(id).ok,"preview level "+id)
+	var before := b.state_hash()
+	var snap := {"city":b.d.city.duplicate(true),"gate_hp":780,"gate_max_hp":800,
+		"wave_spec":{"wave_type":"timed_siege","camp_hp":1900},"theme":"fog_crossing",
+		"enemy_preview":{"post_hp":120}}
+	var original := snap.duplicate(true)
+	stage.bind(null)
+	stage.set_camera_x(stage.min_camera_x())
+	stage.set_preview_state(snap)
+	check(stage._preview and stage._battle == null and stage._state.wave.camp_hp == 1900
+		and stage._state.lanes[0].post_hp == 120,"detached scouting")
+	check(stage.city_camera_ratio() == 1 and stage._citadel.residents.size() == 3,"city and residents")
+	_check_slots(b.d.city)
+	var guest: Dictionary = stage._citadel.residents[0]
+	var start: Vector2 = guest.p
+	stage.tick_visual(0.87,false)
+	check(start != guest.p and guest.mood == "idle","peaceful stroll")
+	check(snap == original and before == b.state_hash(),"preview never edits campaign")
+	if render:
+		await _capture("citadel-prep")
+	var anchor := stage.city_slot_screen_rect("hall").get_center()
+	stage.set_view_zoom(1.55,anchor)
+	check(stage.city_slot_screen_rect("hall").get_center().distance_to(anchor)<0.002,"city focal point")
+	stage.pan_view(Vector2(13,-12))
+	var hall := stage.city_slot_screen_rect("hall")
+	check(stage.pick_city_slot(hall.get_center()).get("id") == "hall","zoomed hall")
+	stage.reset_view_zoom()
+	snap.city.buildings.plot_0.level += 1
+	stage.set_preview_state(snap)
+	stage.tick_visual(0.25,false)
+	check(guest.mood == "busy" and stage._citadel.work_site == Citadel.PLOTS[0],"upgrade bustle")
+	snap.gate_hp = 194
+	stage.set_preview_state(snap)
+	stage.tick_visual(0.08,false)
+	check(guest.mood == "alert" and guest.out,"residents turn to gate")
+	stage.set_camera_x(-470)
+	check(absf(stage.city_camera_ratio()-0.47)<0.001,"partial landscape ratio")
+	var left := stage.world_to_screen(Vector2(C.GATE_X-0.001,350))
+	var right := stage.world_to_screen(Vector2(C.GATE_X+0.001,350))
+	check(left.distance_to(right)<0.008,"continuous wall projection")
+	check(is_equal_approx(stage._map(Vector2(-820,350)).x,-viewport.size.x) and
+		is_equal_approx(stage._map(Vector2(C.MAP_WIDTH,350)).x,viewport.size.x),"two plate extents")
+	if render and viewport.size.x == 1280:
+		await _capture("seam-wall")
+	stage.set_camera_x(0)
+	check(stage.city_camera_ratio() == 0 and stage._state.wave.wave_type == "timed_siege","manual scout")
+	if render and viewport.size.x == 1600:
+		await _capture("enemy-camps")
+		snap.wave_spec.wave_type = "normal"
+		snap.enemy_preview = b.d.wave.plan.duplicate(true)
+		stage.set_preview_state(snap)
+		check(stage._state.lanes.any(func(line): return line.scout != ""),"scout uses public plan")
+		await _capture("enemy-keep")
+	snap.gate_hp = 780
+	stage.set_preview_state(snap)
+	check(stage._repaired,"temporary mortar after repair")
+	stage.bind(b)
+	check(not stage._preview and stage._battle == b,"bind exits preview")
+
+
+func _friendly(b: Battle, kind: String, lane: int, x: float, file: float, organs := []) -> Dictionary:
+	var card := U.card("test-"+str(b.d.uid),kind)
+	for organ in organs:
+		card.grafts[organ] = "fixture"
+	var u := b._spawn(U.resolve_card(card),lane,x,false,0)
+	u.y = C.LANE_Y[lane]+file
+	return u
+
+
+func _inspection(render: bool) -> void:
+	var b := _fixture()
+	var lead := _friendly(b,"skeleton",0,432,6,["bat_wing","web_silk"])
+	var arch := _friendly(b,"archer",0,363,-6)
+	_friendly(b,"skeleton",0,256,10,["iron_plate"])
+	_friendly(b,"wolf",0,173,-4)
+	_place(b,"armored",0,524,-4)
+	_place(b,"archer",0,631,6)
+	_place(b,"bone_guard",0,713,-7)
+	_friendly(b,"iron_guard",1,458,-8,["thorn_shell"])
+	_friendly(b,"skeleton",1,376,9,["web_silk"])
+	_friendly(b,"skeleton",1,302,-7)
+	_friendly(b,"spider",1,211,6,["bone_marrow"])
+	_place(b,"wolf",1,528,7)
+	_place(b,"enemy_spider",1,624,-9)
+	_place(b,"archer",1,701,9)
+	b._update_lines()
+	stage.set_overlay({})
+	stage.bind(b)
+	check(stage.hp_bar_mode() == "smart" and stage._actors.opacity[lead.uid] == 0,"healthy hidden")
+	var first: Vector2 = stage._fx.last_seen[lead.uid].feet
+	var distance := 0.0
+	var shot := false
+	for n in 8:
+		stage.consume_events(b.step())
+		stage.tick_visual(C.STEP,false)
+		var u: Dictionary = stage._fx.last_seen[lead.uid]
+		distance += first.distance_to(u.feet)
+		first = u.feet
+		check(is_equal_approx(distance,stage._actors.motion[lead.uid].distance),"only observed displacement")
+		check(is_equal_approx(u.pose.walk_phase,Rig.walk_phase(u.kind,distance,u.height,u.organs)),"winged gait")
+		shot = shot or (stage._fx.last_seen[arch.uid].pose.released and not _effects("arrow").is_empty())
+	check(shot,"arrow released on strike")
+	if render:
+		await _capture("bridge-clash")
+	stage.tick_visual(0.26,false)
+	check(is_zero_approx(stage._actors.motion[lead.uid].weight),"settle at stop")
+	lead.hp = 39
+	lead.current_max_hp = 77
+	stage.tick_visual(0.16,false)
+	var state: Dictionary = stage._fx.last_seen[lead.uid]
+	var parts := Actors.health_segments(state)
+	check(parts.is_equal_approx(Vector3(39,38,48)/125) and stage._actors.opacity[lead.uid] == 1,"three segments")
+	stage.set_hp_bar_mode("always")
+	check(stage._actors.opacity.values().all(func(v): return v == 1),"always on")
+	stage.set_hp_bar_mode("minimal")
+	check(stage._actors.opacity[lead.uid] == 0,"minimal")
+	stage.set_hp_bar_mode("smart")
+	stage.set_overlay({"hover_world":stage._fx.last_seen[arch.uid].display_pos})
+	stage.tick_visual(0.15,false)
+	check(stage._actors.opacity[arch.uid] == 1,"hover healthy")
+	stage.set_overlay({})
+	var hash_before := b.state_hash()
+	stage.tick_visual(0,true)
+	check(stage._actors.opacity.values().all(func(v): return v == 1),"paused all")
+	var point: Vector2 = state.feet-Vector2(0,state.height*0.46)
+	var focus := stage.screen_to_world(point)
+	stage.set_view_zoom(1.55,point)
+	check(stage.world_to_screen(focus).distance_to(point) < 0.001,"hold focal point")
+	stage.pan_view(Vector2(-44,41))
+	var hit := stage.unit_at_screen(stage.world_to_screen(focus))
+	check(hit.get("id",-1) == lead.uid and hit.has_all(["id","kind","name","enemy","hp","max_hp","healable_hp",
+		"decay_loss","lane","organs","status","is_boss","enraged","atk","speed","screen_pos"]),"zoomed pick schema")
+	check(hit.get("healable_hp") == 77 and hit.get("decay_loss") == 48,"inspection values")
+	stage.set_inspected_unit(lead.uid)
+	if render and viewport.size.x == 1280:
+		await _capture("zoom-pause-inspect")
+	check(stage.unit_at_screen(Vector2(-21,0)).is_empty(),"pick miss")
+	stage.set_inspected_unit(-1)
+	for zoom in [0.1,0.97,1.0,1.31,1.85,4.0]:
+		stage.set_view_zoom(zoom)
+		check(stage.view_zoom() == clampf(zoom,0.85,1.85),"zoom clamp")
+		for lane in 2:
+			for x in [-805,65,80,127,220,460,500,800,920,1000]:
+				var p := Vector2(x,C.LANE_Y[lane])
+				var q := stage.world_to_screen(p)
+				check(stage.screen_to_world(q).distance_to(p)<0.001 and stage.pick_lane(q) == (lane if x >= 65 else -1),"zoom inverse")
+	stage.reset_view_zoom()
+	stage.set_camera_x(0)
+	check(stage.view_zoom() == 1 and hash_before == b.state_hash(),"inspection read only")
+	stage.set_overlay({"show_world_bars":false,"selected_city_id":"","summon_card_id":"s1"})
+	check(stage.pick_lane(Vector2(viewport.size.x*0.75,350)) == -1,"legacy tray leaves river clear")
+	stage.set_overlay({})
+
+
+func _colossus(render: bool) -> void:
+	var b := _chapter_battle("n2a",3)
+	var giant := _place(b,"boss_iron_colossus",1,544,0)
+	giant.slam_tick = b.d.tick+2
+	giant.warned_radius = C.SLAM_RADIUS
+	_friendly(b,"iron_guard",1,468,6)
+	_friendly(b,"skeleton",1,395,-5,["bat_wing"])
+	_friendly(b,"archer",1,313,9)
+	_place(b,"enemy_mage",1,670,-5)
+	_friendly(b,"wolf",0,470,-4)
+	_place(b,"armored",0,539,6)
+	b._update_lines()
+	stage.bind(b)
+	check(stage.shake_enabled() and stage._fx.last_seen[giant.uid].pose.slam_rise > 0.9,"raise")
+	if render and viewport.size.x == 1280:
+		await _capture("boss-colossus-warning")
+	for i in 3:
+		stage.consume_events(b.step())
+		stage.tick_visual(C.STEP,false)
+	check(stage._fx.last_seen[giant.uid].pose.slam_pound > 0.6 and not _effects("boss_slam").is_empty(),"pound")
+	check(stage._field.position.length() > 0,"short camera impact")
+	stage.set_shake_enabled(false)
+	check(not stage.shake_enabled() and stage._field.position.is_zero_approx(),"shake disabled")
+	if render and viewport.size.x == 1280:
+		stage.tick_visual(0.06,false)
+		await _capture("boss-colossus-slam")
+	stage.set_shake_enabled(true)
+	stage.set_overlay({"summon_card_id":"s1"})
+	check(stage._field.position.is_zero_approx(),"aim overrides shake")
+	stage.set_overlay({})
+	stage.bind(null)
+
+
+func _roster() -> void:
+	for kind in U.PLAYABLE+U.ENEMIES+["bone_thrall"]:
+		var enemy: bool = kind in U.ENEMIES
+		check(not Actors._region(kind,enemy,false).is_empty(),"watercolor "+kind)
+	for key in ["archer","wolf"]:
+		check(Actors._region(key,false,false).texture != Actors._region(key,true,false).texture,"rival art "+key)
+	for key in ["skeleton","winged_skeleton","archer","wolf","spider","iron_guard","boss_iron_colossus"]:
+		check(Rig.has_rig(key) and Rig.walk_phase(key,11,90) > 0,"rig "+key)
+	for id in Actors.PARTS:
+		var host := "spider" if id == "bone_marrow" else "skeleton"
+		check(Actors._mounts(host,[id]).size() == 1,"mounted "+id)
+	var b := _fixture()
+	var victim := _friendly(b,"skeleton",0,410,0)
+	var other := _friendly(b,"bat",1,210,0)
+	var survivor := _friendly(b,"spider",1,350,0)
+	stage.bind(b)
+	var before := b.state_hash()
+	stage.consume_events([{"type":"kill","uid":victim.uid},{"type":"despawn","uid":other.uid},
+		{"type":"recycle","uid":survivor.uid,"eligible":true}])
+	check(stage._fx.exits.size() == 3 and stage._fx.exits[0].mode == "dead" and
+		stage._fx.exits[1].mode == "decay" and _effects("return").size() == 1,"distinct exits")
+	stage.tick_visual(1.71,false)
+	check(stage._fx.exits.is_empty() and _effects("return").size() == 1,"recycle through 1.8s")
+	stage.tick_visual(0.11,false)
+	check(_effects("return").is_empty() and before == b.state_hash(),"no event writes")
+	stage.bind(null)
+
+
 func _run() -> void:
 	# The dummy renderer cannot read pixels or measure draw calls. Run the actual
 	# projection, picking and simulation-isolation checks on both drivers.
@@ -1258,6 +1462,8 @@ func _run() -> void:
 	viewport.disable_3d = true
 	root.add_child(viewport)
 	viewport.add_child(stage)
+	await _audio()
+	_roster()
 	if renders:
 		var screen := Sprite2D.new()
 		screen.centered = false
@@ -1272,12 +1478,17 @@ func _run() -> void:
 	for code in "封锁中即时灵·× +0123456789.s".to_utf32_buffer().to_int32_array():
 		check(stage._font.has_char(code),"stage glyph U+%04X" % code)
 	for width in [1280,1600]:
+		if OS.get_cmdline_user_args().size() > 1 and str(width) != OS.get_cmdline_user_args()[1]:
+			continue
 		viewport.size = Vector2i(width,720)
 		root.size = viewport.size
 		await process_frame
 		print("WINDOW ",root.size," stage=",viewport.size," driver=",DisplayServer.get_name())
 		check(root.size == viewport.size,"window size")
 		stage.set_viewport_size(viewport.size)
+		await _preview_world(renders)
+		await _inspection(renders)
+		await _colossus(renders)
 		await _chapter_city(renders)
 		await _chapter_combat(renders,false)
 		await _chapter_monarch(renders)

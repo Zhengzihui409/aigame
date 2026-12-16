@@ -22,6 +22,7 @@ var shakes := {}
 var suppressed := [-1,-1]
 var last_seen := {}
 var warnings := {}
+var exits := []
 
 
 func _init() -> void:
@@ -31,6 +32,9 @@ func _init() -> void:
 
 func advance(delta: float) -> void:
 	clock += delta
+	for i in range(exits.size()-1,-1,-1):
+		if clock >= exits[i].start+exits[i].duration:
+			exits.remove_at(i)
 	for table in [attack,slam,hurt,shakes]:
 		for id in table.keys():
 			if table[id] <= clock:
@@ -85,6 +89,9 @@ func consume(events: Array, city := {}) -> void:
 		var id: int = e.get("uid",-1)
 		var lane: int = e.get("lane",0)
 		match e.type:
+			"spawn":
+				if e.get("is_boss",false):
+					_add("arrival",Vector2(e.x,e.y),0.95,Vector2.ZERO,Color("be644e"),id)
 			"city_build","city_upgrade","barrack_assign","barrack_switch","city_repair":
 				var pos := HOME
 				var tint := Color("ffd38a")
@@ -113,12 +120,18 @@ func consume(events: Array, city := {}) -> void:
 					impact = Vector2(x,C.LANE_Y[lane])
 					shakes[key+str(lane) if key == "post" else key] = clock+0.24
 				_add("spark",impact,0.31,Vector2.ZERO,RED,id)
-				if last_seen.has(id) and last_seen[id].kind == "boss_broodmother":
-					_add("shot",_at(id),0.23,impact,Color("b2ff58"))
-				elif last_seen.has(id) and last_seen[id].kind in ["spider","enemy_spider","archer"]:
-					_add("shot",_at(id),0.21,impact,RED if last_seen[id].enemy else ICE)
-				elif last_seen.has(id) and last_seen[id].kind in ["necromancer","enemy_mage","boss_crypt_lich"]:
-					_add("shot",_at(id),0.21,impact,RED if last_seen[id].enemy else MINT)
+				if last_seen.has(id):
+					var actor: Dictionary = last_seen[id]
+					var tint := RED if actor.enemy else ICE
+					match actor.kind:
+						"archer":
+							_add("arrow",_at(id),0.21,impact,Color("e4d7bc"),id)
+						"spider","enemy_spider","boss_broodmother":
+							_add("shot",_at(id),0.21,impact,Color("b2d575"),id)
+						"necromancer","enemy_mage","boss_crypt_lich":
+							_add("shot",_at(id),0.21,impact,FROST,id)
+						_:
+							_add("slash",_at(id),0.18,impact,tint,id)
 			"furnace_distill":
 				_add(e.type,Vector2(e.x,e.y),1.1,_home(city,"furnace"),FROST)
 			"boss_enrage":
@@ -147,6 +160,7 @@ func consume(events: Array, city := {}) -> void:
 				warnings.erase(id)
 				attack[id] = clock+0.28
 				slam[id] = attack[id]
+				shakes.screen = clock+0.24
 				_add(e.type,Vector2(locked.x,locked.y),0.62,Vector2(locked.radius,0),RED,id)
 				for target in e.targets:
 					hurt[target] = clock+0.2
@@ -173,12 +187,14 @@ func consume(events: Array, city := {}) -> void:
 			"web_root":
 				if last_seen.has(e.target):
 					_add("net",_at(e.target),0.44)
+					if last_seen.has(id):
+						_add("thread",_at(id),0.38,_at(e.target),ICE,id)
 			"suppress":
 				suppressed[lane] = e.tick
 			"summon_land","summon_cancel":
 				_add("land" if e.type == "summon_land" else "cancel",Vector2(e.x,C.LANE_Y[lane]),0.83)
 			"kill":
-				_add("death",_at(id),0.51,Vector2.ZERO,RED,id)
+				_add("death",_at(id),0.51,Vector2.ZERO,Color("d9c7ac"),id)
 			"split_spawn":
 				if not split.has(e.parent_uid) and last_seen.has(id):
 					split[e.parent_uid] = true
@@ -186,7 +202,7 @@ func consume(events: Array, city := {}) -> void:
 			"despawn","recycle":
 				if last_seen.has(id):
 					if e.get("eligible",false):
-						_add("return",_at(id),1.15+0.09*(id%7),_home(city),ICE,id)
+						_add("return",_at(id),1.8,_home(city),ICE,id)
 					else:
 						_add("mist",_at(id),1.15)
 			"wave_end":
@@ -194,6 +210,11 @@ func consume(events: Array, city := {}) -> void:
 					_add("breach",Vector2(C.CAMP_X,350),1.3,Vector2.ZERO,RED)
 	for e in events:
 		if e.type in ["kill","despawn","recycle"]:
+			var actor: Dictionary = last_seen.get(e.uid,{})
+			if actor.has("pose"):
+				var mode := "dead" if e.type == "kill" else "decay"
+				exits.append({"pose":actor.pose.duplicate(),"mode":mode,"kind":actor.kind,
+					"reason":e.type,"part":actor.part,"start":clock,"duration":0.53 if mode == "dead" else 0.84})
 			last_seen.erase(e.uid)
 		elif e.type == "wave_end":
 			last_seen.clear()
@@ -223,80 +244,74 @@ func sync_warnings(units: Array, tick: int) -> void:
 	warnings = active
 
 
-func ground(c: Node2D, projection: Transform2D, units: Array, tick: int) -> void:
+func ground(c: Node2D, project: Callable, units: Array, tick: int) -> void:
 	for u in units:
-		if not u.is_boss:
-			continue
-		var p: Vector2 = u.feet
-		c.draw_texture_rect(GLOW,Rect2(p-Vector2(106,140),Vector2(212,197)),false,Color("ff0429bf"))
-		if u.kind == "boss_monarch" and u.get("enraged",false):
-			c.draw_texture_rect(GLOW,Rect2(p-Vector2(128,204),Vector2(256,256)),false,Color("f8002a"))
-	for u in units:
-		if not u.is_boss:
-			continue
-		var p: Vector2 = u.feet
-		if u.kind == "boss_monarch" and u.get("enraged",false):
-			var moon := p-Vector2(0,69)
-			var r := 62+3*sin(clock*7)
-			Ink.circle(c,moon,r,Color("770321cc"))
-			Ink.arc(c,moon,r,0,TAU,72,Color("ff2037"),4,true)
-			Ink.arc(c,moon,r-5,clock,clock+PI,40,Color("ffb059"),2,true)
-		c.draw_set_transform(p,0,Vector2(1,0.3))
-		for j in 2:
-			Ink.arc(c,Vector2.ZERO,48+j*8,0,TAU,64,Color("ab102e"),4,true)
-		for j in 16:
-			var v := Vector2.from_angle(j*TAU/16+clock*0.27)
-			Ink.fill(c,[v.rotated(-0.09)*51,v*(66+j%2*7),v.rotated(0.09)*51],Color("f43539"))
-		c.draw_set_transform(Vector2.ZERO)
+		if u.is_boss:
+			var tint := Color("d5564b81") if u.get("enraged",false) else Color("d266573d")
+			c.draw_texture_rect(GLOW,Rect2(u.feet-Vector2(112,165),Vector2(224,192)),false,tint)
 	for event in warnings.values():
 		var t: float = 1.0-(event.due_tick-tick)/float(event.duration)
 		var r: float = event.radius
-		c.draw_set_transform_matrix(projection.translated_local(Vector2(event.x,event.y)))
-		Ink.circle(c,Vector2.ZERO,r,Color(0.72,0.01,0.05,0.18+0.2*t))
-		Ink.arc(c,Vector2.ZERO,r,0,TAU,96,Color("5d071b"),7,true)
-		Ink.arc(c,Vector2.ZERO,r,0,TAU,96,Color("ff573d"),3,true)
-		Ink.arc(c,Vector2.ZERO,r*t,0,TAU,96,Color("ff302f9f"),12,true)
-		Ink.arc(c,Vector2.ZERO,r*t,0,TAU,96,Color("ffce98"),2,true)
-		for i in 16:
-			var v := Vector2.from_angle(i*TAU/16)
-			Ink.fill(c,[v.rotated(-0.05)*(r-4),v*(r-15),v.rotated(0.05)*(r-4)],Color("ff8e62"))
-		c.draw_set_transform(Vector2.ZERO)
+		var origin := Vector2(event.x,event.y)
+		var center: Vector2 = project.call(origin)
+		var last: Vector2 = project.call(origin+Vector2(r,0))
+		var inner: Vector2 = project.call(origin+Vector2(r*t,0))
+		for i in range(1,89):
+			var dir := Vector2.from_angle(TAU*i/88)
+			var next: Vector2 = project.call(origin+dir*r)
+			var beat: Vector2 = project.call(origin+dir*r*t)
+			var light := Color("ba3426",0.22+0.21*t)
+			c.draw_primitive([center,last,next,center],[Color(light,0.035),light,light,Color(light,0.035)],[])
+			Ink.line(c,last,next,Color("6a241f"),5,true)
+			Ink.line(c,last,next,Color("f5885a"),2.5,true)
+			Ink.line(c,inner,beat,Color("ffcc8e",0.83),2,true)
+			last = next
+			inner = beat
 		# The formation may spread shoulders away from the simulation point.
 		# Mark the feet of the actual units inside the damage radius.
 		for u in units:
 			if not u.enemy and Vector2(u.x-event.x,u.y-event.y).length() <= r:
 				Ink.arc(c,u.feet,22,0.1,PI-0.1,24,Color("ff5839"),3,true)
 	for f in pool:
-		if f.end <= clock or f.type not in ["boss_slam","boss_enrage","boss_summon"]:
+		if f.end <= clock or f.type not in ["boss_slam","boss_enrage","boss_summon","arrival"]:
 			continue
 		var t: float = (clock-f.start)/(f.end-f.start)
 		if f.type == "boss_summon":
-			_ritual(c,projection*f.p,f.tint,t)
+			_ritual(c,project.call(f.p),f.tint,t)
 			continue
-		if f.type == "boss_enrage":
-			c.draw_set_transform_matrix(projection.translated_local(f.p))
+		if f.type in ["boss_enrage","arrival"]:
+			c.draw_set_transform(project.call(f.p))
 			for j in 2:
-				var ring := (163-j*40)*(1-pow(1-t,3))
-				Ink.arc(c,Vector2.ZERO,ring,0,TAU,80,Color("eb0026",1-t),10-j*4,true)
+				var ring := (122-j*40)*(1-pow(1-t,3))
+				Ink.arc(c,Vector2.ZERO,ring,0,TAU,80,Color("c14329",0.55*(1-t)),7-j*4,true)
 				Ink.arc(c,Vector2.ZERO,ring+4,0,TAU,80,Color("ffd183",1-t),2,true)
 			c.draw_set_transform(Vector2.ZERO)
 			continue
 		var r: float = f.q.x
-		c.draw_set_transform_matrix(projection.translated_local(f.p))
+		c.draw_set_transform(project.call(f.p))
 		var radius: float = r*(1-pow(1-t,4))
+		var center: Vector2 = project.call(f.p)
+		var last: Vector2 = project.call(f.p+Vector2.RIGHT*radius)-center
+		for j in range(1,65):
+			var q: Vector2 = project.call(f.p+Vector2.from_angle(j*TAU/64)*radius)-center
+			Ink.line(c,last,q,Color("af472d",0.65*(1-t)),12,true)
+			Ink.line(c,last,q,Color("ffd399",1-t),3,true)
+			last = q
+		for j in 16:
+			var puff: Vector2 = project.call(f.p+Vector2.from_angle(j*TAU/16)*radius)-center
+			var size := Vector2(76,59)*(1+t)
+			c.draw_texture_rect(GLOW,Rect2(puff-size*0.5,size),false,Color("e5c49a",0.68*(1-t)))
 		for i in 14:
 			var v := Vector2.from_angle(i*TAU/14)
 			var a := v*(radius*0.33)
 			var b := v.rotated(0.12)*(radius*0.54)
 			var d := v.rotated(-0.05)*(radius*(0.7+i%4*0.1))
-			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("4a0018",1-t),7,true)
-			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("ff5f35",1-t),2,true)
+			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("472229",0.84*(1-t)),4,true)
+			Ink.polyline(c,[Vector2.ZERO,a,b,d],Color("fb9860",0.82*(1-t)),1.3,true)
 			var rock := b-Vector2(0,sin(t*PI)*(26+i%4*9))
 			var normal := v.orthogonal()
 			Ink.fill(c,[rock-v*7,rock+normal*6,rock+v*9,rock-normal*4],Color("33283d",1-t))
 			Ink.fill(c,[rock-v*7,rock+normal*6,rock+v*9],Color("f8bd87",1-t))
-		Ink.arc(c,Vector2.ZERO,radius,0,TAU,96,Color("af0b2e",1-t),15,true)
-		Ink.arc(c,Vector2.ZERO,radius,0,TAU,96,Color("ffd399",1-t),3,true)
 		c.draw_set_transform(Vector2.ZERO)
 
 
@@ -322,8 +337,8 @@ func _summon_link(c: Node2D, a: Vector2, b: Vector2, t: float, tint: Color, ligh
 	for i in range(1,19):
 		var f := minf(t*3,1)*i/18.0
 		var q := _curve(a,b,f,height)
-		Ink.line(c,last,q,Color(tint,0.52*alpha),6,true)
-		Ink.line(c,last,q,Color(tint.lightened(0.65),alpha),1.6,true)
+		Ink.line(c,last,q,Color(tint,0.26*alpha),4,true)
+		Ink.line(c,last,q,Color(tint.lightened(0.48),0.72*alpha),1.2,true)
 		last = q
 	lights.append([Rect2(last-Vector2(25,25),Vector2(50,50)),Color(tint,alpha)])
 	Ink.circle(c,last,3.3,Color(Color.WHITE,alpha))
@@ -486,7 +501,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 			p = project.call(_at(f.seed_id))
 		if f.type == "construction" and p.x < visible.position.x-96:
 			continue
-		if p.x > visible.end.x+160 and f.type not in ["return","shot","leech_heal","siphon_heal","furnace_distill"]:
+		if p.x > visible.end.x+160 and f.type not in ["return","shot","arrow","thread","leech_heal","siphon_heal","furnace_distill"]:
 			continue
 		var fade := 1.0-t
 		var col := Color(f.tint,fade)
@@ -502,8 +517,8 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 					var dx := cos(j*2.4)*(51+rise*53)
 					var shard := p+Vector2(dx,-rise*(95+j%5*19)+sin(j)*16)
 					var tip := shard+Vector2(dx*0.12,-23*fade)
-					Ink.fill(c,[shard-Vector2(4,0),tip,shard+Vector2(4,2)],Color("fa002e",fade))
-					Ink.line(c,shard,shard.lerp(tip,0.54),Color("ffbc63",fade),1.8,true)
+					Ink.fill(c,[shard-Vector2(4,0),tip,shard+Vector2(4,2)],Color("ee773f",fade*0.58))
+					Ink.line(c,shard,shard.lerp(tip,0.54),Color("ffbc63",fade*0.66),1.4,true)
 			"siphon_heal":
 				if last_seen.has(f.source):
 					p = project.call(_at(f.source))
@@ -546,32 +561,49 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 				for i in 6:
 					var v := Vector2.from_angle(i*TAU/6+0.4)
 					Ink.line(c,p+v*9,p+v*(21+13*t),Color(Color.WHITE,fade),2,true)
-			"return","shot":
+			"thread":
+				var a := p+Vector2(-17,-41)
+				var b: Vector2 = project.call(f.q)-Vector2(0,26)
+				Ink.line(c,a,a.lerp(b,minf(1,t*5)),Color("e4eff2",fade),1.7,true)
+			"slash":
+				var contact: Vector2 = project.call(f.q)-Vector2(0,32)
+				var dir := p.direction_to(contact)
+				var prev := contact+dir.rotated(-1.22+t)*24
+				for i in range(1,13):
+					var q := contact+dir.rotated(-1.22+t+i*0.16)*24
+					Ink.line(c,prev,q,Color("fff1d9",fade),sin(i*PI/13)*4.3,true)
+					prev = q
+			"return","shot","arrow":
 				var home: bool = f.type == "return"
 				var target: Vector2 = project.call(f.q)
 				var lift := 46.0+float(f.seed_id%5)*13 if home else 20.0
 				var trail := 0.26 if home else 0.46
-				p.y -= 26
+				p.y -= 55 if f.type == "arrow" else 29
 				target.y -= 28
 				for i in 18:
 					var a := maxf(0,t-trail*i/18)
 					var b := maxf(0,t-trail*(i+1)/18)
 					var k := 1-i/18.0
 					Ink.line(c, _curve(p,target,a,lift),_curve(p,target,b,lift),
-						Color(f.tint,k*0.84),k*(4 if home else 2),true)
+						Color(f.tint.lerp(Color("ffe2a3"),k) if home else f.tint,k*0.84),k*(4 if home else 2),true)
 				var head := _curve(p,target,t,lift)
-				var size := 38.0 if home else 14.0
+				if f.type == "arrow":
+					var v := _curve(p,target,maxf(0,t-0.05),lift).direction_to(head)
+					Ink.line(c,head,head-v*23,f.tint,1.8,true)
+					Ink.fill(c,[head+v*6,head-v*2+v.orthogonal()*3,head-v*2-v.orthogonal()*3],f.tint)
+					continue
+				var size := 38.0 if home else 22.0
 				lights.append([Rect2(head-Vector2.ONE*size,Vector2.ONE*size*2),f.tint])
 				Ink.circle(c, head,4.5 if home else 2.5,Color.WHITE,true,-1,true)
 			"mist","cancel":
-				var fog := Color("c094ed") if f.type == "mist" else RED
+				var fog := Color("9ccde6") if f.type == "mist" else RED
 				for i in 12:
 					var center := p+Vector2(sin(i*5+t*4)*(12+20*t),-t*(40+5*i)-i*1.8)
 					lights.append([Rect2(center-Vector2(18,27),Vector2(36,54)),Color(fog,fade*0.56)])
 					Ink.line(c, center,center+Vector2(1,7),Color(fog,fade),2,true)
 			"net":
-				var size := 40+55*t
-				webs.append([Rect2(p-Vector2(size*0.5,size*0.5+20),Vector2.ONE*size),Color(ICE,fade)])
+				var size := 29+42*t
+				webs.append([Rect2(p-Vector2(size*0.5,size*0.5+20),Vector2.ONE*size),Color(ICE,fade*0.55)])
 			"split","land":
 				var white: bool = f.type == "split"
 				if white:
@@ -587,10 +619,16 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 					var d := v*21 if white else Vector2.UP*33
 					Ink.polyline(c, [a,a+d*0.5+Vector2(4,2),a+d],Color(Color.WHITE,fade),2,true)
 			"spark","death","breach":
-				var size := 28.0 if f.type == "spark" else (120.0 if f.type == "breach" else 59.0)
+				if f.type == "death":
+					for j in 7:
+						var dust := p+Vector2((j-3)*12*t,-sin(t*PI)*11)
+						lights.append([Rect2(dust-Vector2(23,16),Vector2(46,32)),Color("cbb194",0.52*fade)])
+						var bone := dust-Vector2(0,sin(t*PI)*(12+j*4))
+						Ink.line(c,bone,bone+Vector2.from_angle(t*12+j)*7,col,3,true)
+				var size := 23.0 if f.type == "spark" else (120.0 if f.type == "breach" else 59.0)
 				p.y -= 24
 				lights.append([Rect2(p-Vector2.ONE*size,Vector2.ONE*size*2),col])
-				for i in (9 if size < 32 else 23):
+				for i in (5 if size < 32 else 12):
 					var dir := Vector2.from_angle(i*2.4+f.seed_id)*size*(0.65+0.17*(i%4))
 					var head := p+dir*t+Vector2(0,t*t*size*0.7)
 					Ink.line(c, head,head-dir*0.31,Color("ffb047",fade) if i%2 else col,2.5,true)

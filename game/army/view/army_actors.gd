@@ -18,21 +18,20 @@ const SPLIT := 15
 const CELL := Vector2(192,144)
 const PIVOT := Vector2(90,128)
 const RES := 1.5
-const POSES = preload("res://army/art/poses.png")
-const POSES_EXT = preload("res://army/art/poses_ext.png")
-const ORGANS = preload("res://army/art/organs.png")
-const INSIGNIA = preload("res://army/art/relics.png")
+const ArmyTheme = preload("res://army/view/army_theme.gd")
+const ArmyWcRig = preload("res://army/view/army_wc_rig.gd")
 const TILE := 192
 const PARTS := ["bat_wing","thorn_shell","bone_marrow","iron_plate","web_silk",
 	"venom_sac","giant_heart","wolf_fang","leech_fang","keen_eye","soul_siphon","frost_touch","volatile_core"]
 const RELICS := ["empty_coffin_drum","stitch_needle","soul_bell","lantern_path","blank_deed","vigil_candle"]
 const LORDS := ["warden","stitcher","harbinger"]
 const ALIAS := {"enemy_bone":"bone_guard","enemy_armor":"armored"}
-const HEIGHT := {"skeleton":66,"bone_thrall":42,"bone_guard":61,"wolf":44,"enemy_wolf":44,
-	"archer":68,"enemy_archer":68,"armored":84,"iron_guard":81,"spider":46,"enemy_spider":53,
-	"bat":62,"brute":90,"enemy_brute":93,"boss_monarch":113,
-	"necromancer":83,"wraith":70,"enemy_mage":86,"enemy_wraith":71,
-	"boss_alpha_wolf":72,"boss_broodmother":81,"boss_iron_colossus":126,"boss_crypt_lich":111}
+# Unzoomed foot-to-crown pixels at a 720 high viewport.
+const HEIGHT := {"skeleton":88,"bone_thrall":49,"bone_guard":81,"wolf":53,"enemy_wolf":53,
+	"archer":89,"enemy_archer":89,"armored":102,"iron_guard":104,"spider":54,"enemy_spider":55,
+	"bat":56,"brute":106,"enemy_brute":106,"boss_monarch":158,
+	"necromancer":94,"wraith":84,"enemy_mage":92,"enemy_wraith":86,
+	"boss_alpha_wolf":112,"boss_broodmother":104,"boss_iron_colossus":156,"boss_crypt_lich":145}
 const BOUNDS := {
 	"skeleton":Rect2(-40,-103,91,108), "bone_thrall":Rect2(-30,-103,69,108),
 	"bone_guard":Rect2(-30,-103,89,108), "archer":Rect2(-42,-110,108,116),
@@ -62,6 +61,12 @@ const CLAWS := {"skeleton":Vector2(27,-34),"archer":Vector2(42,-38),"wolf":Vecto
 	"brute":Vector2(47,-22),"necromancer":Vector2(37,-48),"enemy_mage":Vector2(37,-48),
 	"wraith":Vector2(41,-43),"enemy_wraith":Vector2(41,-43)}
 var c: CanvasItem
+var inspected := -1
+var hovered := -1
+var paused := false
+var bar_mode := "smart"
+var motion := {}
+var opacity := {}
 
 
 static func _row(kind: String, enemy: bool) -> String:
@@ -163,92 +168,215 @@ static func _mounts(key: String, organs: Array) -> Array:
 					center = claw+Vector2(5,8)
 					if base in ["spider","wolf"]:
 						center = claw+Vector2(-8 if base == "spider" else 3,12)
-		result.append([PARTS.find(id),Rect2(center-Vector2.ONE*size*0.5,Vector2.ONE*size)])
+		# Convert the original anatomical sockets into fractions of unit height.
+		var h := -_bounds(key).position.y
+		if not crowded:
+			if id == "wolf_fang" or id == "leech_fang":
+				center = jaw+Vector2(3 if id == "wolf_fang" else 8,4)
+			if id == "frost_touch":
+				center = claw
+			if id == "web_silk":
+				center = back+Vector2(1,9)
+			if id == "bone_marrow" and key == "spider":
+				center = back+Vector2(5,-9)
+			if key == "archer":
+				center.x -= 3
+		var width := size * (0.81 if id != "bat_wing" else 0.9)
+		result.append([id,Rect2((center-Vector2.ONE*width*0.5)/h,Vector2.ONE*width/h)])
 	return result
 
 
-static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2,
-		enemy := false, silhouette := false) -> void:
-	var key := _row(kind,enemy)
-	if key not in ROWS or not rect.has_area():
+static func _region(kind: String, enemy: bool, enraged: bool) -> Dictionary:
+	if kind in ["enemy_wolf","enemy_archer"]:
+		enemy = true
+		kind = kind.trim_prefix("enemy_")
+	return ArmyTheme.unit_region(kind,enemy,enraged)
+
+
+static func _graft(canvas: CanvasItem, part: Array, feet: Vector2, height: float, pulse: float) -> void:
+	var box: Rect2 = part[1]
+	var p := feet+box.get_center()*height
+	var size := box.size*height
+	if part[0] == "bat_wing":
+		for wing in [0,1]:
+			var s := size*Vector2(1.0-0.16*wing,0.76+0.18*pulse+0.12*wing)
+			var q := p+Vector2(0.09*wing,-0.05*wing-0.04*pulse)*height
+			ArmyTheme.draw_graft_wc(canvas,part[0],Rect2(q-s*0.5,s))
 		return
-	# Allow for the old portraits' antialiased outer strokes. Only submit
-	# this part of the cell so adjacent mip levels cannot leak into the UI.
-	var body := _bounds(key).grow(3).intersection(Rect2(-pivot(key),CELL))
+	if part[0] == "web_silk":
+		var tip := p+Vector2(-0.25,0.48)*size
+		Ink.line(canvas,p,tip,Color("cddce5c0"),1,true)
+		Ink.line(canvas,tip,p+size*Vector2(0.47,0.02),Color("e5f7ffc0"),1,true)
+	if part[0] in ["web_silk","giant_heart","volatile_core"]:
+		size *= 1+0.08*pulse
+	ArmyTheme.draw_graft_wc(canvas,part[0],Rect2(p-size*0.5,size))
+
+
+static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2,
+		enemy := false, enraged := false) -> void:
+	var part := _region(kind,enemy,enraged)
+	if part.is_empty() or not rect.has_area():
+		return
+	var body := Rect2(-part.foot/part.region.size.y,part.region.size/part.region.size.y)
+	var mounts := _mounts(_row(kind,enemy),organs)
 	var bounds := body
-	var mounts := _mounts(key,organs)
-	for mount in mounts:
-		bounds = bounds.merge(mount[1])
-	var s := minf(rect.size.x/bounds.size.x,rect.size.y/bounds.size.y)*0.96
-	var hostile := enemy or kind.begins_with("enemy_") or kind in ["bone_guard","armored","boss_monarch"]
-	var scale := Vector2(-1 if hostile and key not in Units.STAGE_BOSSES else 1,1)*s
-	var xf := Transform2D(0,scale,0,rect.get_center()-bounds.get_center()*scale)
-	_pose(canvas,key,xf,4,0,silhouette,body)
-	if not silhouette:
-		_grafts(canvas,mounts,xf,0)
+	for item in mounts:
+		bounds = bounds.merge(item[1])
+	var h := minf(rect.size.x/bounds.size.x,rect.size.y/bounds.size.y)*0.97
+	var p := rect.get_center()-bounds.get_center()*h
+	for item in mounts:
+		if item[0] == "bat_wing":
+			_graft(canvas,item,p,h,0)
+	if kind in ["enemy_archer","enemy_wolf"]:
+		kind = kind.trim_prefix("enemy_")
+		enemy = true
+	ArmyTheme.draw_unit_wc(canvas,kind,Rect2(p+body.position*h,body.size*h),enemy,enraged)
+	for item in mounts:
+		if item[0] != "bat_wing":
+			_graft(canvas,item,p,h,0)
 
 
 static func draw_organ_icon(canvas: CanvasItem, organ_id: String, rect: Rect2, silhouette := false) -> void:
-	var index := PARTS.find(organ_id)
-	if index < 0 or not rect.has_area():
-		return
-	var size := Vector2.ONE*minf(rect.size.x,rect.size.y)
-	canvas.draw_texture_rect_region(ORGANS,Rect2(rect.get_center()-size/2,size),Rect2(TILE*index,TILE,TILE,TILE),
-		Color("040814") if silhouette else Color.WHITE)
+	ArmyTheme.draw_organ_wc(canvas,organ_id,rect,silhouette)
 
 
 static func draw_relic_icon(canvas: CanvasItem, relic_id: String, rect: Rect2) -> void:
-	_insignia(canvas,RELICS.find(relic_id),rect)
+	ArmyTheme.draw_relic_wc(canvas,relic_id,rect)
 
 
 static func draw_lord_crest(canvas: CanvasItem, lord_id: String, rect: Rect2) -> void:
-	var index := LORDS.find("warden" if lord_id == "warden_classic" else lord_id)
-	if index >= 0:
-		_insignia(canvas,RELICS.size()+index,rect)
+	ArmyTheme.draw_lord_art(canvas,lord_id,rect)
+	var r := minf(rect.size.x,rect.size.y)*0.095
+	for side: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+		var corner := rect.get_center()+side*rect.size*0.5
+		var center := corner-side*r
+		var last := center+Vector2(r*side.x,0)
+		for i in range(1,8):
+			var next := center+Vector2.from_angle(PI*0.5*i/7)*side*r
+			Ink.fill(canvas,[corner,last,next],ArmyTheme.INK)
+			last = next
 
 
-static func _insignia(canvas: CanvasItem, index: int, rect: Rect2) -> void:
-	if index < 0 or not rect.has_area():
+static func draw_live_preview(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2,
+		time: float, attack_pulse := 0.0) -> void:
+	var part := _region(kind,false,false)
+	if part.is_empty() or not rect.has_area():
 		return
-	var size := Vector2.ONE*minf(rect.size.x,rect.size.y)
-	canvas.draw_texture_rect_region(INSIGNIA,Rect2(rect.get_center()-size/2,size),Rect2(TILE*index,0,TILE,TILE))
+	var h := minf(rect.size.y*0.8,rect.size.x/maxf(1.25,part.region.size.aspect()+0.54))
+	var p := rect.get_center()+Vector2(0.03,0.43)*h
+	var move := 0.52+0.46*sin(time*1.45)
+	var args := {"pos":p,"height":h,"organs":organs,"time":time,"move_weight":move,
+		"walk_phase":ArmyWcRig.walk_phase(kind,time*h*0.82,h,organs) if ArmyWcRig.has_rig(kind) else fposmod(time,1),
+		"attack_hit":attack_pulse,"hurt":0.0,"attack_wind":0.0,"enemy":false}
+	var mounts := _mounts(kind,organs)
+	_wings(canvas,kind,mounts,args)
+	_body_wc(canvas,kind,args,part)
+	_accessories(canvas,kind,mounts,args)
 
 
-# Transform the quad here, keeping the canvas transform identical across all actors.
-static func _quad(canvas: CanvasItem, tex: Texture2D, xf: Transform2D, box: Rect2, src: Rect2, tint: Color) -> void:
-	var a := box.position
-	var b := box.end
-	var uv := src.position/tex.get_size()
-	var end := src.end/tex.get_size()
-	canvas.draw_primitive([xf*a,xf*Vector2(b.x,a.y),xf*b,xf*Vector2(a.x,b.y)],[tint],
-		[uv,Vector2(end.x,uv.y),end,Vector2(uv.x,end.y)],tex)
+static func _wings(canvas: CanvasItem, kind: String, mounts: Array, a: Dictionary) -> void:
+	if kind == "skeleton":
+		return
+	for item in mounts:
+		if item[0] == "bat_wing":
+			_graft(canvas,item,a.pos,a.height,sin(a.time*7+a.walk_phase*TAU))
 
 
+static func _accessories(canvas: CanvasItem, kind: String, mounts: Array, a: Dictionary) -> void:
+	if mounts.is_empty():
+		return
+	var beat := sin(a.walk_phase*TAU)
+	var p: Vector2 = a.pos
+	var h: float = a.height
+	if a.has("body_xf"):
+		canvas.draw_set_transform_matrix(a.body_xf)
+		p = Vector2.ZERO
+	else:
+		var shift := 0.09 if kind == "skeleton" else 0.04
+		p += Vector2(shift*a.move_weight+a.attack_hit*0.09-a.hurt*0.04,
+			-0.04*absf(beat)*a.move_weight+sin(a.time*3.5)*0.008)*h
+	for item in mounts:
+		if item[0] != "bat_wing":
+			_graft(canvas,item,p,h,sin(a.time*5)+a.attack_hit)
+	if a.has("body_xf"):
+		canvas.draw_set_transform(Vector2.ZERO)
+
+
+# The eight coxae normally alternate antialiased mesh lines and texture
+# switches. Keep the rig's foot IK but flush the four painted legs together
+# on each side of its abdomen. No extra viewport or generated pose textures.
+class BatchPose:
+	extends ArmyWcRig._Pose
+	var legs := []
+
+	func line(start, end, col, width):
+		Ink.line(canvas,start,end,col*body_tint,width,true)
+
+	func cut(id: String, src: Vector2, dst: Vector2, ang := 0.0, sz := Vector2.ONE, col := Color.WHITE):
+		if id != "spider_leg":
+			super.cut(id,src,dst,ang,sz,col)
+			return
+		legs.append([dst,ang,sz])
+		if legs.size() == 4:
+			for leg in legs:
+				super.cut(id,src,leg[0],leg[1],leg[2],col)
+			legs.clear()
+
+	func lines(points, col, width):
+		Ink.polyline(canvas,points,col*body_tint,width,true)
+
+	func dot(p, radius, col):
+		Ink.circle(canvas,p,radius,col*body_tint)
+
+	func spot(p, rx, ry, col):
+		var size := Vector2(rx,ry)*2.1
+		canvas.draw_texture_rect(HALO,Rect2(p-size*0.5,size),false,col*body_tint)
+
+
+static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary) -> void:
+	if kind in ["spider","boss_iron_colossus","archer"]:
+		BatchPose.new().render(canvas,kind,a)
+		canvas.draw_set_transform(Vector2.ZERO)
+		return
+	if ArmyWcRig.has_rig(kind):
+		ArmyWcRig.draw_unit(canvas,kind,a)
+		return
+	if part.is_empty():
+		return
+	var sign_x := -1.0 if a.enemy else 1.0
+	var h: float = a.height
+	var stride: float = sin(TAU*a.walk_phase)*a.move_weight
+	var breath := sin(3.3*a.time)*0.017+sin(6.6*a.time)*0.005
+	var dead: float = a.get("dead",0.0)
+	var decay: float = a.get("decay",0.0)
+	var hit: float = a.attack_hit
+	var hurt: float = a.hurt
+	var sway: float = hit*0.16-a.attack_wind*0.07-0.12*hurt
+	var lift := absf(stride)*0.052
+	if kind in ["bat","wraith","enemy_wraith","boss_crypt_lich"]:
+		lift = 0.11+0.06*sin(a.time*4.5)
+	elif kind in ["brute","enemy_brute","armored"]:
+		lift *= 0.37
+	var feet: Vector2 = a.pos+Vector2(sign_x*(sway-dead*0.32),-lift+0.09*dead-0.24*decay)*h
+	var tilt: float = sign_x*(stride*0.034+sway+a.move_weight*0.06-dead*1.55)
+	var stretch := Vector2(1-breath+hit*0.045,1+breath-0.055*hit+0.021*stride)
+	a.body_xf = Transform2D(tilt,stretch,0,feet)
+	canvas.draw_set_transform_matrix(a.body_xf)
+	var scale: float = h/part.region.size.y
+	var tint := Color(1+hurt*0.72,1+hurt*0.49,1+hurt*0.4,1-maxf(dead,decay))
+	if decay > 0:
+		tint = Color(0.68,1.16,1.38,tint.a)
+	canvas.draw_texture_rect_region(part.texture,Rect2(-part.foot*scale,part.region.size*scale),part.region,tint)
+	canvas.draw_set_transform(Vector2.ZERO)
+
+
+# The offline v0.10 baker still calls these vector source routines. They are
+# never used for runtime animation, portraits, buildings or icon drawing.
 static func pivot(key: String) -> Vector2:
 	# Reserve extra room above the broken crown and ahead of the sweeping sword.
 	if key in Units.STAGE_BOSSES:
 		return Vector2(96,135)
 	return Vector2(83,133) if key == "boss_monarch" else PIVOT
-
-
-static func _pose(canvas: CanvasItem, key: String, xf: Transform2D, frame: int, hurt: float,
-		silhouette := false, box := Rect2()) -> void:
-	var row := ROWS.find(key)
-	var sheet := POSES_EXT if row >= SPLIT else POSES
-	var origin := pivot(key)
-	if not box.has_area():
-		box = Rect2(-origin,CELL)
-	var src := Rect2((CELL*Vector2(frame,row%SPLIT)+origin+box.position)*RES,box.size*RES)
-	var tint := Color("040814") if silhouette else Color.WHITE+Color(1.25,0.85,0.6,0)*hurt*hurt
-	_quad(canvas,sheet,xf,box,src,tint)
-
-
-static func _grafts(canvas: CanvasItem, mounts: Array, xf: Transform2D, phase: float) -> void:
-	for mount in mounts:
-		var box: Rect2 = mount[1]
-		if PARTS[mount[0]] == "giant_heart":
-			box = box.grow(1.4*sin(phase))
-		_quad(canvas,ORGANS,xf,box,Rect2(TILE*mount[0],0,TILE,TILE),Color.WHITE)
 
 
 func _shape(coords: Array, color: Color, border := 0.0, offset := Vector2.ZERO) -> void:
@@ -323,154 +451,6 @@ func _body(kind: String, step: float, reach: float) -> void:
 			_wraith(step,reach,kind == "enemy_wraith")
 		_:
 			_skeleton(kind,step,reach)
-
-
-func render_army(canvas: Node2D, units: Array, tick: int, moving: Dictionary, fx) -> void:
-	c = canvas
-	var time: float = fx.clock
-	for u in units:
-		var feet: Vector2 = u.feet
-		var r := Vector2(24,9) if u.is_summoned_minion else Vector2(44,14)
-		if u.is_boss:
-			r *= 1.6
-		c.draw_texture_rect(SHADOW,Rect2(feet-r,r*2),false)
-		c.draw_texture_rect(SHADOW,Rect2(feet-r*0.73,r*1.46),false)
-	for u in units:
-		var feet: Vector2 = u.feet
-		var aura := RED if u.enemy else (ICE if u.mounts.size() else SOUL)
-		c.draw_texture_rect(HALO,Rect2(feet-Vector2(45,22),Vector2(90,39)),false,Color(aura,0.54))
-	for u in units:
-		var feet: Vector2 = u.feet
-		if u.enemy:
-			for i in 2:
-				var p := feet+Vector2(13*i-24,1)
-				Ink.polyline(c,[p+Vector2(8,-5),p,p+Vector2(8,5)],Color("ff705e"),2,true)
-		else:
-			var fused: bool = not u.mounts.is_empty()
-			var r := Vector2(29,9) if fused else Vector2(18,6)
-			var prev := Vector2.RIGHT
-			for j in range(1,25):
-				var v := Vector2.from_angle(j*TAU/24)
-				Ink.line(c,feet+prev*r,feet+v*r,ICE if fused else SOUL,1.65,true)
-				if fused and j%3 == 0:
-					Ink.line(c,feet+v*r*0.7,feet+v*r*1.32,Color.WHITE,1.7,true)
-				prev = v
-		var kind: String = u.row
-		var facing := -1.0 if u.enemy else 1.0
-		var phase: float = time*(16 if kind in ["wolf","enemy_wolf","boss_alpha_wolf","bat"] else 11)+u.uid*1.7
-		var floating := kind in ["wraith","enemy_wraith","boss_crypt_lich"]
-		if floating:
-			phase = time*4.6+u.uid*1.7
-		var step := sin(phase)*float((moving.get(u.uid,false) or kind == "bat" or floating) and u.root_until <= tick)
-		var bob := -absf(step)*3.2+sin(time*3.1+u.uid)*1.1
-		if floating:
-			bob = -3+cos(phase)*3.2
-		var attack := clampf((fx.attack.get(u.uid,time)-time)/0.28,0,1)
-		var hurt := clampf((fx.hurt.get(u.uid,time)-time)/0.2,0,1)
-		var reach := attack*(1.0+0.55*sin(attack*PI))
-		var recoil := hurt*sin((1-hurt)*TAU+0.7)
-		var origin := feet+Vector2((reach*7-recoil*7)*facing,bob-absf(recoil)*2)
-		var stretch := Vector2(1.0+reach*0.055-recoil*0.07,1.0-reach*0.045+recoil*0.045)
-		var lean := reach*0.11-recoil*0.13
-		var frame := roundi(4+step*4)
-		if reach > 0.115:
-			frame = 8+clampi(roundi(reach/0.23),1,5)
-		if kind in Units.STAGE_BOSSES:
-			# Mirrored at bake time. Keep the world-space lunge pointing left.
-			facing = 1.0
-			lean *= -1.0
-			if attack > 0:
-				frame = 9+mini(4,floori((1-attack)*5))
-			if kind == "boss_iron_colossus" and fx.slam.has(u.uid):
-				# The wind-up already played in the telegraph.
-				frame = 11 if attack > 0.82 else (12 if attack > 0.25 else 13)
-		if u.is_boss and fx.warnings.has(u.uid):
-			lean = -0.04
-			frame = 0
-			if kind == "boss_iron_colossus":
-				var warning: Dictionary = fx.warnings[u.uid]
-				frame = 9 if warning.due_tick-tick > warning.duration*0.75 else 10
-			origin = feet+Vector2(0,-3)
-		u.xf = Transform2D(facing*lean,Vector2(facing,1)*u.art_scale*stretch,0,origin)
-		u.frame = frame
-		u.flash = hurt
-	# Preserve depth within each sheet and switch textures just once. The
-	# larger chapter silhouettes stay visible over the front line.
-	for extension in [false,true]:
-		for u in units:
-			if u.extension == extension:
-				_pose(c,u.row,u.xf,u.frame,u.flash)
-	for u in units:
-		_grafts(c,u.mounts,u.xf,time*10+u.uid)
-	for u in units:
-		var feet: Vector2 = u.feet
-		if u.root_until > tick:
-			c.draw_texture_rect(WEB,Rect2(feet-Vector2(38,62),Vector2(76,72)),false)
-		elif u.slow_until > tick:
-			c.draw_texture_rect(WEB,Rect2(feet-Vector2(26,13),Vector2(52,22)),false,Color(ICE,0.8))
-	for u in units:
-		_status(u,u.feet,time,tick)
-	for u in units:
-		_bar(u.bar,u)
-
-
-static func prepare(u: Dictionary, bars: Array) -> void:
-	u.row = _row(u.kind,u.enemy)
-	u.extension = ROWS.find(u.row) >= SPLIT
-	var bounds := _bounds(u.row)
-	var scale: float = HEIGHT[u.row]/(-bounds.position.y)
-	u.art_scale = Vector2(scale,scale)
-	if u.row == "boss_iron_colossus":
-		# Keep the outstretched hammers inside one file in a crowded lane.
-		u.art_scale.x = 119.0/bounds.size.x
-	u.mounts = _mounts(u.row,u.organs)
-	var height: float = HEIGHT[u.row]
-	for mount in u.mounts:
-		height = maxf(height,-mount[1].position.y*scale)
-	var width := _bar_width(u)+6
-	var box := Rect2(u.feet-Vector2(width/2,height+12),Vector2(width,10))
-	# Each retry moves above at least one occupied interval.
-	for i in bars.size():
-		var top := box.position.y
-		for other: Rect2 in bars:
-			if box.intersects(other):
-				box.position.y = other.position.y-box.size.y
-		if box.position.y == top:
-			break
-	u.bar = box.position+Vector2(width/2,2)
-	bars.append(box)
-
-
-func _status(u: Dictionary, feet: Vector2, time: float, tick: int) -> void:
-	var height: float = HEIGHT[u.row]
-	if u.row == "boss_monarch" and u.get("enraged",false):
-		var pulse := 0.5+0.5*sin(time*9)
-		for i in range(-2,3):
-			var p: Vector2 = u.xf*Vector2(3+i*10,-108-absf(i)*1.7)
-			Ink.circle(c,p,7+pulse*3,Color("ff002c",0.22+pulse*0.18))
-			Ink.line(c,p,p-Vector2(i*1.5,9+pulse*7),RED,3.8,true)
-			Ink.circle(c,p,1.8+pulse,Color("fff9b1"))
-		for i in 22:
-			var f := fposmod(time*1.7+i*0.47,1)
-			var a := feet+Vector2.from_angle(i*TAU/22+time*0.4)*Vector2(59,16)
-			var tip := a+Vector2(sin(i+time*6)*6,-(20+14*pulse)*f)
-			Ink.fill(c,[a-Vector2(5,0),tip,a+Vector2(5,0)],Color("ff1031",1-f*0.65))
-			Ink.line(c,a,tip.lerp(a,0.5),Color("ffb344",1-f),1.8,true)
-	if u.poison_until > tick:
-		for j in 3:
-			var t := fposmod(time*0.9+j*0.34,1)
-			var drop := feet+Vector2(16+3*sin(j*5+t*4),-height*(1-t)*0.78)
-			Ink.line(c,drop,drop+Vector2.UP*5,Color("6cca38"),2,true)
-			Ink.circle(c,drop,2.3,Color("c7ff74"))
-	if not u.enemy and u.stable_ticks_left <= 0 and u.decay_rate_per_sec > 0:
-		var p := feet - Vector2(7,height*0.72)
-		var crack := PackedVector2Array([p,p+Vector2(7,7),p+Vector2(1,10),p+Vector2(9,21)])
-		Ink.polyline(c, crack,Color("462e60"),3.5,true)
-		Ink.polyline(c, crack,Color("eab9ff"),1.4,true)
-		for i in 7:
-			var t := fposmod(time*0.63+i/7.0,1)
-			var a := feet+Vector2(-13+sin(i*7.0+t*4)*10,-t*height)
-			Ink.line(c, a,a+Vector2(1,-5),Color(0.86,0.64,1,1-t),2,true)
 
 
 func _skeleton(kind: String, step: float, reach: float) -> void:
@@ -1244,28 +1224,173 @@ func _monarch(step: float, reach: float) -> void:
 		_oval(p,Vector2(1.8,2.6),RED)
 
 
+static func prepare(u: Dictionary, bars: Array) -> void:
+	u.row = _row(u.kind,u.enemy)
+	u.mounts = _mounts(u.row,u.organs)
+	u.height = HEIGHT[u.row]
+	u.part = _region(u.kind,u.enemy,u.get("enraged",false))
+	var height: float = u.height
+	if u.kind in ["wraith","enemy_wraith","bat","boss_crypt_lich"]:
+		height *= 1.18
+	for mount in u.mounts:
+		height = maxf(height,-mount[1].position.y*u.height)
+	var width := _bar_width(u)+6
+	var box := Rect2(u.feet-Vector2(width/2,height+12),Vector2(width,10))
+	# Each retry moves above at least one occupied interval.
+	for i in bars.size():
+		var top := box.position.y
+		for other: Rect2 in bars:
+			if box.intersects(other):
+				box.position.y = other.position.y-box.size.y
+		if box.position.y == top:
+			break
+	u.bar = box.position+Vector2(width/2,2)
+	bars.append(box)
+
+
+func reset() -> void:
+	motion.clear()
+	opacity.clear()
+	hovered = -1
+	inspected = -1
+	paused = false
+
+
+func wants_bar(u: Dictionary) -> bool:
+	if paused or u.is_boss or bar_mode == "always" or u.uid in [inspected,hovered]:
+		return true
+	return bar_mode == "smart" and (u.hp < u.current_max_hp or u.current_max_hp < u.initial_max_hp
+		or u.hp < 0.45*u.initial_max_hp)
+
+
+func update_motion(units: Array, tick: int, delta: float, fx) -> void:
+	# The visible path is sampled once per visual tick, in unzoomed pixels.
+	# Multiple simulation updates between frames cannot advance a foot twice.
+	var next := {}
+	var alphas := {}
+	for u in units:
+		var id: int = u.uid
+		var state: Dictionary = motion.get(id,{"last":u.feet,"distance":0.0,"weight":0.0,
+			"dir":Vector2.LEFT if u.enemy else Vector2.RIGHT,"last_step":-1.0})
+		if not paused and delta > 0:
+			var step: Vector2 = u.feet-state.last
+			if step.length_squared() > 0.0001:
+				state.dir = step.normalized()
+				state.distance += step.length()
+				state.last_step = fx.clock
+			state.last = u.feet
+			var walking: bool = fx.clock-state.last_step <= 0.065 and tick >= u.root_until
+			state.weight = move_toward(state.weight,float(walking),delta*(11 if walking else 7))
+		next[id] = state
+		var target := float(wants_bar(u))
+		alphas[id] = target if paused or u.is_boss else move_toward(opacity.get(id,target),target,delta*8)
+		u.pose = pose_for(u,tick,state,fx)
+	motion = next
+	opacity = alphas
+
+
+static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx) -> Dictionary:
+	var id: int = u.uid
+	var hit := clampf((fx.attack.get(id,fx.clock)-fx.clock)/0.28,0,1)
+	var hurt := clampf((fx.hurt.get(id,fx.clock)-fx.clock)/0.2,0,1)
+	var h: float = u.height
+	var phase := fposmod(state.distance/(0.93*h),1)
+	if ArmyWcRig.has_rig(u.kind):
+		phase = ArmyWcRig.walk_phase(u.kind,state.distance,h,u.organs)
+	var wind := 0.0
+	if u.target >= 0 and u.ready_tick >= tick and hit == 0:
+		wind = smoothstep(0,1,1-(u.ready_tick-tick)/6.0)
+	var rise := 0.0
+	if fx.warnings.has(id):
+		var warning: Dictionary = fx.warnings[id]
+		rise = smoothstep(0,0.76,1-(warning.due_tick-tick)/float(warning.duration))
+	return {"pos":u.feet,"height":h,"enemy":u.enemy,"organs":u.organs,
+		"time":fx.clock+id*0.43,"move_weight":state.weight,"travel_dir":state.dir,
+		"walk_phase":phase,"attack_wind":wind,"attack_hit":hit,"released":hit > 0,
+		"hurt":hurt,"brace":maxf(hurt,float(u.target >= 0)),"bump":hurt*0.55,
+		"slam_rise":rise,"slam_pound":hit if fx.slam.has(id) else 0.0}
+
+
+func render_army(canvas: Node2D, units: Array, tick: int, fx) -> void:
+	c = canvas
+	for u in units:
+		var r := Vector2(clampf(u.height*0.42,22,57),u.height*0.102)
+		c.draw_texture_rect(SHADOW,Rect2(u.feet-r,r*2),false,Color(0.38,0.36,0.45,0.63))
+	for u in units:
+		if u.uid == inspected:
+			c.draw_set_transform(u.feet,0,Vector2(1,0.32))
+			Ink.arc(c,Vector2.ZERO,36,0,TAU,40,Color(ICE,0.32),9,true)
+			Ink.arc(c,Vector2.ZERO,36,0,TAU,40,ICE,3,true)
+			c.draw_set_transform(Vector2.ZERO)
+	for entry in fx.exits:
+		var pose: Dictionary = entry.pose
+		var t := clampf((fx.clock-entry.start)/entry.duration,0,1)
+		pose[entry.mode] = t
+		_body_wc(c,entry.kind,pose,entry.part)
+	for u in units:
+		_wings(c,u.kind,u.mounts,u.pose)
+		_body_wc(c,u.kind,u.pose,u.part)
+	for u in units:
+		_accessories(c,u.kind,u.mounts,u.pose)
+	for u in units:
+		var feet: Vector2 = u.feet
+		if u.root_until > tick:
+			c.draw_texture_rect(WEB,Rect2(feet-Vector2(28,40),Vector2(56,48)),false,Color(0.84,0.91,1,0.62))
+		elif u.slow_until > tick:
+			c.draw_texture_rect(WEB,Rect2(feet-Vector2(26,13),Vector2(52,22)),false,Color(ICE,0.8))
+	for u in units:
+		_status(u,u.feet,fx.clock,tick)
+	for u in units:
+		var alpha: float = opacity.get(u.uid,0)
+		if alpha > 0.01:
+			_bar(u.bar,u,alpha)
+
+
+func _status(u: Dictionary, feet: Vector2, time: float, tick: int) -> void:
+	var height: float = u.height
+	if u.poison_until > tick:
+		for j in 3:
+			var t := fposmod(time*0.9+j*0.34,1)
+			var drop := feet+Vector2(16+3*sin(j*5+t*4),-height*(1-t)*0.78)
+			Ink.line(c,drop,drop+Vector2.UP*5,Color("6cca38"),2,true)
+			Ink.circle(c,drop,2.3,Color("c7ff74"))
+	if not u.enemy and u.stable_ticks_left <= 0 and u.decay_rate_per_sec > 0:
+		var p := feet - Vector2(7,height*0.72)
+		var crack := PackedVector2Array([p,p+Vector2(7,7),p+Vector2(1,10),p+Vector2(9,21)])
+		Ink.polyline(c, crack,Color("462e60"),3.5,true)
+		Ink.polyline(c, crack,Color("eab9ff"),1.4,true)
+		for i in 7:
+			var t := fposmod(time*0.63+i/7.0,1)
+			var a := feet+Vector2(-13+sin(i*7.0+t*4)*10,-t*height)
+			Ink.line(c, a,a+Vector2(1,-5),Color(0.66,0.87,1,1-t),2,true)
+
+
 static func _bar_width(u: Dictionary) -> float:
 	return 82.0 if u.is_boss else (24.0 if u.is_summoned_minion else 36.0)
 
 
-func _bar(p: Vector2, u: Dictionary) -> void:
+static func health_segments(u: Dictionary) -> Vector3:
+	var health: float = u.hp/float(u.initial_max_hp)
+	var cap: float = u.current_max_hp/float(u.initial_max_hp)
+	return Vector3(health,cap-health,1.0-cap)
+
+
+func _bar(p: Vector2, u: Dictionary, alpha: float) -> void:
 	var width := _bar_width(u)
-	var x := roundf(p.x-width/2)
-	var y := roundf(p.y)
-	var cap: float = width*u.current_max_hp/u.initial_max_hp
-	var hp: float = width*u.hp/u.initial_max_hp
-	var start := Vector2(x,y+2.5)
-	var tint := Color("ff705c") if u.enemy else Color("49f2be")
-	capsule(c,start,width,8,Color("091525"))
-	capsule(c,start,width,5,Color("552739") if u.enemy else Color("12504e"))
-	capsule(c,start,hp,5,tint)
-	Ink.line(c, start+Vector2(0,-1),start+Vector2(hp,-1),tint.lightened(0.43),1,true)
-	if cap < width:
-		capsule(c,start+Vector2(cap,0),width-cap,5,Color("59376e"))
-		var edge := cap
+	var h := 6.0 if u.is_boss else 4.0
+	var left := (p-Vector2(width*0.5,0)).round()
+	var parts := health_segments(u)*width
+	var tint := Color("d65f57") if u.enemy else Color("60ccca")
+	capsule(c,left,width,h+2.5,Color("101523",alpha*0.92))
+	capsule(c,left,width,h,Color("462435" if u.enemy else "18333a",alpha*0.87))
+	Ink.line(c,left,left+Vector2(parts.x,0),Color(tint,alpha),h)
+	Ink.line(c,left+Vector2(0,-h*0.35),left+Vector2(parts.x,-h*0.35),Color(tint.lightened(0.52),alpha),1)
+	if parts.z > 0:
+		var edge := width-parts.z
+		Ink.line(c,left+Vector2(edge,0),left+Vector2(width,0),Color("50475f",alpha),h)
 		while edge < width:
-			Ink.line(c, Vector2(x+edge,y+5),Vector2(x+minf(edge+3,width),y),Color("b088cc"),1.2,true)
-			edge += 5
+			Ink.line(c,left+Vector2(edge,h*0.5),left+Vector2(minf(edge+3,width),-h*0.5),Color("b0a1b4",alpha),1,true)
+			edge += 4
 
 
 static func capsule(cvs: Node2D, p: Vector2, width: float, h: float, color: Color) -> void:
