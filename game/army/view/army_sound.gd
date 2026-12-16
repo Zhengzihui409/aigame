@@ -91,6 +91,10 @@ static func _synth(key: String, loop: bool) -> AudioStreamWAV:
 		if loop:
 			env = minf(1,minf(i,frames-i)/(hz*0.014))
 		pcm.encode_s16(i*2,clampi(roundi(value*env*15400),-32767,32767))
+	if loop:
+		# The native WAV interpolator can read the next sample at the wrap.
+		# Keep a full interpolation window past the audible six-second loop.
+		pcm.append_array(pcm.slice(0,32))
 	clip.data = pcm
 	if loop:
 		clip.loop_mode = AudioStreamWAV.LOOP_FORWARD

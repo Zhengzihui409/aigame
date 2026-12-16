@@ -1202,6 +1202,9 @@ func _audio() -> void:
 	for player in sound.loops.values():
 		check(player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD and player.stream.loop_end ==
 			Sound.LOOP_SECONDS*Sound.LOOP_RATE,"loop bounds")
+		var pcm: PackedByteArray = player.stream.data
+		var end: int = 2*player.stream.loop_end
+		check(pcm.size() >= end+32 and pcm.slice(end,end+32) == pcm.slice(0,32),"PCM guard at loop boundary")
 	sound.update_ambience(1,{"phase":"PREP"})
 	check(sound.gains.hearth > 0.35 and sound.gains.drums == 0,"warm city")
 	sound.update_ambience(1,{"phase":"BATTLE","city_ratio":0.05,"intensity":0.93})
