@@ -20,19 +20,17 @@ const RogueUI = preload("res://army/view/army_roguelike_ui.gd")
 const RECYCLE_SECONDS := 1.8
 var SANS := preload("res://art/type/watch-sans.otf").duplicate() as FontFile
 var SERIF := preload("res://art/type/watch-serif.otf").duplicate() as FontFile
-const VALLEY = preload("res://art/valley.svg")
+const ArmyTheme = preload("res://army/view/army_theme.gd")
+const ArmyWcRig = preload("res://army/view/army_wc_rig.gd")
+const Units = preload("res://army/data/units.gd")
 const HALO = preload("res://art/halo.svg")
-const ICONS := {
-	"bone_marrow": preload("res://art/units/bone.svg"), "tower": preload("res://art/units/watchtower.svg"),
-	"gold": preload("res://art/units/mint.svg"), "soul": preload("res://art/ember.svg"),
-}
-const INK := Color("071323")
-const PANEL := Color("101b2df7")
-const EDGE := Color("53617a")
-const CREAM := Color("fff1d4")
-const MUTED := Color("abbfd1")
-const ICE := Color("8ce5fa")
-const GOLD := Color("f5ca82")
+const INK := ArmyTheme.INK
+const PANEL := ArmyTheme.SLATE_GLASS
+const EDGE := ArmyTheme.HAIRLINE
+const CREAM := ArmyTheme.CREAM
+const MUTED := ArmyTheme.MUTED
+const ICE := ArmyTheme.ICE
+const GOLD := ArmyTheme.GOLD
 const RED := Color("ff9386")
 const LANES := ["上路", "下路"]
 const BATTLE := Campaign.BATTLE
@@ -61,7 +59,21 @@ var unfinished: bool:
 	get: return has_run and run.d.phase in [PREP, BATTLE, Campaign.REWARD, Campaign.MAP]
 var confirm_reset := false
 var reward := RewardUI.new()
-var styles := {}
+var actors_script: Script = Actors
+var visual_time := 0.0
+var reveal := {}
+var reveal_left := 0.0
+var finale_left := 0.0
+var first_boss := ""
+var hp_mode := "smart"
+var shaking := true
+var touches := {}
+var pinching := false
+var pinch_span := 0.0
+var last_tap := -1000
+var last_point := Vector2.ZERO
+const WIN_SECONDS := 2.6
+const LOSS_SECONDS := 2.0
 var view := {}
 var workshop := PrepUI.new()
 var rogue := RogueUI.new()
@@ -97,6 +109,7 @@ var recycle_time := 0.0
 func _ready() -> void:
 	SANS.allow_system_fallback = false
 	SERIF.allow_system_fallback = false
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(sound)
 	add_child(stage)
 	stage.show_behind_parent = true
@@ -113,8 +126,8 @@ func _ready() -> void:
 	if saved.ok and run.restore(saved.snapshot):
 		has_run = true
 		sound.muted = saved.snapshot.get("muted", sound.muted)
-		if saved.snapshot.get("prep_page") in ["forge","city","scout"]:
-			workshop.page = saved.snapshot.prep_page
+		if saved.snapshot.get("prep_page")=="forge":
+			workshop.page = "forge"
 		if battle and battle.d.result != "":
 			run.commit_battle_result()
 		hud.menu = run.d.phase == BATTLE
@@ -250,10 +263,13 @@ func transition() -> void:
 	route = MapUI.new()
 	migration_left = 0
 	recycle_time = 0
-	if phase == BATTLE:
-		stage.set_camera_x(_limit(false))
-	elif bound_battle:
-		travel(false)
+	reveal_left = 0
+	finale_left = 0
+	first_boss = ""
+	reset_zoom()
+	inspect({})
+	if phase in [BATTLE,PREP]:
+		stage.set_camera_x(_limit(phase==PREP))
 	accumulator = 0
 	speed = 1
 	workshop = PrepUI.new()
@@ -268,7 +284,14 @@ func transition() -> void:
 		sound.play("start")
 	elif phase in [Campaign.REWARD, Campaign.CAMPAIGN_WIN, Campaign.CAMPAIGN_LOSS]:
 		var won := phase != Campaign.CAMPAIGN_LOSS
-		recycle_time = RECYCLE_SECONDS if won else 0.0
+		if phase==Campaign.REWARD:
+			recycle_time = RECYCLE_SECONDS
+			var row: Dictionary = run.d.history.back()
+			var boss: String = row.get("boss_kind","")
+			if boss and row.result==Battle.VICTORY_BOSS and not profile.d.discoveries.enemies.get(boss,{}).get("kills",0):
+				first_boss = boss
+		else:
+			finale_left = WIN_SECONDS if won else LOSS_SECONDS
 		sound.play("win" if won else "lose")
 	checkpoint()
 	refresh()
@@ -276,7 +299,7 @@ func transition() -> void:
 
 
 func refresh(sync_stage := true) -> void:
-	stage.visible = phase == BATTLE or recycle_time > 0
+	stage.visible = phase in [PREP,BATTLE,Campaign.REWARD] or finale_left>0
 	if phase == BATTLE:
 		view = battle.ui_state()
 		if battle != bound_battle:
@@ -285,13 +308,43 @@ func refresh(sync_stage := true) -> void:
 		if sync_stage:
 			stage.tick_visual(0.0, battle.paused)
 		stage.set_overlay(hud.overlay(self))
-	elif recycle_time == 0 and bound_battle:
+	elif phase == PREP:
+		if bound_battle:
+			bound_battle = null
+			stage.bind(null)
+		if stage.has_method("set_preview_state"):
+			var wave: Dictionary = run.d.wave
+			stage.set_overlay({"show_world_bars":false,"tray_height":0})
+			stage.set_preview_state({"city":prep,"gate_hp":prep.gate_hp,"gate_max_hp":C.GATE_HP,
+				"theme":wave.get("theme",""),"wave_spec":wave,"enemy_preview":wave.plan})
+	elif phase==HUB and run.d.phase in [BATTLE,Campaign.REWARD]:
+		# Park the bound scene with its snapshot when only the hub covers it.
+		pass
+	elif phase!=Campaign.REWARD and finale_left<=0 and bound_battle:
 		bound_battle = null
 		stage.bind(null)
 	queue_redraw()
 
 
+func _finish_film() -> void:
+	reveal_left = 0
+	reveal = {}
+	finale_left = 0
+	recycle_time = 0
+	migration_left = 0
+	_cancel_press()
+	regions.clear()
+	refresh()
+
+
+func _film() -> bool:
+	return reveal_left>0 or finale_left>0 or migration_left>0 or recycle_time>0
+
+
 func _cancel_press() -> void:
+	touches.clear()
+	pinching = false
+	last_tap = -1000
 	finger = -1
 	pressed = ""
 	map_press = false
@@ -305,6 +358,8 @@ func interrupt() -> void:
 		return
 	city.close()
 	if phase == BATTLE:
+		inspect({})
+		hud.lane = -1
 		battle.paused = true
 		hud.menu = true
 		hud.legend = false
@@ -334,13 +389,14 @@ func _notification(what: int) -> void:
 
 func back() -> void:
 	_cancel_press()
+	if _film():
+		_finish_film()
+		return
 	if confirm_reset:
 		confirm_reset = false
 		replay = {}
 	elif world:
 		world = null
-	elif migration_left > 0:
-		migration_left = 0
 	elif phase == Campaign.MAP:
 		if route.menu:
 			route.menu = false
@@ -352,6 +408,8 @@ func back() -> void:
 	elif phase == BATTLE:
 		if hud.legend:
 			hud.close_legend(battle)
+		elif hud.inspected:
+			inspect({})
 		elif hud.menu:
 			hud.menu = false
 		elif city.open():
@@ -361,8 +419,6 @@ func back() -> void:
 			hud.lane = -1
 		else:
 			interrupt()
-	elif recycle_time > 0:
-		recycle_time = 0.0
 	elif phase == PREP:
 		if not rogue.back() and not workshop.back():
 			workshop.modal = "menu"
@@ -373,41 +429,59 @@ func back() -> void:
 	_trace("back")
 
 
+func _ambience(delta: float) -> void:
+	if not sound.has_method("update_ambience"):
+		return
+	var fighting := phase==BATTLE
+	var danger := 0
+	var boss := {}
+	if fighting:
+		for line in view.lanes:
+			danger = maxi(danger,line.danger.level)
+		for unit in view.units:
+			if unit.is_boss:
+				boss = unit
+				break
+	sound.update_ambience(delta,{"phase":phase,"city_ratio":city_ratio(),
+		"intensity":minf(1.0,view.units.size()/28.0) if fighting else 0.0,
+		"boss_active":not boss.is_empty(),"boss_enraged":boss.get("enraged",false),
+		"danger":danger,"paused":fighting and battle.paused,"in_workshop":phase==PREP and workshop.page=="forge"})
+
+
 func _process(delta: float) -> void:
+	visual_time += delta
+	_ambience(delta)
+	if _film():
+		if recycle_time>0:
+			stage.tick_visual(delta,false)
+		recycle_time = maxf(0,recycle_time-delta)
+		finale_left = maxf(0,finale_left-delta)
+		reveal_left = maxf(0,reveal_left-delta)
+		migration_left = maxf(0,migration_left-delta)
+		if not _film():
+			_finish_film()
+		queue_redraw()
+		return
+	if phase==PREP:
+		if stage.has_method("set_preview_state") and workshop.page!="forge":
+			stage.tick_visual(delta,false)
+		queue_redraw()
 	if pan_elapsed < PAN_SECONDS:
 		pan_elapsed = minf(PAN_SECONDS, pan_elapsed + delta)
 		stage.set_camera_x(lerpf(pan_from, pan_to, smoothstep(0, PAN_SECONDS, pan_elapsed)))
 		if phase == BATTLE:
 			stage.set_overlay(hud.overlay(self))
 		queue_redraw()
-	if recycle_time > 0:
-		stage.tick_visual(delta, false)
-		recycle_time = maxf(0, recycle_time - delta)
-		if recycle_time == 0:
-			regions.clear()
-			refresh()
-			_trace("receipt")
-		return
 	if message_time > 0:
 		message_time -= delta
 		if message_time <= 0:
 			queue_redraw()
-	if migration_left > 0:
-		migration_left = maxf(0, migration_left - delta)
-		if migration_left == 0:
-			_cancel_press()
-			regions.clear()
-		queue_redraw()
-		return
 	if phase == Campaign.MAP and not route.menu and not confirm_reset:
 		route.pulse += delta
 		queue_redraw()
 	if phase != BATTLE:
 		return
-	if is_in_city():
-		hud.pulse += delta
-		if view.lanes[0].danger.level == 2 or view.lanes[1].danger.level == 2:
-			queue_redraw()
+	hud.pulse += delta
 	var eff := Battle.effective_speed(speed, is_in_city(), battle.paused or hud.legend)
 	if eff == 0:
 		return
@@ -454,28 +528,105 @@ func is_in_city() -> bool:
 	return stage.in_city()
 
 
+func city_ratio() -> float:
+	return stage.city_camera_ratio() if stage.has_method("city_camera_ratio") else (1.0 if stage.in_city() else 0.0)
+
+
 func travel(left: bool) -> void:
 	city.close()
+	reset_zoom()
+	inspect({})
 	pan_from = _camera()
 	pan_to = _limit(left)
 	pan_elapsed = 0
 
 
+func zoom_level() -> float:
+	return stage.view_zoom() if stage.has_method("view_zoom") else stage.scale.x
+
+
+func _constrain() -> void:
+	stage.position = stage.position.clamp(Vector2(width,720)*(1.0-stage.scale.x),Vector2.ZERO)
+
+
+func zoom_to(value: float,focus: Vector2) -> void:
+	if stage.has_method("set_view_zoom"):
+		stage.set_view_zoom(value,focus)
+	else:
+		var z := clampf(value,1,2.5)
+		stage.position = focus-(focus-stage.position)*z/stage.scale.x
+		stage.scale = Vector2.ONE*z
+		_constrain()
+	stage.set_overlay(hud.overlay(self))
+	queue_redraw()
+
+
+func reset_zoom() -> void:
+	if stage.has_method("reset_view_zoom"):
+		stage.reset_view_zoom()
+	else:
+		stage.scale = Vector2.ONE
+		stage.position = Vector2.ZERO
+	queue_redraw()
+
+
+func _local(pos: Vector2) -> Vector2:
+	return stage.to_local(pos)
+
+
+func inspect(unit: Dictionary) -> void:
+	hud.inspected = unit
+	if stage.has_method("set_inspected_unit"):
+		stage.set_inspected_unit(unit.get("uid",-1))
+
+
+func unit_at(pos: Vector2) -> Dictionary:
+	if stage.has_method("unit_at_screen"):
+		var picked: Dictionary = stage.unit_at_screen(pos)
+		if picked:
+			var uid: int = picked.get("uid",picked.get("id",-1))
+			for unit in view.units:
+				if unit.uid==uid:
+					return unit
+		return {}
+	var best := {}
+	var dist := 44.0
+	for unit in stage._state.get("units",[]):
+		var foot: Vector2 = stage.world_to_screen(unit.get("display_pos",Vector2(unit.x,unit.y)))
+		var d := _local(pos).distance_to(foot-Vector2(0,unit.get("height",58)*.45))
+		if d<dist:
+			best = unit
+			dist = d
+	return best
+
+
 func pick(pos: Vector2) -> int:
-	return -1 if world_x(pos) < C.DROP_MIN else stage.pick_lane(pos - stage.position)
+	return -1 if world_x(pos) < C.DROP_MIN else stage.pick_lane(_local(pos))
 
 
 func world_x(pos: Vector2) -> float:
-	return stage.screen_to_world(pos - stage.position).x
+	return stage.screen_to_world(_local(pos)).x
 
 
 func pick_city_slot(pos: Vector2) -> Dictionary:
-	return stage.pick_city_slot(pos)
+	if phase==PREP and not stage.has_method("set_preview_state"):
+		return workshop.city.pick(pos)
+	return stage.pick_city_slot(_local(pos))
 
 
 func _ground(pos: Vector2) -> void:
+	if battle.paused and not hud.legend and not hud.mode:
+		var unit := unit_at(pos)
+		if unit or hud.inspected:
+			inspect(unit)
+			hud.menu = false
+			hud.lane = -1
+			return
 	if hud.menu or hud.legend:
 		hud.act(self, "ground", pos)
+		return
+	if hud.lane>=0 and hud.mode=="":
+		hud.lane = -1
 		return
 	if hud.mode in ["summon", "flag"] and world_x(pos) < C.DROP_MIN:
 		return
@@ -495,9 +646,42 @@ func hit(pos: Vector2) -> String:
 		if regions[key].has_point(pos):
 			return key
 	if phase == BATTLE and not (hud.legend or hud.menu or confirm_reset):
-		if pos.y < 74 or pos.y >= Hud.TRAY_Y or city.bounds.has_point(pos) or hud.transfer_rect.has_point(pos):
+		if pos.y < 62 or city.bounds.has_point(pos) or hud.transfer_rect.has_point(pos):
 			return "blocked"
 	return "ground"
+
+
+func _gesture(e: InputEvent) -> bool:
+	if phase!=BATTLE or hud.legend or confirm_reset:
+		return false
+	if e is InputEventMouseButton and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		if e.pressed and hit(e.position)=="ground":
+			zoom_to(zoom_level()*(1.16 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),e.position)
+		return true
+	if e is InputEventScreenTouch:
+		if e.pressed:
+			touches[e.index] = e.position
+			if touches.size()==2 and map_press and hit(e.position)=="ground":
+				var pair := touches.values()
+				pinch_span = pair[0].distance_to(pair[1])
+				pinching = true
+				pressed = ""
+				finger = -1
+				last_tap = -1000
+		else:
+			touches.erase(e.index)
+			if pinching and touches.is_empty():
+				_cancel_press()
+				return true
+	elif e is InputEventScreenDrag and touches.has(e.index):
+		touches[e.index] = e.position
+		if pinching and touches.size()==2:
+			var pair := touches.values()
+			var span: float = pair[0].distance_to(pair[1])
+			if pinch_span>=10 and span>=10:
+				zoom_to(zoom_level()*span/pinch_span,(pair[0]+pair[1])*.5)
+			pinch_span = span
+	return pinching
 
 
 func _input(e: InputEvent) -> void:
@@ -505,6 +689,8 @@ func _input(e: InputEvent) -> void:
 		# Android already delivers its Back key via WM_GO_BACK_REQUEST.
 		if not OS.has_feature("android"):
 			back()
+		return
+	if _gesture(e):
 		return
 	if e is InputEventMouseMotion or e is InputEventScreenDrag:
 		if (e is InputEventScreenDrag and e.index != finger) or (e is InputEventMouseMotion and finger >= 0):
@@ -517,9 +703,18 @@ func _input(e: InputEvent) -> void:
 			drag_started = true
 			if map_press:
 				city.close()
-				var dx := pointer.x - last.x
-				stage.pan_camera_by_screen_dx(dx)
-				stage.set_overlay(hud.overlay(self))
+				last_tap = -1000
+				var movement := pointer-last
+				if phase==BATTLE and not is_equal_approx(zoom_level(),1):
+					if stage.has_method("pan_view"):
+						stage.pan_view(movement)
+					else:
+						stage.position += movement
+						_constrain()
+				else:
+					stage.pan_camera_by_screen_dx(movement.x)
+				if phase==BATTLE:
+					stage.set_overlay(hud.overlay(self))
 		elif phase == BATTLE and hud.mode != "":
 			stage.set_overlay(hud.overlay(self))
 		queue_redraw()
@@ -536,7 +731,10 @@ func _input(e: InputEvent) -> void:
 		pointer = origin
 		pressed = hit(origin)
 		drag_started = false
-		map_press = phase == BATTLE and pressed == "ground" and not (confirm_reset or hud.legend or hud.menu)
+		map_press = pressed=="ground" and not (confirm_reset or _film()) and (
+			(phase==BATTLE and not hud.legend) or (phase==PREP and workshop.can_pan(self)))
+		if not map_press:
+			last_tap = -1000
 		if map_press:
 			pan_elapsed = PAN_SECONDS
 		if phase == BATTLE and hud.mode != "":
@@ -547,6 +745,14 @@ func _input(e: InputEvent) -> void:
 		pointer = e.position
 		var action := hit(pointer)
 		if not e.canceled and not drag_started and action != "blocked" and action == pressed and origin.distance_to(pointer) <= DRAG_THRESHOLD:
+			if phase==BATTLE and action=="ground" and not hud.mode and not hud.legend and not confirm_reset and not unit_at(pointer) and not pick_city_slot(pointer):
+				var now := Time.get_ticks_msec()
+				if now-last_tap<320 and pointer.distance_to(last_point)<30:
+					reset_zoom()
+					last_tap = -1000
+					return
+				last_tap = now
+				last_point = pointer
 			activate(action, pointer)
 		pressed = ""
 		map_press = false
@@ -577,13 +783,16 @@ func _choose_route(action: String) -> void:
 func activate(action: String, pos: Vector2) -> void:
 	if regions.is_empty():
 		return
+	if action.begins_with("landmark/"):
+		action = action.get_slice("/",1)
 	if action != "ground":
 		sound.play("click")
 	if action == "save_again":
 		if checkpoint():
 			message_time = 0
-	elif migration_left > 0:
-		migration_left = 0
+	elif _film():
+		_finish_film()
+		return
 	elif world:
 		if action == "embark":
 			_depart()
@@ -593,8 +802,7 @@ func activate(action: String, pos: Vector2) -> void:
 			world.difficulty(self,action.get_slice("/",1))
 		elif action.begins_with("chapter/"):
 			world.selected = action.get_slice("/",1)
-	elif recycle_time > 0:
-		recycle_time = 0
+
 	elif confirm_reset:
 		if action == "new":
 			_depart(replay)
@@ -604,6 +812,8 @@ func activate(action: String, pos: Vector2) -> void:
 		_home()
 	elif action in ["continue", "recap"]:
 		in_hub = false
+		if phase==PREP:
+			stage.set_camera_x(_limit(true))
 	elif action == "restart":
 		confirm_reset = true
 	elif action in ["again","depart"]:
@@ -637,7 +847,11 @@ func activate(action: String, pos: Vector2) -> void:
 		if rogue.act(self,action):
 			checkpoint()
 	elif phase == PREP:
-		if action == "start" and prep.barracks.all(func(b): return b.card_id == ""):
+		if action=="journey":
+			migration_left = MapUI.SECONDS
+		elif action=="ground" and workshop.can_pan(self):
+			workshop.city.select(pick_city_slot(pos))
+		elif action == "start" and prep.barracks.all(func(b): return b.card_id == ""):
 			workshop.modal = "empty"
 		elif (action == "start" or (action == "force_start" and workshop.modal == "empty")) and run.start_battle():
 			transition()
@@ -651,6 +865,7 @@ func activate(action: String, pos: Vector2) -> void:
 			changed = city.act(self, action)
 		else:
 			if action not in ["speed","mute","help","resume"]:
+				inspect({})
 				city.close()
 			hud.act(self, action, pos)
 		if changed or battle.paused:
@@ -678,14 +893,22 @@ func tell(s: String) -> void:
 
 func _draw() -> void:
 	regions.clear()
-	if recycle_time > 0:
-		panel(Rect2(width / 2 - 230, 614, 460, 78), PANEL, GOLD, true)
-		label("灵魂回收 · 入账 %d 灵" % view.summary.recycle.received, width / 2 - 75, 653, 22, ICE, true)
-		button("skip", Rect2(width / 2 + 70, 630, 135, 46), "继续")
+	if finale_left>0:
+		reward.finale(self)
 		return
-	if not in_hub and phase not in [BATTLE, WORLD, Campaign.MAP] and migration_left <= 0:
-		draw_texture_rect(VALLEY, Rect2(0, 0, width, 720), false)
-		draw_rect(Rect2(0, 0, width, 720), Color("060c1abc"))
+	if reveal_left>0:
+		workshop.reveal_card(self,reveal)
+		return
+	if recycle_time>0:
+		if first_boss:
+			ArmyTheme.draw_boss_splash(self,first_boss,Rect2(width/2-192,76,384,216))
+			panel(Rect2(width/2-192,247,384,49))
+			label(Units.DEFS[first_boss].name+" · 陨落",width/2,271,26,CREAM,true)
+		panel(Rect2(width/2-125,621,250,62))
+		icon("soul",Vector2(width/2-84,652),42)
+		label("回收 +%d   ·   跳过"%run.d.history.back().recycle.received,width/2+23,651,20,ICE)
+		regions.skip = Rect2(0,0,width,720)
+		return
 	if world:
 		world.draw(self)
 	elif migration_left > 0:
@@ -706,7 +929,7 @@ func _draw() -> void:
 		button("save_again",Rect2(width/2-126,375,252,58),"重试保存","gold",22)
 	if confirm_reset:
 		dialog(590, 266)
-		label("重开将覆盖本局进度", width/2, 297, 28, RED, true)
+		label("将覆盖 · "+wave_position(run.d.wave),width/2,297,23,RED,true)
 		if replay.get("difficulty","normal") == "blood_moon":
 			blood_tag(Vector2(width/2+209,297))
 		var id: String = replay.starter_id if replay else profile.d.selected_starter
@@ -717,8 +940,8 @@ func _draw() -> void:
 		button("new", Rect2(width/2+23,386,212,58), "同种子再战" if replay else "开始新局", "gold")
 	if message_time > 0 and not (phase == BATTLE and hud.mode == "summon" and pick(pointer) >= 0):
 		var y := 546 if phase == BATTLE and not hud.menu else 95
-		if phase == BATTLE and hud.mode == "transfer":
-			y = 164
+		if phase == BATTLE and hud.lane>=0:
+			y = 155
 		panel(Rect2(width / 2 - 218, y, 436, 44), INK, GOLD)
 		label(message, width / 2, y + 22, 18, GOLD)
 
@@ -732,26 +955,7 @@ func label(s: String, x: float, y: float, size := 18, color := CREAM, title := f
 
 
 func panel(r: Rect2, fill := PANEL, border := EDGE, stitched := false) -> void:
-	var key := [fill, border, stitched]
-	if not styles.has(key):
-		var box := StyleBoxFlat.new()
-		box.bg_color = fill
-		box.border_color = border
-		box.set_border_width_all(1)
-		box.set_corner_radius_all(9 if stitched else 5)
-		if stitched:
-			box.shadow_size = 9
-			box.shadow_color = Color("030916a0")
-		styles[key] = box
-	draw_style_box(styles[key], r)
-	if stitched:
-		var inner := r.grow(-6)
-		for a in [inner.position, inner.end]:
-			for b in [Vector2(inner.end.x, inner.position.y), Vector2(inner.position.x, inner.end.y)]:
-				draw_dashed_line(a, b, Color(border, 0.57), 1.0, 5)
-		for x in [inner.position.x, inner.end.x]:
-			for y in [inner.position.y, inner.end.y]:
-				diamond(Vector2(x, y), 4, GOLD)
+	ArmyTheme.thin_plate(self,r,fill,border,10 if stitched else 7)
 
 
 func diamond(p: Vector2, radius: float, color: Color) -> void:
@@ -760,42 +964,34 @@ func diamond(p: Vector2, radius: float, color: Color) -> void:
 
 
 func button(key: String, r: Rect2, s: String, style := "", size := 18) -> void:
-	var bg := Color("192f46")
-	var border := EDGE
-	var fg := CREAM
-	match style:
-		"gold":
-			bg = Color("e9b96e")
-			border = CREAM
-			fg = Color("2b1a15")
-		"green":
-			bg = Color("144237")
-			border = Color("77e7b8")
-			fg = Color("aeffdb")
-		"ice":
-			bg = Color("17445c")
-			border = ICE
-			fg = ICE
-		"off":
-			bg = INK
-			fg = Color("728497")
-	if style != "off":
+	if style!="off":
 		regions[key] = r
-		if r.has_point(pointer):
-			bg = bg.lightened(0.11)
-			border = CREAM
-		if pressed == key:
-			bg = bg.darkened(0.22)
-	panel(r, bg, border)
-	if style == "gold":
-		draw_rect(r.grow(-4), Color("865129"), false, 1)
-		for x in [r.position.x + 12, r.end.x - 12]:
-			diamond(Vector2(x, r.get_center().y), 4, fg)
-	label(s, r.get_center().x, r.get_center().y, size, fg, style == "gold")
+	var variant: String = {"gold":"primary","green":"ice","":"thin"}.get(style,style)
+	ArmyTheme.btn(self,r,s,SERIF if variant=="primary" else SANS,variant,size,r.has_point(pointer))
 
 
-func icon(key: String, p: Vector2, span: float) -> void:
-	draw_texture_rect(ICONS.get(key, ICONS.soul), Rect2(p - Vector2.ONE * span / 2, Vector2.ONE * span), false)
+func resources(left: float,y: float) -> void:
+	icon("shield",Vector2(left+18,y),41)
+	label("%d / %d"%[prep.gate_hp,C.GATE_HP],left+101,y,20)
+	icon("gold",Vector2(left+202,y),40)
+	label(str(prep.gold),left+252,y,21,GOLD)
+	icon("soul",Vector2(left+313,y),40)
+	label("%d / %d"%[prep.mana,prep.mana_cap],left+388,y,20,ICE)
+
+
+func shade_foot() -> void:
+	draw_primitive([Vector2(0,470),Vector2(width,470),Vector2(width,720),Vector2(0,720)],
+		[Color("07132300"),Color("07132300"),Color("050e1bf5"),Color("050e1bf5")],[])
+
+
+func icon(key: String,p: Vector2,span: float) -> void:
+	var box := Rect2(p-Vector2.ONE*span/2,Vector2.ONE*span)
+	if key=="tower":
+		ArmyTheme.draw_building_wc(self,"gate",box)
+	elif key=="bone_marrow":
+		ArmyTheme.draw_organ_wc(self,key,box)
+	else:
+		ArmyTheme.draw_resource_wc(self,key,box)
 
 
 func glow(p: Vector2, span: float, color: Color) -> void:
@@ -803,16 +999,50 @@ func glow(p: Vector2, span: float, color: Color) -> void:
 
 
 func face(card: Dictionary, x: float, y: float, w: float) -> void:
-	var size := Vector2(w, w * 1.18)
-	var center := Vector2(x, y)
-	glow(center, w * 1.8, Color(ICE, 0.32 if card.organs.size() > 1 else 0.16))
-	Actors.draw_portrait(self, card.kind, card.organs, Rect2(center - size / 2, size))
+	portrait(card,Rect2(x-w/2,y-w*.56,w,w*1.12))
+
+
+func portrait(card: Dictionary,box: Rect2,live := false) -> void:
+	var kind: String = card.kind
+	var organs: Array = card.get("organs",[])
+	if actors_script.has_method("draw_live_preview") and (live or organs.size()>1):
+		actors_script.call("draw_live_preview",self,kind,organs,box,visual_time if live else 0.0)
+		return
+	var part := ArmyTheme.unit_region(kind)
+	if not part:
+		return
+	var h := minf(box.size.y,box.size.x/part.region.size.aspect())
+	var p := box.get_center()
+	var rigged := live and ArmyWcRig.has_rig(kind)
+	if rigged:
+		h = minf(h,box.size.x/1.55)
+		ArmyWcRig.draw_unit(self,kind,{"pos":p+Vector2(0,h*.46),"height":h,"time":visual_time,
+			"organs":organs,"walk_phase":fposmod(visual_time*.38,1),"move_weight":.12})
+	else:
+		if live:
+			p.y += sin(visual_time*2.2)*h*.017
+		ArmyTheme.draw_unit_wc(self,kind,Rect2(p-box.size/2,box.size))
+	var attachments := organs.duplicate()
+	attachments.erase(Units.DEFS[kind].get("native",""))
+	attachments.sort()
+	for i in attachments.size():
+		var organ: String = attachments[i]
+		if rigged and organ=="bat_wing" and kind=="skeleton":
+			continue
+		var size := minf(box.size.x,h)*(.54 if organ=="bat_wing" else .29)
+		var at := p+Vector2(-.22 if i%2==0 else .22,-.06+floorf(i/2.0)*.17)*h
+		if kind in ["skeleton","archer","iron_guard","necromancer","wraith"]:
+			at = p+Vector2(-.105 if i%2==0 else .11,-.055+floorf(i/2.0)*.107)*h
+			size *= .86
+		if organ=="bat_wing":
+			at = p-Vector2(.23,.14)*h
+		ArmyTheme.draw_graft_wc(self,organ,Rect2(at-Vector2.ONE*size/2,Vector2.ONE*size))
 
 
 func dialog(w: float, h: float) -> void:
 	regions.clear()
-	draw_rect(Rect2(0,0,width,720), Color("020611d9"))
-	panel(Rect2(width/2-w/2,360-h/2,w,h), PANEL, GOLD, true)
+	draw_rect(Rect2(0,0,width,720), Color("020611a8"))
+	panel(Rect2(width/2-w/2,360-h/2,w,h), Color("0c1420f2"), EDGE, true)
 
 
 func menu() -> void:
@@ -824,15 +1054,8 @@ func menu() -> void:
 
 
 func sigil(p: Vector2, radius: float, tint: Color) -> void:
-	glow(p, radius*3.6, Color(tint, 0.23))
-	for r in [radius*0.81,radius*0.94,radius]:
-		draw_arc(p,r,0,TAU,96,Color(tint,0.41),1.4,true)
-	for i in 32:
-		var dir := Vector2.from_angle(i*TAU/32)
-		draw_line(p+dir*radius*0.81,p+dir*radius*0.93,Color(tint,0.48),1.2,true)
-		if not i%4:
-			hud._gem(self,p+dir*radius,6,tint)
+	draw_arc(p,radius,0,TAU,88,Color(tint,.35),1.0,true)
 
 
 func _draw_organ_badge(canvas, organ_id: String, rect: Rect2, silhouette := false) -> void:
-	Actors.draw_organ_icon(canvas, organ_id, rect, silhouette)
+	ArmyTheme.draw_organ_wc(canvas, organ_id, rect, silhouette)

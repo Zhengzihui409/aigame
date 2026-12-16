@@ -1,6 +1,5 @@
 extends RefCounted
-const Citadel = preload("res://army/view/army_citadel.gd")
-const Actors = preload("res://army/view/army_actors.gd")
+const ArmyTheme = preload("res://army/view/army_theme.gd")
 const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
 const City = preload("res://army/sim/army_city.gd")
@@ -10,7 +9,7 @@ const Campaign = preload("res://army/sim/army_campaign.gd")
 const Hub = preload("res://army/view/army_hub_ui.gd")
 const Starters = preload("res://army/data/starters.gd")
 const RESULTS := {"VICTORY_BREACH":"提前破营","VICTORY_DEFEND":"守城功成","VICTORY_SIEGE":"攻破要塞",
-	"VICTORY_HOLD":"坚守功成","VICTORY_BOSS":"骨王伏诛","DEFEAT":"城门失守","DEFEAT_TIMEOUT":"破垒超时"}
+	"VICTORY_HOLD":"坚守功成","VICTORY_BOSS":"骨王伏诛","DEFEAT":"城门失守","DEFEAT_TIMEOUT":"攻城超时"}
 var selected := ""
 var modal := ""
 var target := ""
@@ -84,7 +83,7 @@ static func remains(u,item: Dictionary,r: Rect2,stored := false) -> void:
 	var x := r.position.x
 	var y: float = r.position.y
 	u.hud._plate(u,r,u.INK,u.hud.BRONZE)
-	Actors.draw_portrait(u,item.kind,[],Rect2(x+14,y+9,86,79),true)
+	ArmyTheme.draw_unit_wc(u,item.kind,Rect2(x+14,y+9,86,79),true)
 	u.label(Units.DEFS[item.kind].name,x+164,y+48,19,u.CREAM,true)
 	var span := 36 if stored and item.pool.size()>2 else 48
 	for i in item.pool.size():
@@ -135,8 +134,13 @@ func draw(u) -> void:
 	var x: float = u.width/2
 	var d: Dictionary = u.run.d
 	if d.phase == Campaign.REWARD:
+		if not u.bound_battle:
+			ArmyTheme.draw_scene(u,"battle_valley",Rect2(0,0,u.width,720))
+		u.draw_rect(Rect2(0,0,u.width,720),Color("030c18a0"))
 		_reward(u,x,d.reward,d.history.back())
 	else:
+		ArmyTheme.draw_scene(u,"migrate_king" if d.phase==Campaign.CAMPAIGN_WIN else "battle_valley",Rect2(0,0,u.width,720),u.width>1440)
+		u.draw_rect(Rect2(0,0,u.width,720),Color("020c19c4"))
 		_recap(u,x,d.report)
 	match modal:
 		"findings": _findings(u,x)
@@ -187,52 +191,51 @@ func _ledger(h: Dictionary) -> String:
 
 
 func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
-	u.draw_rect(Rect2(0,0,u.width,100),Color("080f1bf2"))
-	u.label(u.wave_position(h),x-469,26,20,u.CREAM,true)
-	u.label(_outcome(h),x-469,66,27,u.GOLD,true)
+	u.panel(Rect2(x-609,19,1218,81))
+	u.label("第 %d 波 · "%u.run.d.wave_index+_outcome(h),x-472,58,22,u.CREAM,true)
 	var ledger := _ledger(h)
-	var prize := ""
-	if h.get("stage_trophy_gold",0)>0:
-		prize = "关末赏金 +%d金"%h.stage_trophy_gold
-	elif h.get("bounty_gold",0)>0:
-		prize = "强袭赏金 +%d金"%h.bounty_gold
-	u.label("+%d金"%h.gold_income,x-239,31 if prize else 50,25,u.GOLD)
-	if prize:
-		u.label(prize,x-239,70,18,u.GOLD,true)
+	var prize: int = h.get("stage_trophy_gold",0)
+	var bounty: int = h.get("bounty_gold",0)
+	u.icon("gold",Vector2(x-310,57),44)
+	u.label("+%d"%h.gold_income,x-248,43 if prize or bounty else 57,24,u.GOLD)
+	if prize or bounty:
+		u.label("含赏金 %d"%(prize+bounty),x-239,76,18,u.MUTED)
+	u.icon("soul",Vector2(x-149,57),43)
+	u.button("ledger",Rect2(x-121,33,132,52),"回收 +%d"%h.recycle.received,"ice",19)
 	if ledger:
-		u.label(ledger,x+243,74,18,u.GOLD)
-	u.button("ledger",Rect2(x-157,23,157,54),"回灵 +%d  ?"%h.recycle.received,"ice",20)
-	u.label("门伤 %d    首损 %s    击杀 %d"%[h.gate_damage_by_lane[0]+h.gate_damage_by_lane[1],_first(h),h.kills],x+243,31 if ledger else 49,20)
-	u.button("menu",Rect2(x+538,23,74,53),"菜单")
-	if h.get("blueprint_unlocked","")=="furnace":
-		u.label("援军 · 三选一",x-515,147,24,u.GOLD,true)
-		u.hud._plate(u,Rect2(x-410,110,481,69),Color("102438"),u.GOLD,20)
-		u.glow(Vector2(x-347,143),161,Color("73cfee57"))
-		Citadel.draw_building_icon(u,"furnace",1,Rect2(x-399,104,90,80))
-		u.label("解锁蓝图 · 血肉熔炉",x-133,131,23,u.GOLD,true)
-		u.label("可在空地建造",x-133,160,18,u.ICE)
-		u.hud._gem(u,Vector2(x+26,144),10,u.ICE)
+		u.label(ledger,x+271,57,18,u.CREAM)
 	else:
-		u.label("援军 · 三选一",x-261,149,25,u.GOLD,true)
-	u.label("遗骸  %d"%r.remains.size(),x+220,149,25,u.GOLD,true)
-	u.label("%d 金"%u.prep.gold,x+414,149,19,u.GOLD)
-	u.label("%d / %d 灵"%[u.prep.mana,u.prep.mana_cap],x+546,149,19,u.ICE)
+		u.label("门伤 %d   ·   击杀 %d"%[h.gate_damage_by_lane[0]+h.gate_damage_by_lane[1],h.kills],x+255,57,20)
+	u.button("menu",Rect2(x+520,33,72,52),"菜单")
+	u.label("援军 · 三选一",x-488,145,24,u.CREAM,true)
+	if h.get("blueprint_unlocked","")=="furnace":
+		u.icon("blueprint",Vector2(x-321,144),58)
+		u.label("血肉熔炉蓝图",x-194,144,22,u.GOLD,true)
+		ArmyTheme.draw_building_wc(u,"furnace",Rect2(x-97,105,86,76))
+	u.label("遗骸  %d"%r.remains.size(),x+183,145,23,u.CREAM,true)
+	u.label("%d 金"%u.prep.gold,x+375,145,20,u.GOLD)
+	u.label("%d / %d 灵"%[u.prep.mana,u.prep.mana_cap],x+535,145,20,u.ICE)
 	for i in r.choices.size():
 		var k: String = r.choices[i]
 		var cx: float = x-496+229*i
 		var card := City.resolve_card(u.prep,Units.card("",k))
 		var active: bool = k == (r.picked if r.picked else selected)
 		var rect := Rect2(cx-109,189,218,360)
-		u.hud._plate(u,rect,Color("132d41") if active else Color("0f1729"),u.GOLD if active else u.hud.BRONZE,23)
-		u.sigil(Vector2(cx,309),85,u.GOLD if active else u.ICE)
-		u.face(card,cx,304,146)
-		u._draw_organ_badge(u,card.native,Rect2(cx-25,375,50,50))
-		u.label(card.name,cx,446,24,u.GOLD,true)
-		u.hud._mark(u,Vector2(cx-72,487),"HOLD",u.ICE,0.55)
-		u.hud._mark(u,Vector2(cx+22,487),"ATTACK",u.RED,0.55)
-		u.label(str(card.hp),cx-33,487)
-		u.label(str(card.damage),cx+58,487)
-		u.label("速 %s    距 %s"%[card.speed,card.reach],cx,521,18,u.MUTED)
+		if active:
+			rect.position.y -= 10
+			u.diamond(Vector2(cx,rect.position.y-4),9,u.ICE)
+		ArmyTheme.parchment_card(u,rect,active)
+		var y := rect.position.y
+		var ink := ArmyTheme.PARCHMENT_INK
+		u.label(card.name,cx,y+37,24,ink,true)
+		u.portrait(card,Rect2(cx-89,y+62,178,153),active)
+		u._draw_organ_badge(u,card.native,Rect2(cx-79,y+228,47,47))
+		u.label(Organs.DEFS[card.native].name,cx+29,y+251,19,ink,true)
+		u.hud._mark(u,Vector2(cx-74,y+300),"HOLD",Color("325664"),.55)
+		u.hud._mark(u,Vector2(cx+20,y+300),"ATTACK",Color("873627"),.55)
+		u.label(str(card.hp),cx-35,y+300,19,ink)
+		u.label(str(card.damage),cx+60,y+300,19,ink)
+		u.label("每批 %d   ·   召援 %d灵"%[card.batch,card.cost],cx,y+333,18,ink)
 		if not r.picked:
 			u.regions["pick/"+k] = rect
 		elif not active:
@@ -253,7 +256,7 @@ func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 	else:
 		u.label("已跳过" if r.picked=="skip" else "获得 "+Units.DEFS[r.picked].name,x-261,630,24,u.ICE,true)
 	var junction: bool = u.run.d.mode == Campaign.CHAPTER and h.stage_wave == h.stage_waves
-	u.button("next",Rect2(x+106,598,504,65),"选择路线" if junction else "下一波整备","green" if r.picked and not r.remains else "",23)
+	u.button("next",Rect2(x+106,598,504,65),"选择路线" if junction else "下一波整备","primary" if r.picked and not r.remains else "",23)
 
 
 func _recap(u,x: float,d: Dictionary) -> void:
@@ -319,7 +322,7 @@ func _recap(u,x: float,d: Dictionary) -> void:
 			u.label("空营",cx,542,21,u.MUTED,true)
 	_discoveries(u,x)
 	var lord_id: String = u.RogueUI.lord(u.run.d)
-	u.Actors.draw_lord_crest(u,lord_id,Rect2(x-596,649,54,54))
+	ArmyTheme.draw_lord_art(u,lord_id,Rect2(x-596,649,54,54))
 	u.label(Lords.DEFS[lord_id].name,x-443,662,19,u.GOLD,true)
 	u.label("种子 %d"%u.run.d.run_seed,x-443,689,18,u.MUTED)
 	u.button("home",Rect2(x-325,648,310,56),"返回主城","gold",24)
@@ -346,7 +349,7 @@ func _discoveries(u,x: float) -> void:
 	if lords:
 		u.label("新领主",x-285,617,18,u.ICE)
 		for i in lords.size():
-			u.Actors.draw_lord_crest(u,lords[i],Rect2(x-246+i*43,597,40,40))
+			ArmyTheme.draw_lord_art(u,lords[i],Rect2(x-246+i*43,597,40,40))
 	if blood:
 		u.blood_tag(Vector2(x-70,617))
 		u.label("新解锁：血月试炼",x+64,617,20,u.GOLD,true)
@@ -370,7 +373,7 @@ func _findings(u,x: float) -> void:
 	u.label("本局新发现",x-318 if lords else x,123,29,u.GOLD,true)
 	for i in lords.size():
 		var cx := x+46+i*236
-		u.Actors.draw_lord_crest(u,lords[i],Rect2(cx-109,89,58,58))
+		ArmyTheme.draw_lord_art(u,lords[i],Rect2(cx-109,89,58,58))
 		u.label(Lords.DEFS[lords[i]].name,cx+21,120,21,u.GOLD,true)
 	var keys: Array = receipt.get("new_creations",[])
 	for index in range(discovery_page*12,mini(keys.size(),(discovery_page+1)*12)):
@@ -398,3 +401,40 @@ func _findings(u,x: float) -> void:
 			var n: int = discovery_page+side
 			u.button("find_more/%d"%n,Rect2(x+208*side-50,573,100,51),"<" if side<0 else ">",
 				"" if n>=0 and n*12<keys.size() else "off",22)
+
+func finale(u) -> void:
+	var screen := Rect2(0,0,u.width,720)
+	var x: float = u.width/2
+	var row: Dictionary = u.run.d.history.back()
+	if u.phase==Campaign.CAMPAIGN_WIN:
+		u.MapUI.caravan(u,"migrate_king",1-u.finale_left/u.WIN_SECONDS,
+			"雾谷既平，孤城再迁","城门  %d / %d"%[u.prep.gate_hp,C.GATE_HP])
+	else:
+		var t: float = 1-u.finale_left/u.LOSS_SECONDS
+		var fallen: bool = row.result=="DEFEAT" and u.prep.gate_hp<=0
+		ArmyTheme.draw_scene(u,"battle_valley",screen)
+		u.draw_rect(screen,Color("080e19a8"))
+		if fallen:
+			var gate := Rect2(x-226,93,452,406)
+			ArmyTheme.draw_building_wc(u,"gate",gate)
+			var flame := maxf(0,1-1.55*t)
+			for sign in [-1,1]:
+				u.glow(Vector2(x+sign*95,339),180,Color(1,.4,.12,.6*flame))
+				for i in 20:
+					var q := Vector2(x+sign*(94+19*sin(17*i)),350-fposmod(41*i+t*357,175))
+					u.diamond(q,2+i%3,Color(u.GOLD,flame))
+			var p := Vector2(x,132)
+			for i in mini(15,ceili(24*t)):
+				var next := Vector2(x+sin(i*4.3)*(12+i*1.6),154+21*i)
+				u.draw_line(p,next,Color("0a0c15"),3+t*4,true)
+				if i%3==1:
+					u.draw_line(next,next+Vector2(54*sin(i),31),Color("0b0e16"),3,true)
+				p = next
+		elif row.result=="DEFEAT_TIMEOUT":
+			ArmyTheme.draw_resource_wc(u,"hourglass",Rect2(x-122,189,244,244))
+		u.draw_rect(screen,Color(.01,.02,.05,.6*t))
+		u.shade_foot()
+		u.label("城门失守" if fallen else RESULTS.get(row.result,"未能破垒"),x,562,37,u.CREAM,true)
+		u.label("城门  %d / %d"%[u.prep.gate_hp,C.GATE_HP],x,627,22,u.RED if fallen else u.CREAM)
+		u.label("跳过  →",u.width-78,666,18,u.MUTED)
+	u.regions.skip_finale = screen

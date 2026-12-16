@@ -4,7 +4,9 @@ const Buildings = preload("res://army/data/buildings.gd")
 const RewardUI = preload("res://army/view/army_reward_ui.gd")
 const Citadel = preload("res://army/view/army_citadel.gd")
 const OPTIONS := Buildings.FREE + Buildings.SPECIAL
-const ICON := {"hall":"tower","mine":"gold","altar":"soul"}
+const ArmyTheme = preload("res://army/view/army_theme.gd")
+var places := []
+var selected := ""
 var modal := ""
 var plot := 0
 var page := 0
@@ -12,10 +14,30 @@ var target := ""
 var choice := ""
 
 
+func pick(pos: Vector2) -> Dictionary:
+	for place in places:
+		if place.screen_rect.has_point(pos):
+			return place
+	return {}
+
+
+func select(item: Dictionary) -> void:
+	back()
+	if item:
+		if item.type=="plot":
+			plot = item.plot
+			modal = "build"
+		else:
+			selected = item.id
+			modal = "site"
+			page = 0
+
+
 func back() -> bool:
 	if not modal:
 		return false
 	modal = ""
+	selected = ""
 	return true
 
 
@@ -43,49 +65,76 @@ func act(u,key: String) -> bool:
 	if p:
 		if p.ok:
 			u.sound.play("forge" if modal == "confirm" else "build")
-			modal = ""
+			if p.has("after"):
+				selected = p.after.instance_id
+			modal = "site" if selected else ""
 		else:
 			u.tell(p.reason)
 		return p.ok
 	return false
 
 
+# Wave 1 has no preview renderer. Project the same seven live slots onto the
+# courtyard until the stage supplies its own drawing and hit testing.
+func courtyard(u) -> void:
+	var w: float = u.width
+	var slide: float = w*(1-u._camera()/u._limit(true))
+	ArmyTheme.draw_scene(u,"citadel_courtyard",Rect2(-slide,0,w,720))
+	ArmyTheme.draw_scene(u,"battle_valley",Rect2(w-slide,0,w,720))
+	places = Citadel.slots(u.prep)
+	var centers := [Vector2(.175,251),Vector2(.195,464),Vector2(.706,253),Vector2(.721,476),
+		Vector2(.444,201),Vector2(.455,354),Vector2(.478,512)]
+	for i in places.size():
+		var item: Dictionary = places[i]
+		var at: Vector2 = centers[i]*Vector2(w,1)-Vector2(slide,0)
+		var size := Vector2(225,185) if i<4 else Vector2(177,142)
+		var r := Rect2(at-size/2,size)
+		item.screen_rect = r
+		if item.type=="plot":
+			ArmyTheme.draw_building_wc(u,"empty",r)
+			u.panel(Rect2(at-Vector2(26,24),Vector2(52,48)))
+			u.label("+",at.x,at.y,30,u.CREAM)
+		else:
+			var b: Dictionary = u.prep.buildings[item.id]
+			ArmyTheme.draw_building_wc(u,b.kind,r)
+			var caption: String = "%d 号营"%(item.slot+1) if item.slot>=0 else b.name
+			u.panel(Rect2(at.x-75,r.end.y-32,150,38))
+			u.label(caption+"  Lv%d"%b.level,at.x,r.end.y-13,18,u.CREAM,true)
+	var t: float = u.visual_time
+	ArmyTheme.draw_resident_wc(u,"ghost",Rect2(w*.32-slide,286+4*sin(t*2),60,72))
+	ArmyTheme.draw_resident_wc(u,"cart_skeleton",Rect2(w*.54-slide+sin(t*.34)*63,510,112,84))
+
+
 func draw(u) -> void:
 	var s: Dictionary = u.prep
 	var x: float = u.width/2
-	for i in 4:
-		var id: String = ["hall","workshop","barrack_0","barrack_1"][i]
-		_building(u,x-463.5+i*309,148,298,id)
-	for i in s.plots.size():
-		var cx: float = x+(i-1)*412
-		var id: String = s.plots[i]
-		if id:
-			_building(u,cx,369,399,id)
-		else:
-			var r := Rect2(cx-199,369,398,205)
-			u.regions["plot/%d"%i] = r
-			u.hud._plate(u,r,Color("0b1422d9"),u.EDGE,22)
-			for j in 3:
-				var y: float = 490-j*8
-				u.draw_colored_polygon([Vector2(cx-114,y),Vector2(cx,y-41),Vector2(cx+114,y),Vector2(cx,y+41)],
-					[Color("253549"),Color("101722"),Color("334257")][j])
-			u.sigil(Vector2(cx,450),47,u.GOLD if r.has_point(u.pointer) else u.MUTED)
-			u.label("+",cx,449,48,u.GOLD,true)
-			u.label("空地 %d"%(i+1),cx,541,19,u.MUTED)
-	var repair := City.preview_repair(s)
-	u.button("repair",Rect2(x-612,607,262,62),"修 +%d耐久 · %d金"%[repair.repair,repair.cost] if repair.has("repair") else "城门完好","ice" if repair.ok else "off",20)
-	if s.morgue_capacity:
-		u.label("停尸 %d/%d"%[s.morgue.size(),s.morgue_capacity],x-269,638,19,u.GOLD,true)
-		if s.morgue:
-			RewardUI.remains(u,s.morgue[page],Rect2(x-197,591,730,99),true)
-			if s.morgue.size()>1:
-				u.button("shelf/%d"%((page+1)%s.morgue.size()),Rect2(x+545,610,62,58),">")
-	else:
-		u.label("回灵 %d%%    ·    储量 %d"%[s.regen_pct,s.mana_cap],x+436,638,20,u.ICE)
-	if modal == "build":
+	if modal=="build":
 		_picker(u,x)
-	elif modal == "confirm":
+	elif modal=="confirm":
 		RewardUI.confirm(u,target,choice)
+	elif modal=="site" and selected in s.buildings:
+		var b: Dictionary = s.buildings[selected]
+		var stored: bool = b.kind=="morgue" and s.morgue
+		var h := 438 if stored else 332
+		var y := 360-h*.5
+		u.dialog(886 if stored else 558,h)
+		_building(u,x,y+12,494,selected)
+		u.button("close",Rect2(x-241,y+249,124,53),"返回")
+		if b.kind=="hall":
+			var repair := City.preview_repair(s)
+			var label := "修门 +%d  ·  %d金"%[repair.repair,repair.cost] if repair.has("repair") else "城门完好"
+			u.button("repair",Rect2(x-92,y+249,325,53),label,"ice" if repair.ok else "off",20)
+		elif b.kind=="barrack":
+			var slot: int = s.barracks.find_custom(func(row): return row.instance_id==selected)
+			var camp: Dictionary = s.barracks[slot]
+			u.button("camp/%d"%slot,Rect2(x-90,y+249,221,53),"换产" if camp.card_id else "空营 · 编入","ice",20)
+			u.button("lane/%d"%slot,Rect2(x+144,y+249,96,53),u.LANES[camp.lane])
+		elif stored:
+			page = mini(page,s.morgue.size()-1)
+			RewardUI.remains(u,s.morgue[page],Rect2(x-365,y+315,730,99),true)
+			u.label("寄存  %d / %d"%[s.morgue.size(),s.morgue_capacity],x+32,y+275,19,u.MUTED)
+			if s.morgue.size()>1:
+				u.button("shelf/%d"%((page+1)%s.morgue.size()),Rect2(x+167,y+249,80,53),">")
 
 
 func _effect(b: Dictionary,next := {}) -> String:
@@ -119,8 +168,7 @@ func _building(u,x: float,y: float,w: float,id: String) -> void:
 			title = "%d号营"%(i+1)
 			if slot.card_id:
 				c = City.resolve_card(s,s.cards[slot.card_id],b.interval_pct)
-	u.hud._plate(u,Rect2(x-w/2,y,w,205),Color("0e192aed"),u.hud.BRONZE,18)
-	u.glow(Vector2(x-88,y+57),162,Color("73cbea39"))
+
 	if c:
 		u.face(c,x-89,y+54,72)
 	else:
@@ -132,10 +180,10 @@ func _building(u,x: float,y: float,w: float,id: String) -> void:
 	u.label("Lv%d"%b.level+period,x+34,y+74,18,u.MUTED)
 	u.label(_effect(b,p.get("after",{})),x,y+115,19,u.ICE)
 	if b.kind == "workshop":
-		u.button("workshop",Rect2(x-128,y+145,256,45),"缝魂","ice")
+		u.button("workshop",Rect2(x-128,y+145,256,52),"缝魂","ice")
 	elif p.has("cost"):
 		var balance := "余%d金"%p.gold_after if p.ok else "差%d金"%(p.cost-s.gold)
-		u.button("upgrade/"+id,Rect2(x-128,y+145,256,45),"升级 %s   %s"%[u.RogueUI.price(p,"金"),balance],"" if p.ok else "off")
+		u.button("upgrade/"+id,Rect2(x-128,y+145,256,52),"升级 %s   %s"%[u.RogueUI.price(p,"金"),balance],"" if p.ok else "off")
 	else:
 		u.label("已满级",x,y+166,19,u.GOLD)
 
@@ -150,7 +198,7 @@ func _picker(u,x: float) -> void:
 		var locked := not p.has("after")
 		var special := k in Buildings.SPECIAL and not locked
 		u.hud._plate(u,Rect2(cx-113,231,226,247),Color("172638") if special else u.INK,
-			u.ICE if special else (u.EDGE if locked else u.hud.BRONZE))
+			u.ICE if special else (u.EDGE))
 		_crest(u,k,Vector2(cx,283))
 		if locked:
 			u.draw_rect(Rect2(cx-106,240,212,90),Color("070f1ac7"))
@@ -161,19 +209,9 @@ func _picker(u,x: float) -> void:
 			continue
 		u.label(_effect(p.after) if k!="barrack" else "+1 兵营",cx,376,18,u.ICE)
 		var balance := "余%d金"%p.gold_after if p.ok else "差%d金"%(p.cost-u.prep.gold)
-		u.button("build/"+k,Rect2(cx-98,405,196,51),"%d金    "%p.cost+balance,"gold" if p.ok else "off",19)
+		u.button("build/"+k,Rect2(cx-98,405,196,51),"%d金    "%p.cost+balance,"thin" if p.ok else "off",19)
 	u.button("close",Rect2(x-120,503,240,51),"取消")
 
 
-func _crest(u,kind: String,p: Vector2,level := 1) -> void:
-	if kind=="furnace":
-		Citadel.draw_building_icon(u,kind,level,Rect2(p-Vector2(56,50),Vector2(112,100)))
-		return
-	if ICON.has(kind):
-		u.icon(ICON[kind],p,80)
-		return
-	u.sigil(p,34,u.ICE if kind=="workshop" else u.GOLD)
-	match kind:
-		"barrack": u.hud._mark(u,p,"flag",u.GOLD,1.16)
-		"morgue": u.hud._mark(u,p,"skull",u.MUTED,1.05)
-		"workshop": u.hud._gem(u,p,19,u.ICE)
+func _crest(u,kind: String,p: Vector2,_level := 1) -> void:
+	ArmyTheme.draw_building_wc(u,kind,Rect2(p-Vector2(49,43),Vector2(98,86)))

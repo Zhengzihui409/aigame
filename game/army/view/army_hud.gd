@@ -1,19 +1,18 @@
 extends RefCounted
-const Actors = preload("res://army/view/army_actors.gd")
+const ArmyTheme = preload("res://army/view/army_theme.gd")
 const Ink = preload("res://army/view/army_ink.gd")
 const C = preload("res://army/data/config.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
 const Units = preload("res://army/data/units.gd")
-const BRONZE := Color("aa7b49")
-const RIM := Color("e4bb7b")
-const BLACK := Color("050a12")
-const SLATE := Color("142033")
-const STEEL := Color("45546b")
-const CYAN := Color("69dcf3")
-const CRIMSON := Color("e54a52")
-const VIOLET := Color("79509e")
-const FLAME := Color("ed9551")
-const TRAY_Y := 580
+const BRONZE := ArmyTheme.HAIRLINE
+const RIM := ArmyTheme.CREAM
+const BLACK := ArmyTheme.INK
+const STEEL := ArmyTheme.HAIRLINE
+const CYAN := ArmyTheme.ICE
+const CRIMSON := ArmyTheme.DANGER
+const TRAY_Y := 618
+const HEALTH := {"smart":"智能","always":"常显","minimal":"极简"}
+var inspected := {}
 const ORDERS := {Battle.ATTACK: "进攻", Battle.HOLD: "驻守", Battle.RETREAT: "撤退"}
 const RATIOS := {"third": "1/3", "half": "1/2", "all": "全部"}
 var lane := -1
@@ -39,10 +38,10 @@ func cancel() -> void:
 
 
 func overlay(u) -> Dictionary:
-	var data := {"show_world_bars": false, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
+	var data := {"show_world_bars":false,"tray_height":720-TRAY_Y, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
 		"selected_city_id": u.city.id, "selected_city_plot": u.city.plot,
-		"hover_world": u.stage.screen_to_world(u.pointer - u.stage.position)}
-	if mode == "transfer":
+		"hover_world": u.stage.screen_to_world(u._local(u.pointer))}
+	if lane>=0 and mode=="":
 		var key: String = u.hit(u.pointer)
 		if key.begins_with("ratio/"):
 			data.transfer_preview = u.battle.preview_transfer(lane, key.get_slice("/", 1))
@@ -57,8 +56,8 @@ func act(u, key: String, pos: Vector2) -> void:
 		return
 	var parts := key.split("/")
 	var id := parts[1] if parts.size() > 1 else ""
-	if lane < 0 and parts[0] in ["command", "flag", "transfer"]:
-		u.tell("点路线徽章或切换上、下路后指挥")
+	if lane < 0 and parts[0] in ["command", "flag", "ratio"]:
+		u.tell("先选军旗")
 		return
 	match parts[0]:
 		"help":
@@ -66,48 +65,64 @@ func act(u, key: String, pos: Vector2) -> void:
 			b.paused = true
 			legend = true
 			u.message_time = 0
-		"city_view": u.travel(true)
-		"front", "danger": u.travel(false)
+		"city_view","front","danger":
+			cancel()
+			lane = -1
+			u.travel(key=="city_view")
+		"zoom_reset": u.reset_zoom()
+		"health":
+			var current: String = u.stage.hp_bar_mode() if u.stage.has_method("hp_bar_mode") else u.hp_mode
+			u.hp_mode = HEALTH.keys()[(HEALTH.keys().find(current)+1)%HEALTH.size()]
+			if u.stage.has_method("set_hp_bar_mode"):
+				u.stage.set_hp_bar_mode(u.hp_mode)
+		"shake":
+			u.shaking = not (u.stage.shake_enabled() if u.stage.has_method("shake_enabled") else u.shaking)
+			if u.stage.has_method("set_shake_enabled"):
+				u.stage.set_shake_enabled(u.shaking)
 		"speed":
 			u.speed = 3 - u.speed
 			if u.is_in_city():
 				u.tell("回防 %d×" % u.speed)
 		"pause":
+			u.inspect({})
+			lane = -1
 			cancel()
 			u.message_time = 0
 			b.paused = true
 			menu = true
 		"resume":
+			u.inspect({})
 			b.paused = false
 			menu = false
 		"observe": menu = false
 		"mute": u.sound.toggle()
-		"cancel": cancel()
-		"tab":
+		"cancel":
 			cancel()
-			lane = int(id)
+			lane = -1
 		"lane":
 			cancel()
 			lane = -1 if lane == int(id) else int(id)
 		"command":
 			cancel()
 			b.set_lane_command(lane, id)
-		"flag", "transfer":
-			var old := mode
+			lane = -1
+		"flag":
 			cancel()
-			if key != old:
-				mode = key
+			mode = "flag"
 		"ratio":
 			var p := b.issue_transfer(lane, id)
 			if p.ok:
 				u.tell("调往%s %d 只 · 留下 %d 只" % [u.LANES[p.to_lane], p.count, p.left])
+				lane = -1
 				cancel()
 			else:
 				u.tell(p.reason)
 		"summon":
+			lane = -1
 			if summon == id:
 				cancel()
 				return
+			cancel()
 			var p := b.preview_summon(id, 0, C.NEAR_END)
 			if not p.ok:
 				u.tell(p.reason)
@@ -120,9 +135,8 @@ func act(u, key: String, pos: Vector2) -> void:
 				return
 			var target: int = u.pick(pos)
 			var x: float = u.world_x(pos)
-			if target < 0 or mode == "transfer":
-				if mode == "":
-					lane = -1
+			if target < 0:
+				lane = -1
 				cancel()
 			elif mode == "summon":
 				var p := b.issue_summon(summon, target, x)
@@ -135,11 +149,12 @@ func act(u, key: String, pos: Vector2) -> void:
 				if target == lane and b.set_lane_hold_x(lane, x):
 					b.set_lane_command(lane, Battle.HOLD)
 					u.tell(u.LANES[lane] + "已设旗驻守")
+					lane = -1
 					cancel()
 				else:
 					u.tell("请在%s己控区设旗" % u.LANES[lane])
 			else:
-				lane = -1 if lane == target else target
+				lane = -1
 
 
 func draw(u) -> void:
@@ -147,109 +162,45 @@ func draw(u) -> void:
 	var w: float = u.width
 	transfer_rect = Rect2()
 	_top(u, v, w)
-	u.rogue.strip(u,v.roguelike,Vector2(w-216,81),true)
-	if not u.is_in_city():
-		for i in 2:
-			_badge(u, v, i)
-	_tray(u, v, w)
-	if mode == "transfer":
-		_transfer(u)
-	elif mode != "":
-		_guidance(u)
-	elif not menu and not legend and u.message_time <= 0 and u.finger < 0:
-		_hover(u, v)
-	if enrage_left > 0:
-		var p := Vector2(w/2,105)
-		u.glow(p,237,Color("eb142c49"))
-		_plate(u,Rect2(p-Vector2(178,24),Vector2(356,48)),Color("420e1af5"),CRIMSON,19)
-		for side in [-1,1]:
-			_gem(u,p+Vector2(side*144,0),7,u.RED)
-		u.label("血月狂怒 · 禁卫现身",p.x,p.y,23,u.RED,true)
-	u.city.draw(u)
-	_edges(u, v, w)
-	if menu:
-		_pause(u)
-	elif legend:
+	if not menu:
+		_tray(u,v,w)
+		if mode:
+			_guidance(u)
+		elif lane>=0:
+			_commands(u,v,w)
+		u.city.draw(u)
+		_edges(u,v,w)
+		if v.paused:
+			u.button("resume",Rect2(22,78,151,51),"继续战斗","primary",20)
+			if inspected:
+				_inspector(u)
+	if legend:
 		_legend(u)
+	elif menu:
+		_pause(u)
 
 
-func _coin(u, p: Vector2, amount: int) -> void:
-	Ink.circle(u,p,11,RIM)
-	Ink.circle(u,p,9,Color("894827"))
-	u.diamond(p,7,u.GOLD)
-	u.diamond(p,3,BLACK)
-	u.label(str(amount),p.x,p.y+24,18,u.GOLD)
-
-
-func _edges(u, v: Dictionary, w: float) -> void:
-	if not u.is_in_city():
-		var r := Rect2(0,281,69,94)
-		u.regions.city_view = r
-		_plate(u,r,Color("07111be6"),RIM,12)
-		Ink.fill(u,[Vector2(7,307),Vector2(17,299),Vector2(17,315)],RIM)
-		u.label("城内",41,307,19,u.GOLD,true)
-		_coin(u,Vector2(34,332),v.city.gold)
-		return
-	var back := Rect2(w-102,300,102,55)
-	u.regions.front = back
-	_plate(u,back,Color("07111bf0"),CYAN,13)
-	u.label("战场",w-61,327,21,u.ICE,true)
-	Ink.fill(u,[Vector2(w-16,327),Vector2(w-28,318),Vector2(w-28,336)],CYAN)
+func _edges(u,v: Dictionary,w: float) -> void:
+	if u.is_in_city():
+		u.button("front",Rect2(w-108,302,104,55),"战场 →")
+		u.icon("gold",Vector2(w-76,385),34)
+		u.label(str(v.city.gold),w-31,385,20,u.GOLD)
+	else:
+		u.button("city_view",Rect2(4,302,104,55),"← 城内")
 	for i in 2:
 		var d: Dictionary = v.lanes[i].danger
 		if not d.level:
 			continue
-		var y := 217 if not i else 438
-		var r := Rect2(w-124,y-28,124,56)
-		var critical: bool = d.level == 2
-		var tint := CRIMSON.lightened(0.22+0.22*sin(pulse*7)) if critical else Color("ffb545")
+		var r := Rect2(w-122,179 if not i else 438,116,52)
+		var critical: bool = d.level==2
+		var tint: Color = CRIMSON.lightened(.22+.18*sin(pulse*7)) if critical else u.GOLD
 		u.regions["danger/%d"%i] = r
-		u.glow(r.get_center(),160,Color(tint,0.52))
-		_plate(u,r,Color("471221") if critical else Color("372214"),tint)
-		u.diamond(Vector2(w-104,y),16,tint)
-		u.label("!",w-104,y,20,BLACK,true)
-		var text: String = ("上" if not i else "下") + (" 攻门" if critical else "  %d"%d.enemy_count)
-		u.label(text,w-49,y,20,tint.lightened(0.32),true)
+		ArmyTheme.thin_plate(u,r,Color("36161de3"),tint)
+		u.label(u.LANES[i]+(" 攻门" if critical else "  %d"%d.enemy_count),r.get_center().x,r.get_center().y,19,tint,true)
 
 
-func _hover(u, v: Dictionary) -> void:
-	var key: String = u.hit(u.pointer)
-	if key in ["mute", "pause"]:
-		var tip := "菜单" if v.paused else "暂停"
-		if key == "mute":
-			tip = "开声" if u.sound.muted else "静音"
-		var x: float = u.regions[key].get_center().x
-		_plate(u,Rect2(x-33,78,66,33),BLACK,BRONZE,6)
-		u.label(tip,x,94,18,RIM)
-	elif key.begins_with("lane/"):
-		var i := int(key.get_slice("/",1))
-		var line: Dictionary = v.lanes[i]
-		var status := "敌营已破" if line.post_hp <= 0 else "累计压制 %.1fs" % (line.delay_ticks * C.STEP)
-		var next := "已全部出动"
-		for row in v.wave.plan:
-			if row.lane == i and row.actual_tick < 0 and not row.cancelled:
-				next = "下批 %s × %d  %.1fs" % [Units.DEFS[row.kind].name, row.count, (row.due_tick-v.tick)*C.STEP]
-				break
-		var y: float = u.regions[key].get_center().y
-		_plate(u,Rect2(134,y-18,385,36),BLACK,BRONZE,7)
-		u.label(status + "   ·   " + next,326,y,18,u.CREAM)
-
-
-# Chamfered, double-lipped cast metal. The visible bevel stays inside the hit rectangle.
-func _plate(u, r: Rect2, fill: Color, rim: Color, cut := 9.0) -> void:
-	var x := r.position.x
-	var y := r.position.y
-	var a := r.end.x
-	var b := r.end.y
-	var c := minf(cut, minf(r.size.x, r.size.y) * 0.4)
-	var shape := PackedVector2Array([Vector2(x+c,y), Vector2(a-c,y), Vector2(a,y+c),
-		Vector2(a,b-c), Vector2(a-c,b), Vector2(x+c,b), Vector2(x,b-c), Vector2(x,y+c)])
-	Ink.fill(u, shape, fill)
-	shape.append(shape[0])
-	Ink.polyline(u, shape, rim.darkened(0.34), 2.0, true)
-	Ink.polyline(u, shape.slice(0, 3), rim, 1.5, true)
-	Ink.line(u, Vector2(x+c,b-3), Vector2(a-c,b-3), BLACK, 3.0)
-	Ink.line(u, Vector2(x+c,y+3), Vector2(a-c,y+3), Color(rim,0.22))
+func _plate(u,r: Rect2,fill: Color,rim: Color,cut := 9.0) -> void:
+	ArmyTheme.thin_plate(u,r,Color(fill,.88),Color(rim,.62),roundi(cut*.65))
 
 
 func _gem(u, p: Vector2, radius: float, tint: Color) -> void:
@@ -323,329 +274,133 @@ func _mark(u, p: Vector2, action: String, color: Color, scale := 1.0) -> void:
 	u.draw_set_transform(Vector2.ZERO)
 
 
-func _bar(u, x: float, w: float, title: String, value: int, cap: int, tint: Color) -> void:
-	u.label(title, x, 21, 18, tint.lightened(0.28), true, true)
-	var text := "%d / %d" % [value, cap]
-	var text_width: float = u.SANS.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
-	u.label(text, x + w - text_width, 21, 18, u.CREAM, false, true)
-	_plate(u, Rect2(x, 39, w, 20), BLACK, BRONZE, 5)
-	var length := (w - 8) * clampf(float(value) / cap, 0, 1)
-	if length > 0:
-		u.draw_rect(Rect2(x + 4, 43, length, 12), tint.darkened(0.32))
-		u.draw_rect(Rect2(x + 4, 43, length, 7), tint)
-		u.draw_rect(Rect2(x + 4, 43, length, 2), tint.lightened(0.35))
-	for i in range(1, 5):
-		u.draw_rect(Rect2(x + w * i / 5, 42, 2, 14), Color("100c17a8"))
-
-
-func _fronts(u, v: Dictionary, x: float, end: float) -> void:
-	# Only troops already on the road count. Orders in transit belong to neither front.
-	var enemy := [INF, INF]
-	for unit in v.units:
-		if unit.enemy and unit.to_lane < 0:
-			enemy[unit.lane] = minf(enemy[unit.lane], unit.x)
-	var span := end - x
-	for i in 2:
-		var line: Dictionary = v.lanes[i]
-		var y := 23 + i * 28
-		u.label("上" if i == 0 else "下", x - 19, y, 18, CYAN if i == lane else u.MUTED)
-		Ink.line(u, Vector2(x,y),Vector2(end,y),STEEL,5)
-		for k in 11:
-			var tick := Vector2(x + span * k / 10, y)
-			var h := 6 if k % 5 == 0 else 3
-			Ink.line(u, tick - Vector2(0,h),tick + Vector2(0,h),BRONZE,1.5)
-		var a := x + span * clampf(inverse_lerp(C.GATE_X, C.CAMP_X, line.front_x),0,1)
-		var b := x + span * clampf(inverse_lerp(C.GATE_X, C.CAMP_X, enemy[i]),0,1)
-		var contact: bool = line.count > 0 and is_finite(enemy[i]) and absf(a - b) < 16
-		if line.count > 0:
-			Ink.line(u, Vector2(x,y),Vector2(a,y),CYAN,3)
-			var p := Vector2(a, y - 7 if contact else y)
-			u.glow(p, 34, Color(CYAN,0.66))
-			Ink.circle(u, p, 8, BLACK)
-			Ink.circle(u, p, 6, CYAN)
-			Ink.circle(u, p, 2.5, Color.WHITE)
-		if is_finite(enemy[i]):
-			Ink.line(u, Vector2(b,y),Vector2(end,y),CRIMSON,3)
-			var p := Vector2(b, y + 7 if contact else y)
-			u.glow(p, 36, Color(CRIMSON,0.67))
-			_gem(u, p, 7, CRIMSON)
-
-
 func hold_seconds(v: Dictionary) -> int:
 	return ceili(maxi(0,v.wave.time_limit_ticks-v.tick)/float(C.TICK_HZ))
 
 
-func _top(u, v: Dictionary, w: float) -> void:
-	u.draw_rect(Rect2(0,0,w,74), Color("070d18fa"))
-	u.draw_rect(Rect2(0,70,w,4),Color("423329"))
-	Ink.line(u, Vector2(0,70),Vector2(w,70),BRONZE,1.5)
-	var secs := floori(v.tick * C.STEP)
-	u.label(u.wave_position(v.wave), 129, 20, 18, RIM, true)
-	u.label("%s   %02d:%02d" % [v.wave.name if v.window_open else "尾段清场",floori(secs/60.0),secs%60],129,48)
-	_bar(u, 263, 148, "城门", v.city.gate_hp, C.GATE_HP, FLAME)
-	var hold: bool = v.wave.wave_type=="timed_hold"
-	if hold:
-		var remaining := hold_seconds(v)
-		u.label("坚守 %ds"%remaining,w-372,35,30,u.RED if remaining<=10 else u.ICE,true)
-	else:
-		_bar(u, w - 455, 167, "要塞" if v.wave.wave_type=="timed_siege" else "敌大营", v.camp_hp, v.wave.camp_hp, CRIMSON)
-	var skull := Vector2(w - 492,36)
-	_coin(u, Vector2(444,23), v.city.gold)
-	u.glow(skull, 86, Color(CRIMSON,0.36))
-	Ink.circle(u, skull,25,BLACK)
-	Ink.arc(u, skull,25,0,TAU,36,BRONZE,2,true)
-	u.diamond(skull + Vector2(0,25),4,RIM)
-	_mark(u,skull,"HOLD" if hold else "skull",CYAN if hold else CRIMSON,0.95)
-	if v.wave.wave_type == "timed_siege":
-		var left: float = maxf(0,v.wave.time_limit_ticks-v.tick)*C.STEP
-		var tint := CRIMSON.lightened(0.18+sin(v.tick*0.38)*0.18 if left<=15 else 0.17)
-		u.glow(Vector2(w/2,36),178,Color(tint,0.31))
-		u.label("破垒",w/2-97,35,23,RIM,true)
-		u.label("%.1fs"%left,w/2+14,34,37,tint,true)
-	elif v.wave.wave_type == "boss_hunt":
-		var title: String = v.wave.get("boss_name","无冕骨王")
-		var lane_name: String = u.LANES[v.wave.boss_lane]
-		var boss := {}
-		for unit in v.units:
-			if unit.is_boss:
-				boss = unit
-				break
-		if boss:
-			var lead := C.COLOSSUS_WARNING if boss.kind=="boss_iron_colossus" else C.SLAM_WARNING
-			var warning: bool = boss.kind in C.SLAM_BOSSES and boss.slam_tick-v.tick<=lead
-			var tint := CRIMSON.lightened(0.34+sin(v.tick)*0.27) if warning else Color("c23348")
-			_bar(u,w/2-163,269,title+" · "+("重击" if warning else lane_name),boss.hp,boss.initial_max_hp,tint)
-		else:
-			for row in v.wave.plan:
-				if row.kind in Units.BOSSES:
-					u.label("%s  %ds · %s"%[title,ceili((row.due_tick-v.tick)*C.STEP),lane_name],w/2-28,36,23,u.RED,true)
-					break
-	else:
-		_fronts(u, v, 509, skull.x - 37)
-	for i in 4:
-		var key: String = ["speed","pause","mute","help"][i]
-		var r := Rect2(w - 257 + i * 63, 10, 56, 51)
-		if i == 0:
-			r = r.grow_side(SIDE_LEFT, 19)
-		var active: bool = [u.speed == 2 or u.is_in_city(),v.paused,u.sound.muted,legend][i]
-		var tint: Color = CYAN if active else RIM
-		u.regions[key] = r
-		_plate(u, r, SLATE.lightened(0.09) if r.has_point(u.pointer) else SLATE, tint)
-		if i == 0:
-			u.label("0.25×" if u.is_in_city() else "%d×" % u.speed, r.get_center().x, 35, 21, tint)
-		elif i == 1:
-			_mark(u,r.get_center(),"menu" if v.paused else "pause",tint)
-		elif i == 3:
-			u.label("?", r.get_center().x, 35, 26, tint, true)
-		else:
-			_mark(u,r.get_center(),"silent" if active else "mute",tint)
-	if v.paused and not menu:
-		var resume_x := 146.0 if mode == "transfer" else w - 280
-		u.button("resume", Rect2(resume_x, 526, 256, 49), "暂停中 · 继续战斗", "gold", 19)
+func _meter(u,left: float,w: float,text: String,value: float,cap: float,tint: Color) -> void:
+	u.label(text,left+w/2,25,19,u.CREAM)
+	u.draw_rect(Rect2(left,45,w,4),Color("314252"))
+	u.draw_rect(Rect2(left,45,w*clampf(value/maxf(cap,1),0,1),4),tint)
 
 
-func _badge(u, v: Dictionary, i: int) -> void:
-	# Clear of both gatehouses, even with the isometric projection at 1280.
-	var y := 105 if i == 0 else 547
-	var line: Dictionary = v.lanes[i]
-	var tint: Color = CYAN if lane == i else RIM
-	u.regions["lane/%d" % i] = Rect2(0,y-24,128,48)
-	_plate(u, Rect2(-8,y-18,132,36), Color("07111bf2"), tint, 16)
-	u.label(u.LANES[i], 28, y, 18, tint, true)
-	_mark(u, Vector2(68, y), line.command, tint, 0.61)
-	u.label(str(line.count), 99, y, 20, u.CREAM)
-
-
-func _tray(u, v: Dictionary, w: float) -> void:
-	u.draw_rect(Rect2(0, TRAY_Y, w, 140), BLACK)
-	u.draw_rect(Rect2(0, TRAY_Y + 5, w, 126), Color("0e1726"))
-	for i in 3:
-		Ink.line(u, Vector2(0,TRAY_Y+i*3), Vector2(w,TRAY_Y+i*3), [BRONZE,BLACK,STEEL][i], 2)
-	Ink.line(u, Vector2(0,715),Vector2(w,715),BRONZE,2)
-	var extra := w - 1280
-	var mana_end := 238 + extra * 0.17
-	var deck_end := 778 + extra * 0.63
-	for x in [mana_end,deck_end]:
-		Ink.line(u, Vector2(x,588),Vector2(x,712),BLACK,5)
-		Ink.line(u, Vector2(x,588),Vector2(x,712),BRONZE,1)
-		for y in [588,650,712]:
-			_gem(u, Vector2(x,y),5,RIM)
-	_mana(u, v, mana_end)
-	var step: float = (deck_end - mana_end - 12) / v.city.barracks.size()
-	for i in v.city.barracks.size():
-		_card(u, v, Rect2(mana_end + 11 + i * step, 593, step - 10, 115), i)
-	_commands(u, v, deck_end+13, w-deck_end-26)
-
-
-func _liquid(u, p: Vector2, fraction: float, tint: Color) -> void:
-	# A circular segment capped by a horizontal meniscus. Full and empty need no fan.
-	const R := 42.0
-	if fraction >= 1:
-		Ink.circle(u, p, R, tint, true, -1, true)
-	elif fraction > 0:
-		var angle := acos(1 - 2 * fraction)
-		var arc := PackedVector2Array()
-		for i in 49:
-			arc.append(p + Vector2.from_angle(PI/2 - angle + 2 * angle * i / 48) * R)
-		Ink.fill(u, arc, tint)
-		Ink.line(u, arc[0], arc[-1], tint.lightened(0.45), 2, true)
-
-
-func _mana(u, v: Dictionary, w: float) -> void:
-	var p := Vector2(65 + (w-238)*0.25, 650)
-	var cap := float(v.city.mana_cap)
-	u.glow(p, 173, Color("478dc45e"))
-	for side in [-1,1]:
-		var d := float(side)
-		Ink.fill(u, [p + Vector2(24*d,-34),p + Vector2(53*d,-57),
-			p + Vector2(47*d,-25),p + Vector2(59*d,-33),p + Vector2(47*d,10),
-			p + Vector2(45*d,35),p + Vector2(23*d,46)],BRONZE)
-		Ink.line(u, p + Vector2(52*d,-52), p + Vector2(43*d,-25), RIM,2,true)
-	for layer in [[53,BLACK],[51,BRONZE],[48,SLATE],[44,STEEL],[42,BLACK]]:
-		Ink.circle(u, p, layer[0], layer[1], true, -1, true)
-	if v.reserved > 0:
-		_liquid(u, p, v.city.mana / cap, VIOLET)
-	_liquid(u, p, v.available_mana / cap, Color("117ba4"))
-	if v.available_mana > 0:
-		u.glow(p + Vector2(0,23), 66, Color("46e8ff89"))
-		for i in 6:
-			var bubble := p + Vector2(sin(i*11.0)*24, 29 - fposmod(i*13 + v.tick*0.42,56))
-			if bubble.y > p.y + 42 - 84*v.available_mana/cap:
-				Ink.circle(u, bubble,1.5 + (i%2),Color("9df8ffd2"),true,-1,true)
-	Ink.arc(u, p,39,3.52,4.42,24,Color("bcefff85"),4,true)
-	Ink.arc(u, p,44,0.37,1.78,24,CYAN,2,true)
-	for i in 8:
-		var dir := Vector2.from_angle(i*PI/4)
-		_gem(u,p + dir*50,6 if i%2 == 0 else 3, CYAN if i%2 == 0 else RIM)
-	var x := (w + p.x + 46) * 0.5
-	u.label("灵力",x,617,19,RIM,true)
-	u.label("%d / %d" % [v.available_mana,v.city.mana_cap],x,650,25,u.ICE)
-	if v.reserved:
-		u.label("预留 %d" % v.reserved,x,684,18,Color("ccaff9"))
-	elif v.city.get("furnace_cap",0):
-		u.label("熔炉 %d/%d"%[v.furnace_mana_gained,v.city.furnace_cap],x,684,18,RIM)
-	else:
-		Ink.line(u, Vector2(x-33,684),Vector2(x+33,684),BRONZE)
-		_gem(u,Vector2(x,684),5,CYAN)
-
-
-func _card(u, v: Dictionary, r: Rect2, i: int) -> void:
-	var b: Dictionary = v.city.barracks[i]
-	var x := r.position.x
-	var end := r.end.x
-	if not b.card:
-		_plate(u, r, BLACK, STEEL, 14)
-		u.icon("tower", Vector2(r.get_center().x,632),62)
-		u.label("空营", r.get_center().x,680,19,u.MUTED,true)
+func _objective(u,v: Dictionary,x: float) -> void:
+	var secs := hold_seconds(v)
+	if v.wave.wave_type=="timed_hold":
+		u.icon("hourglass",Vector2(x-100,30),40)
+		u.label("坚守   %d 秒"%secs,x+8,30,24,u.RED if secs<=10 else u.ICE,true)
 		return
-	var card: Dictionary = b.card
-	var selected: bool = summon == card.id
-	var key: String = "summon/" + card.id
-	var ready: bool = u.battle.preview_summon(card.id,b.lane,C.NEAR_END).ok
-	var tint: Color = CYAN if ready else STEEL
-	var border: Color = RIM if selected else tint
-	if not card.over_mana_cap:
-		u.regions[key] = r
-	if ready:
-		u.glow(Vector2(x+58,650),175, Color(tint, 0.3))
-	var fill := Color("153348") if selected else Color("101f30")
-	if r.has_point(u.pointer) or u.pressed == key:
-		fill = fill.lightened(0.08)
-	_plate(u, r, fill, border, 12)
-	if selected:
-		_plate(u,r.grow(-4),fill,RIM,9)
-	var compact := r.size.x < 210
-	var portrait := Rect2(x + 5, 608, r.size.x - 47, 77) if compact else Rect2(x+14,600,r.size.x*0.55,88)
-	u.glow(portrait.get_center(), 142, Color(tint, 0.22))
-	Actors.draw_portrait(u, card.kind, card.organs, portrait)
-	var center := Vector2(end - r.size.x * 0.23, 642)
-	if compact:
-		center = Vector2(end-29,621)
-	var fee: Color = CYAN if ready else u.RED
-	_gem(u, center, 23 if compact else 32, fee)
-	u.diamond(center, 20 if compact else 27, Color("0b1a2b"))
-	u.label(str(card.cost), center.x, center.y, 18 if compact else 23, fee)
-	if card.over_mana_cap:
-		u.draw_rect(Rect2(x+4,653,r.size.x-8,30),BLACK)
-		u.label("超上限",r.get_center().x,668,18,u.RED)
-	var left := x + 15
-	var auto: bool = v.window_open and b.next_tick < v.wave.time_limit_ticks
-	var length := end - left - 14
-	u.draw_rect(Rect2(left,689,length,9),BLACK)
-	if auto:
-		var charge: float = length * b.progress
-		u.draw_rect(Rect2(left,689,charge,9),CYAN.darkened(0.32))
-		u.draw_rect(Rect2(left,689,charge,3),CYAN)
-		u.draw_rect(Rect2(left+charge-1,687,2,13),u.ICE)
+	if v.wave.wave_type=="boss_hunt":
+		var title: String = v.wave.get("boss_name","无冕骨王")
+		for unit in v.units:
+			if not unit.is_boss:
+				continue
+			var lead := C.COLOSSUS_WARNING if unit.kind=="boss_iron_colossus" else C.SLAM_WARNING
+			var warning: bool = unit.kind in C.SLAM_BOSSES and unit.slam_tick-v.tick<=lead
+			var rage: bool = unit.get("enraged",false)
+			if rage:
+				title += " · 狂怒"
+			if warning:
+				title += " · 重击"
+			_meter(u,x-163,326,"%s   %d / %d"%[title,unit.hp,unit.initial_max_hp],unit.hp,unit.initial_max_hp,CRIMSON)
+			if enrage_left>0:
+				u.panel(Rect2(x-138,75,276,47),Color("411824de"),u.RED)
+				u.label("血月狂怒 · 双路禁卫",x,98,21,u.RED,true)
+			return
+		for row in v.wave.plan:
+			if row.kind in Units.BOSSES:
+				u.label("%s  %ds · %s"%[title,ceili((row.due_tick-v.tick)*C.STEP),u.LANES[v.wave.boss_lane]],x,30,21,u.RED,true)
+				return
+	var objective := "敌营" if v.window_open else "清场"
+	if v.wave.wave_type=="timed_siege":
+		objective = "破垒  %.1fs"%maxf(0,(v.wave.time_limit_ticks-v.tick)*C.STEP)
+	_meter(u,x-136,272,"%s    %d / %d"%[objective,v.camp_hp,v.wave.camp_hp],v.camp_hp,v.wave.camp_hp,CRIMSON)
 
 
-func _commands(u, v: Dictionary, x: float, width: float) -> void:
-	var gap := 8.0
-	var stride := width * 0.18
-	var transfer_x := x + stride * 4
-	for i in 2:
-		var r := Rect2(x+i*stride*2,590,stride*2-gap,42)
-		var selected := lane == i
-		var tint: Color = CYAN if selected else RIM
-		u.regions["tab/%d" % i] = r
-		_plate(u,r,Color("15354a") if selected else SLATE,tint,7)
-		_mark(u,r.get_center()-Vector2(33,0),v.lanes[i].command,tint,0.58)
-		u.label(u.LANES[i],r.get_center().x+12,611,20,tint,true)
-		if selected:
-			Ink.line(u, Vector2(r.position.x+10,628),Vector2(r.end.x-10,628),CYAN,2)
-	var actions := [Battle.ATTACK, Battle.HOLD, "flag", Battle.RETREAT]
+func _top(u,v: Dictionary,w: float) -> void:
+	u.draw_rect(Rect2(0,0,w,62),Color("091422cf"))
+	u.icon("shield",Vector2(32,31),46)
+	_meter(u,62,146,"%d / %d"%[v.city.gate_hp,C.GATE_HP],v.city.gate_hp,C.GATE_HP,Color("c98d64"))
+	u.icon("soul",Vector2(252,30),46)
+	_meter(u,279,128,"%d / %d"%[v.available_mana,v.city.mana_cap],v.available_mana,v.city.mana_cap,u.ICE)
+	if v.reserved:
+		u.panel(Rect2(268,66,146,34))
+		u.label("预留 %d 灵"%v.reserved,341,83,18,u.ICE)
+	_objective(u,v,w*.48)
+	if u.is_in_city():
+		u.label("城内 0.25×",w-400,31,19,u.ICE,true)
+	if not is_equal_approx(u.zoom_level(),1):
+		u.button("zoom_reset",Rect2(w-328,6,74,50),"复位")
 	for i in 4:
-		var action: String = actions[i]
-		var key := "command/" + action if action in ORDERS else action
-		var r := Rect2(x+i*stride,638,stride-gap,72)
-		var active: bool = lane >= 0 and (action == v.lanes[lane].command or action == mode)
-		var tint: Color = CYAN if active else (RIM if lane >= 0 else u.MUTED)
-		var fill := Color("17384b") if active else SLATE
-		if r.has_point(u.pointer):
-			fill = fill.lightened(0.1)
-		_plate(u,r,fill,tint if active else BRONZE,11)
-		u.regions[key] = r
-		var center := Vector2(r.get_center().x,661)
-		if active:
-			u.glow(center,74,Color(CYAN,0.29))
-		_mark(u,center,action,tint,0.94)
-		u.label(ORDERS.get(action,"插旗"),center.x,693,18,tint)
-	var r := Rect2(transfer_x,590,x+width-transfer_x,120)
-	u.regions["transfer"] = r
-	var selected := mode == "transfer"
-	var center := r.get_center()
-	_plate(u,r,Color("103047") if lane >= 0 else SLATE,RIM,15)
-	_plate(u,r.grow(-5),Color("15425a") if selected or r.has_point(u.pointer) else Color("0c2234"),CYAN if selected else BRONZE,11)
-	u.glow(center-Vector2(0,19),110,Color(CYAN,0.33))
-	_mark(u,center-Vector2(0,18),"transfer",u.ICE,1.23)
-	u.label("跨路调兵",center.x,680,20,u.ICE,true)
-	if lane >= 0:
-		var n: int = u.battle.preview_transfer(lane,"all").get("count",0)
-		var counter := Vector2(r.end.x-18,607)
-		Ink.circle(u, counter,17,RIM,true,-1,true)
-		Ink.circle(u, counter,15,BLACK,true,-1,true)
-		u.label(str(n),counter.x,counter.y,18,RIM)
+		var key: String = ["speed","mute","pause","help"][i]
+		var r := Rect2(w-245+i*60,6,54,50)
+		u.button(key,r,["%d×"%u.speed,"","","?"][i],"ice" if i==0 and u.speed==2 else "",21)
+		if i==1:
+			_mark(u,r.get_center(),"silent" if u.sound.muted else "mute",u.CREAM,.78)
+		elif i==2:
+			_mark(u,r.get_center(),"menu" if v.paused else "pause",u.CREAM,.78)
+	u.rogue.strip(u,v.roguelike,Vector2(w-224,70),true)
 
 
-func _transfer(u) -> void:
-	var x: float = u.width - (686 if u.is_in_city() else 558)
-	transfer_rect = Rect2(x, 240, 542, 329)
-	u.panel(transfer_rect, u.PANEL, u.GOLD, true)
-	u.label("%s → %s · 跨路调兵" % [u.LANES[lane], u.LANES[1-lane]], x+213, 276, 22, u.GOLD, true)
-	u.button("cancel", Rect2(x+430, 258, 92, 42), "取消")
-	var data: Dictionary = u.battle.preview_transfer(lane,"all")
-	u.label("可调 %d / 在场 %d"%[data.eligible_count,data.lane_total], x+176,319,20,u.ICE)
-	if data.blocked_count:
-		var lock := Vector2(x+326,320)
-		Ink.arc(u,lock+Vector2(0,-4),6,PI,TAU,16,u.RED,2,true)
-		u.draw_rect(Rect2(lock-Vector2(9,3),Vector2(18,13)),u.RED)
-		u.label("受限 %d"%data.blocked_count,x+381,319,19,u.RED)
-	var y := 352
-	for key in RATIOS:
-		var p: Dictionary = u.battle.preview_transfer(lane, key)
-		var desc := transfer_text(p)
-		u.button("ratio/" + key, Rect2(x+21, y, 500, 57), "%s      %s" % [RATIOS[key], desc], "ice" if p.ok else "off", 19)
-		y += 67
+func _tray(u,v: Dictionary,w: float) -> void:
+	var x := 22.0
+	for b in v.city.barracks:
+		if not b.card:
+			continue
+		var card: Dictionary = b.card
+		var r := Rect2(x,TRAY_Y,107,86)
+		var chosen: bool = summon==card.id
+		var ready: bool = u.battle.preview_summon(card.id,b.lane,C.NEAR_END).ok
+		if not card.over_mana_cap:
+			u.regions["summon/"+card.id] = r
+		ArmyTheme.thin_plate(u,r,Color("163847ec") if chosen else Color("0c1420dd"),u.ICE if chosen else u.EDGE)
+		u.portrait(card,Rect2(x+5,TRAY_Y+4,69,72),chosen)
+		u.icon("soul",Vector2(x+85,TRAY_Y+23),26)
+		u.label(str(card.cost),x+85,TRAY_Y+50,20,u.ICE if ready else u.RED)
+		if card.over_mana_cap:
+			u.panel(Rect2(x+3,TRAY_Y+49,101,33))
+			u.label("超上限",x+54,TRAY_Y+65,18,u.RED)
+		elif v.window_open and b.next_tick<v.wave.time_limit_ticks:
+			u.draw_rect(Rect2(x+6,TRAY_Y+78,95,3),u.EDGE)
+			u.draw_rect(Rect2(x+6,TRAY_Y+78,95*b.progress,3),u.ICE)
+		x += 117
+	for i in 2:
+		var line: Dictionary = v.lanes[i]
+		var r := Rect2(w-304+i*145,TRAY_Y,132,86)
+		u.regions["lane/%d"%i] = r
+		var p := r.get_center()
+		var color: Color = {Battle.ATTACK:Color("87404a"),Battle.HOLD:Color("295577"),Battle.RETREAT:Color("63567b")}[line.command]
+		ArmyTheme.thin_plate(u,r,Color("0c1420e0"),u.ICE if lane==i else u.EDGE)
+		var cloth := PackedVector2Array([p+Vector2(-52,-30),p+Vector2(-7,-30),p+Vector2(-7,29),
+			p+Vector2(-29,16),p+Vector2(-52,29)])
+		Ink.fill(u,cloth,color.lightened(.15) if lane==i else color)
+		Ink.line(u,p+Vector2(-56,-31),p+Vector2(-3,-31),u.MUTED,2)
+		_mark(u,p-Vector2(29,7),"flag" if line.command==Battle.HOLD and line.hold_x!=C.NEAR_END else line.command,u.CREAM,.79)
+		u.label(u.LANES[i],p.x+29,p.y-15,19,u.ICE if lane==i else u.CREAM,true)
+		u.label(str(line.count),p.x+29,p.y+15,21,u.CREAM)
+
+
+func _commands(u,v: Dictionary,w: float) -> void:
+	var x := w-789
+	transfer_rect = Rect2(x,515,762,92)
+	ArmyTheme.thin_plate(u,transfer_rect,Color("0a1523f2"))
+	for i in 4:
+		var cmd: String = [Battle.ATTACK,Battle.HOLD,Battle.RETREAT,"flag"][i]
+		var key := "command/"+cmd if cmd in ORDERS else cmd
+		var r := Rect2(x+10+i*90,525,82,72)
+		var active: bool = cmd==v.lanes[lane].command
+		u.button(key,r,"","ice" if active else "")
+		_mark(u,r.get_center()-Vector2(0,13),cmd,u.ICE if active else u.CREAM,.61)
+		u.label(ORDERS.get(cmd,"集结旗"),r.get_center().x,578,18,u.CREAM)
+	for i in RATIOS.size():
+		var k: String = RATIOS.keys()[i]
+		var p: Dictionary = u.battle.preview_transfer(lane,k)
+		var cx := x+430+i*128
+		u.button("ratio/"+k,Rect2(cx-58,548,116,49),"%s  ·  %d"%[RATIOS[k],p.count] if p.ok else RATIOS[k],"ice" if p.ok else "off")
+		if i==2:
+			var bell := "渡魂铃 · " if p.get("soul_bell",false) else ""
+			var info: String = "调往%s    %s%.1fs   ·   受限 %d"%[u.LANES[1-lane],bell,p.eta_sec,p.blocked_count] if p.ok else p.reason
+			u.label(info,x+560,531,18,u.MUTED)
 
 
 static func transfer_text(p: Dictionary) -> String:
@@ -667,11 +422,11 @@ func lantern_hint(u) -> String:
 
 func _guidance(u) -> void:
 	var hint: String = "控区落点" if mode == "summon" else u.LANES[lane] + "插旗"
-	u.button("cancel", Rect2(u.width / 2 - 85, 81, 170, 42), hint + " · 取消", "ice")
+	u.button("cancel", Rect2(u.width / 2 - 91, 81, 182, 50), hint + " · 取消", "ice")
 	var lamp := lantern_hint(u)
 	if lamp:
-		_plate(u,Rect2(u.width/2-412,81,313,42),BLACK,RIM)
-		u.label(lamp,u.width/2-256,102,18,RIM)
+		_plate(u,Rect2(u.width/2-412,136,313,42),BLACK,RIM)
+		u.label(lamp,u.width/2-256,157,18,RIM)
 
 
 func _legend(u) -> void:
@@ -680,7 +435,7 @@ func _legend(u) -> void:
 	u.regions.clear()
 	u.draw_rect(Rect2(0, 0, u.width, 720), Color("030916c9"))
 	u.regions.help = help
-	_plate(u, help, SLATE, RIM)
+	_plate(u, help, BLACK, STEEL)
 	u.label("?", help.get_center().x, 35, 26, RIM, true)
 	var panel := Rect2(x - 411, 69, 822, 582)
 	u.panel(panel, Color("0c1b2dfc"), RIM, true)
@@ -717,25 +472,62 @@ func _legend(u) -> void:
 		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
 		u.label(rows[i][1], x - 165, p.y, 18, u.CREAM, false, true)
 	u.label("攻城须限时破垒   ·   坚守须守到计时结束   ·   讨伐须击杀首领", x, 491, 19, u.RED)
-	u.label("菱形为增援费，蓝条为自动出兵进度",x,519,18,u.MUTED)
-	u.label("左划入城（0.25× 可建/升/调产）· 右划或点告警回防",x,550,18,u.ICE)
+	u.label("头像旁为增援费，蓝条为出兵进度。点军旗下令",x,519,18,u.MUTED)
+	u.label("左划入城 · 点告警回防 · 暂停点兵 · 双指缩放 · 双击空地复位",x,550,18,u.ICE)
 	for i in 4:
 		var cx := x-280+i*160
 		_mark(u,Vector2(cx,578),[Battle.ATTACK,Battle.HOLD,"flag",Battle.RETREAT][i],RIM,0.69)
 		u.label(["进攻","驻守","插旗","撤退"][i],cx+53,578,18,u.CREAM)
-	u.button("dismiss", Rect2(x - 112, 597, 224, 43), "返回战场", "gold", 20)
+	u.button("dismiss", Rect2(x - 112, 597, 224, 48), "返回战场", "gold", 20)
 	u.regions["legend_panel"] = panel
 
 
 func _pause(u) -> void:
 	u.regions.clear()
-	u.draw_rect(Rect2(0, 0, u.width, 720), Color("030916ad"))
-	var x: float = u.width / 2
-	u.panel(Rect2(x - 236, 70, 472, 580), u.PANEL, u.GOLD, true)
-	u.label("战局暂停", x, 124, 34, u.GOLD, true)
-	u.label("时间冻结 · 观察时可下令", x, 174, 18, u.MUTED)
-	var y := 209
-	var actions := {"resume":"继续战斗","observe":"观察战场","home":"返回主城","exit":"保存退出","restart":"重开本局","mute":"开声" if u.sound.muted else "静音"}
+	var x: float = u.width-329
+	var panel := Rect2(x,77,309,580)
+	ArmyTheme.thin_plate(u,panel,Color("0c1420f1"))
+	u.label("暂停",x+78,117,26,u.CREAM,true)
+	u.button("help",Rect2(x+230,92,52,50),"?","",23)
+	var hp: String = u.stage.hp_bar_mode() if u.stage.has_method("hp_bar_mode") else u.hp_mode
+	var shake: bool = u.stage.shake_enabled() if u.stage.has_method("shake_enabled") else u.shaking
+	var actions := {"resume":"继续战斗","observe":"观察 · 点兵","health":"血条   "+HEALTH.get(hp,"智能"),
+		"shake":"震屏   "+("开" if shake else "关"),"mute":"开声" if u.sound.muted else "静音",
+		"home":"回主城","restart":"重开本局","exit":"保存退出"}
+	var y := 155
 	for key in actions:
-		u.button(key, Rect2(x - 172, y, 344, 54), actions[key], "gold" if key == "resume" else "", 21)
-		y += 70
+		u.button(key,Rect2(x+23,y,263,51),actions[key],"primary" if key=="resume" else "",20)
+		y += 60
+	u.regions.pause_panel = panel
+
+
+func _inspector(u) -> void:
+	var c := inspected
+	var x: float = 20 if u.pointer.x>u.width/2 else u.width-437
+	var r := Rect2(x,150,417,309)
+	ArmyTheme.thin_plate(u,r,Color("0c1420f2"))
+	u.regions.inspect_panel = r
+	var portrait := Rect2(x+12,167,130,129)
+	if c.enemy:
+		ArmyTheme.draw_unit_wc(u,c.kind,portrait,true,c.get("enraged",false))
+	else:
+		u.portrait(c,portrait)
+	var current: int = c.current_max_hp
+	u.label(c.name,x+257,188,22,u.CREAM,true)
+	u.label("生命  %d / %d"%[c.hp,c.initial_max_hp],x+257,225,19,u.ICE)
+	u.label("可治 %d    衰败 %d"%[current-c.hp,c.initial_max_hp-current],x+257,261,18,u.MUTED)
+	var tags := []
+	var names := {"root_until":"定身","slow_until":"减速","poison_until":"中毒","frost_until":"寒霜"}
+	for status in names:
+		if c.get(status,0)>u.view.tick:
+			tags.append(names[status])
+	if c.get("enraged",false):
+		tags.append("狂怒")
+	if not tags:
+		tags.append("交战" if c.engaged else "行军")
+	var period: float = u.battle._cooldown(c)*C.STEP
+	u.label("攻击 %d    攻间 %.2fs    稳定 %.1fs"%[c.damage,period,c.stable_ticks_left*C.STEP],x+208,310,18,u.CREAM)
+	u.label(" · ".join(tags),x+208,347,18,u.ICE)
+	var step := minf(60,379.0/maxi(1,c.organs.size()))
+	for i in c.organs.size():
+		u._draw_organ_badge(u,c.organs[i],Rect2(x+208+step*(i-c.organs.size()*.5),379,step,step))

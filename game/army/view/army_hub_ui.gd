@@ -5,15 +5,15 @@ const Starters = preload("res://army/data/starters.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Lords = preload("res://army/data/lords.gd")
+const Forge = preload("res://army/sim/army_forge.gd")
 const City = preload("res://army/sim/army_city.gd")
-const Actors = preload("res://army/view/army_actors.gd")
-const Citadel = preload("res://army/view/army_citadel.gd")
-const GROUND = preload("res://army/art/citadel_ground.png")
+const ArmyTheme = preload("res://army/view/army_theme.gd")
+const Relics = preload("res://army/data/relics.gd")
 const NIGHT := Color("080f1d")
 const BRASS := Color("c69458")
 const FROST := Color("64bcd7")
 const FIRE := Color("ff9347")
-const ATLAS := {"units":"兵种", "organs":"器官", "enemies":"敌军"}
+const ATLAS := {"units":"兵种", "organs":"器官", "enemies":"敌军", "relics":"遗物"}
 const PER_PAGE := 8
 const RECORDS := 3
 const ATLAS_PAGE := 10
@@ -22,6 +22,7 @@ var page := ""
 var category := "units"
 var sheet := 0
 var detail := {}
+var recipe := {}
 
 
 func back() -> bool:
@@ -50,7 +51,7 @@ func act(u, action: String) -> void:
 		"sheet": sheet = int(id)
 		"entry":
 			u.workshop.organ_page = 0
-			detail = u.profile.codex_summary()[category][int(id)]
+			detail = _catalog(u)[category][int(id)]
 		"creation":
 			u.workshop.organ_page = 0
 			var found: Dictionary = u.profile.d.creations[id]
@@ -59,6 +60,20 @@ func act(u, action: String) -> void:
 				card.grafts[part] = ""
 			detail = City.resolve_card(City.initial_state("default",u.profile.d.selected_lord,true),card)
 			detail.first_seed = found.first_seed
+			recipe = match_recipe(u,found)
+		"remake":
+			if recipe:
+				u.in_hub = false
+				u.workshop.city.back()
+				u.workshop.page = "forge"
+				u.workshop.base = recipe.base
+				u.workshop.mat = recipe.mat
+				u.workshop.pool = int(recipe.mat in u.prep.materials)
+				u.workshop.offset = 0
+				u.workshop.host_page = 0
+				u.rogue.expanded = false
+				u.rogue.detail = ""
+				back()
 		"lord":
 			var old: String = u.profile.d.selected_lord
 			if not u.archive_error and u.profile.select_lord(id):
@@ -77,14 +92,28 @@ func act(u, action: String) -> void:
 					u.sound.play("forge")
 
 
+# A recipe only opens the live preview. Never mint a card from the profile.
+func match_recipe(u,found: Dictionary) -> Dictionary:
+	if not u.unfinished or u.run.d.phase!=u.PREP or u.archive_error or u.sync_pending:
+		return {}
+	var s: Dictionary = u.prep
+	for host in s.cards:
+		if s.cards[host].kind!=found.kind:
+			continue
+		for material in s.materials.keys()+s.cards.keys():
+			var p := Forge.preview_fusion(s,host,material)
+			if p.ok and not p.conflicts and u.Profile.creation_key(p.after.kind,p.after.organs)==found.key:
+				return {"base":host,"mat":material}
+	return {}
+
+
 func draw(u) -> void:
-	_night(u)
+	ArmyTheme.draw_scene(u,"hub",Rect2(0,0,u.width,720),u.width>1440)
 	if page == "":
 		_district(u)
 		return
 	var x: float = u.width/2
 	u.draw_rect(Rect2(0,0,u.width,720),Color("030810bd"))
-	_frame(u,Rect2(x-613,26,1226,668),BRASS)
 	u.button("close",Rect2(x+481,49,106,49),"返回")
 	match page:
 		"monument": _monument(u,x)
@@ -95,17 +124,14 @@ func draw(u) -> void:
 			u.workshop._details(u,x,detail)
 			if page == "creations":
 				u.label("初见种子  %d"%detail.first_seed,x-362,308,18,u.MUTED)
+				if recipe:
+					u.button("remake",Rect2(x-432,593,213,55),"复刻试装","ice",21)
 		else:
 			_info(u,x,detail)
 
 
 func _frame(u, r: Rect2, tint: Color, fill := NIGHT) -> void:
-	u.hud._plate(u,r,fill,tint,19)
-	u.hud._plate(u,r.grow(-6),fill,tint.darkened(0.48),15)
-	for sx in [-1,1]:
-		for sy in [-1,1]:
-			var p := r.get_center()+(r.size/2-Vector2(12,12))*Vector2(sx,sy)
-			u.hud._gem(u,p,4,tint)
+	ArmyTheme.thin_plate(u,r,Color(fill,0.83),Color(tint,0.58))
 
 
 func _rule(u, x: float, y: float, half: float, color: Color) -> void:
@@ -115,146 +141,70 @@ func _rule(u, x: float, y: float, half: float, color: Color) -> void:
 	u.hud._gem(u,Vector2(x,y),5,color)
 
 
-func _night(u) -> void:
-	var w: float = u.width
-	# Align the original valley's moon with the open space above the forge.
-	var offset := w*0.251 - 576
-	u.draw_texture_rect(u.VALLEY,Rect2(offset,-17,1920,720),false,Color("b7dcf5"))
-	for i in ceili(w/46):
-		var x := i*46.0
-		u.draw_rect(Rect2(x,248,32,17),Color("132234"))
-		u.draw_line(Vector2(x,248),Vector2(x+32,248),Color("657d92"),2)
-	u.draw_texture_rect_region(GROUND,Rect2(0,262,w,458),Rect2(183,1021,1017,587))
-	u.draw_rect(Rect2(0,262,w,458),Color("06122670"))
-	u.draw_line(Vector2(0,263),Vector2(w,263),Color("182534"),4)
-	u.draw_texture_rect(u.HALO,Rect2(-w*0.5,140,w*2,241),false,Color("90d5ec47"))
-	for i in 2:
-		var a := Color("030817c9")
-		var b := Color("03081700")
-		var y := 720.0*i
-		var h := y+190 if i == 0 else y-204
-		u.draw_primitive([Vector2(0,y),Vector2(w,y),Vector2(w,h),Vector2(0,h)],[a,a,b,b],[])
-	for i in 56:
-		var p := Vector2(fposmod(i*391.7,w),225+sin(i*33.5)*152)
-		u.diamond(p,1.2+i%3*0.57,Color(u.ICE,0.26+0.1*(i%5)))
-
-
 func _district(u) -> void:
 	var w: float = u.width
-	var d: Dictionary = u.profile.d
-	var counts: Dictionary = u.profile.atlas_counts()
-	var count: int = counts.discovered
-	var total: int = counts.total
-	var x := w*0.46
-	var forge := w*0.155
-	var stone := w*0.708
-	var hall := w*0.876
-	u.draw_rect(Rect2(0,0,w,78),Color("060c18e6"))
-	u.draw_line(Vector2(0,77),Vector2(w,77),BRASS,1)
-	u.icon("tower",Vector2(60,37),65)
-	u.label("长 夜 孤 城",198,36,36,u.GOLD,true)
-	var stats := ["胜 / 总   %d / %d"%[d.stats.wins,d.stats.total_runs],
-		"造物  %d"%d.creations.size(), "图鉴  %d / %d"%[count,total]]
-	for i in 3:
-		var cx := w*0.54+(i-1)*190
-		u.hud._gem(u,Vector2(cx-82,38),6,u.GOLD if not i else u.ICE)
-		u.label(stats[i],cx,37,20,u.CREAM)
-	u.button("mute",Rect2(w-182,14,61,49),"")
-	u.hud._mark(u,Vector2(w-152,39),"silent" if u.sound.muted else "mute",u.GOLD,0.9)
-	u.button("exit",Rect2(w-110,14,84,49),"退出")
-
-	_facade(u,Vector2(stone,278),"altar",3,1.60,FROST)
-	_obelisk(u,Vector2(stone,231))
-	_facade(u,Vector2(hall,502),"hall",2,1.62,FIRE)
-	_facade(u,Vector2(forge,418),"workshop",3,1.94,FROST)
-	_facade(u,Vector2(x,415),"hall",3,1.99,FIRE)
-	for side in [-1,1]:
-		var p := Vector2(x+side*75,384)
-		u.glow(p,112,Color(FIRE,0.74))
-		Citadel._fire(u,p,38,side)
-	u.glow(Vector2(x,362),165,Color(FIRE,0.49))
-	Citadel._fire(u,Vector2(x,387),70,0.3)
-	for i in 24:
-		var p := Vector2(x+sin(i*3.51)*(29+i%7),295+i*3.7)
-		u.diamond(p,1.4,Color(u.GOLD,0.76))
-	_plaque(u,"monument",stone,311,219,"纪念碑","战绩  %d"%d.stats.total_runs,168)
-	_plaque(u,"hall",hall,533,253,"领主大厅",Lords.DEFS[d.selected_lord].name,136)
-	_plaque(u,"creations",forge,453,289,"缝魂工坊","造物 %d  ·  图鉴 %d/%d"%[d.creations.size(),count,total],228)
-	_gate(u,x)
+	var wide := w>1440
+	var x := w*(0.5065 if wide else 0.511)
+	var active: bool = u.unfinished
+	var gate := "continue" if active else "depart"
+	u.draw_arc(Vector2(54,53),20,0.6,4.9,32,u.CREAM,3,true)
+	u.draw_arc(Vector2(66,46),20,1.54,4.35,28,u.CREAM,3,true)
+	u.diamond(Vector2(67,51),5,u.GOLD)
+	u.label("长 夜 孤 城",193,54,39,u.CREAM,true)
+	u.button("mute",Rect2(w-155,22,52,52),"")
+	u.hud._mark(u,Vector2(w-129,48),"silent" if u.sound.muted else "mute",u.CREAM,0.87)
+	u.button("exit",Rect2(w-92,22,70,52),"退出")
+	var forge := w*(0.276 if wide else 0.196)
+	var stone := w*(0.619 if wide else 0.659)
+	var hall := w*(0.772 if wide else 0.848)
+	_plaque(u,"creations","缝魂录","stitch_needle",forge-56,566)
+	_plaque(u,"atlas","图鉴","map",forge+74,566)
+	_plaque(u,"monument","战绩碑","shield",stone,598)
+	_plaque(u,"hall","领主大厅","hall",hall,569)
+	# Building hit areas stay separate from the small signs and the travellers.
+	u.regions["landmark/creations"] = Rect2(forge-143,245,286,294)
+	u.regions["landmark/monument"] = Rect2(stone-72,438,144,134)
+	u.regions["landmark/hall"] = Rect2(hall-123,222,246,320)
 	if u.archive_error:
 		u.panel(Rect2(w/2-238,86,476,46),NIGHT,u.RED)
 		u.label(u.archive_error,w/2,109,20,u.RED)
-
-
-func _facade(u,p: Vector2,kind: String,level: int,scale: float,tint: Color) -> void:
-	u.draw_set_transform(p,0,Vector2.ONE*scale)
-	u.draw_texture_rect(Actors.SHADOW,Rect2(-118,-28,236,68),false)
-	u.glow(Vector2(0,-54),240,Color(tint,0.26))
-	Citadel.facade(u,Vector2.ZERO,kind,level)
-	u.draw_set_transform(Vector2.ZERO)
-
-
-func _obelisk(u,p: Vector2) -> void:
-	for side in [-1,1]:
-		var edge := p+Vector2(19*side,0)
-		u.draw_colored_polygon([p+Vector2(0,-85),edge,p+Vector2(side*15,26),p+Vector2(0,32)],
-			Color("30445e") if side < 0 else NIGHT)
-		u.draw_line(p+Vector2(0,-85),edge,u.GOLD,1.5,true)
-	u.hud._mark(u,p+Vector2(0,-13),"skull",u.GOLD,0.70)
-	u.glow(p+Vector2(0,-55),78,Color(FROST,0.8))
-	u.hud._gem(u,p+Vector2(0,-55),8,u.ICE)
-
-
-func _plaque(u,key: String,x: float,y: float,w: float,title: String,sub: String,h: float) -> void:
-	var box := Rect2(x-w/2,y,w,84)
-	var hit := box.grow_side(SIDE_TOP,h)
-	u.regions[key] = hit
-	var hot := hit.has_point(u.pointer)
-	var tint: Color = u.ICE if hot or key == "creations" else BRASS
-	_frame(u,box,tint,Color("112737") if hot else NIGHT)
-	u.hud._gem(u,Vector2(x,y),8,tint)
-	u.label(title,x,y+28,24,u.CREAM,true)
-	u.label(sub,x,y+58,18,u.ICE if key == "creations" else u.GOLD)
-
-
-func _gate(u,x: float) -> void:
-	var d: Dictionary = u.run.d
-	var active: bool = u.unfinished
-	var s: Dictionary = Starters.DEF[d.starter_id if active else u.profile.d.selected_starter]
-	var key := "continue" if active else "depart"
-	u.regions[key] = Rect2(x-185,94,370,490)
-	_frame(u,Rect2(x-185,425,370,159),BRASS)
-	u.hud._plate(u,Rect2(x-110,405,220,47),Color("251918"),u.GOLD,18)
-	u.label("远 征 之 门",x,428,22,u.GOLD,true)
+		return
 	if active:
-		var location: String = u.wave_position(d.wave)
-		if d.phase == u.Campaign.MAP:
-			location = "%s · 已完成 %d/%d 关 · 选路" % [d.wave.node_name,d.stage_index,d.wave.total_stages]
-		elif d.mode == u.Campaign.CLASSIC:
-			location += "  ·  "+s.name
-		u.label(location,x,470,20,u.CREAM,true)
-		u.label("城门 %d    %d 金    %d 灵"%[u.prep.gate_hp,u.prep.gold,u.prep.mana],x,499,18,u.ICE)
-		u.button("restart",Rect2(x-118,602,236,52),"开始新局","",20)
+		var d: Dictionary = u.run.d
+		var stop: String = "选路" if d.phase==u.Campaign.MAP else "第 %d 波"%d.wave_index
+		u.panel(Rect2(x-116,422,232,42))
+		u.label(d.wave.get("node_name","雾谷")+" · "+stop,x,443,19)
+		u.button("restart",Rect2(w-149,640,124,52),"另开新局")
+	u.button(gate,Rect2(x-94,475,188,59),"继续远征" if active else "出 征","primary",25)
+	u.regions["landmark/"+gate] = Rect2(x-86,213,172,258)
+
+
+func _plaque(u,key: String,title: String,icon: String,x: float,y: float) -> void:
+	var r := Rect2(x-31-title.length()*11,y-25,62+title.length()*22,50)
+	u.button(key,r,"")
+	var box := Rect2(r.position+Vector2(8,7),Vector2(36,36))
+	if icon=="hall":
+		ArmyTheme.draw_building_wc(u,icon,box)
+	elif icon=="stitch_needle":
+		ArmyTheme.draw_relic_wc(u,icon,box)
 	else:
-		for i in 2:
-			Actors.draw_portrait(u,s.units[i],[],Rect2(x-134+i*64,452,61,58))
-		u.label(s.name,x+76,479,21,u.CREAM,true)
-	var r := Rect2(x-167,518,334,53)
-	var hot: bool = u.regions[key].has_point(u.pointer)
-	u.hud._plate(u,r,Color("a97034") if hot else Color("77401e"),u.GOLD,14)
-	u.glow(r.get_center(),238,Color("ffbe4a4d"))
-	for side in [-1,1]:
-		u.hud._gem(u,Vector2(x+side*132,544),8,u.GOLD)
-	u.label("继续征程" if active else "出征",x,543,27,u.CREAM,true)
-	if u.archive_error:
-		u.regions.erase(key)
-		u.regions.erase("restart")
+		ArmyTheme.draw_resource_wc(u,icon,box)
+	u.label(title,x+18,y,20,u.CREAM,true)
+
+
+func _catalog(u) -> Dictionary:
+	# Relics are a field guide. Only the 35 actual discoveries count in the profile.
+	var entries: Dictionary = u.profile.codex_summary()
+	entries.relics = []
+	for id in Relics.DEFS:
+		entries.relics.append({"id":id,"name":Relics.DEFS[id].name,"discovered":true})
+	return entries
 
 
 func _book(u,x: float) -> void:
 	for i in 2:
 		var key: String = ["creations","atlas"][i]
-		u.button(key,Rect2(x-580+i*188,49,178,50),["缝魂录","万灵图鉴"][i],"gold" if page == key else "",22)
+		u.button(key,Rect2(x-580+i*188,49,178,50),["缝魂录","万灵图鉴"][i],"ice" if page == key else "",22)
 	if page == "creations":
 		var entries: Array = u.profile.d.creations.values()
 		entries.reverse()
@@ -269,10 +219,10 @@ func _book(u,x: float) -> void:
 			_creation(u,r,entries[i])
 		_pager(u,x,645,entries.size(),PER_PAGE)
 	else:
-		var entries: Dictionary = u.profile.codex_summary()
+		var entries := _catalog(u)
 		var index := 0
 		for id in ATLAS:
-			u.button("atlas_tab/"+id,Rect2(x+index*143,49,133,50),"%s  %d"%[ATLAS[id],entries[id].size()],
+			u.button("atlas_tab/"+id,Rect2(x-108+index*143,49,133,50),"%s  %d"%[ATLAS[id],entries[id].size()],
 				"ice" if category == id else "",19)
 			index += 1
 		var count: int = entries[category].size()
@@ -301,7 +251,7 @@ func _pager(u,x: float,y: float,count: int,limit: int) -> void:
 	u.label("%d / %d"%[sheet+1,pages],x,y,19,u.MUTED)
 	for side in [-1,1]:
 		var n: int = sheet+side
-		u.button("sheet/%d"%n,Rect2(x+side*105-42,y-22,84,44),"<" if side<0 else ">",
+		u.button("sheet/%d"%n,Rect2(x+side*105-42,y-24,84,48),"<" if side<0 else ">",
 			"" if n>=0 and n<pages else "off",22)
 
 
@@ -309,14 +259,13 @@ func _creation(u,r: Rect2,c: Dictionary) -> void:
 	var x := r.get_center().x
 	var y := r.position.y
 	u.regions["creation/"+c.key] = r
-	_frame(u,r,u.GOLD if r.has_point(u.pointer) else FROST,Color("0d1c2b"))
-	u.glow(Vector2(x,y+71),229,Color(FROST,0.28))
-	Actors.draw_portrait(u,c.kind,c.organs,Rect2(x-97,y+10,194,124))
-	u.label(c.name,x,y+148,21,u.GOLD,true)
+	ArmyTheme.parchment_card(u,r,r.has_point(u.pointer))
+	u.portrait(c,Rect2(x-97,y+10,194,124))
+	u.label(c.name,x,y+148,21,ArmyTheme.PARCHMENT_INK,true)
 	var step := minf(34,245.0/c.organs.size())
 	for j in c.organs.size():
 		u._draw_organ_badge(u,c.organs[j],Rect2(x+(j-c.organs.size()*0.5)*step,y+179-step/2,step,step))
-	u.label("初见  第%d波     造出 %d 次"%[c.first_wave,c.created_count],x,y+209,18,u.MUTED)
+	u.label("初见  第%d波     造出 %d 次"%[c.first_wave,c.created_count],x,y+209,18,ArmyTheme.PARCHMENT_INK)
 
 
 func _specimen(u,r: Rect2,c: Dictionary,index: int) -> void:
@@ -325,12 +274,14 @@ func _specimen(u,r: Rect2,c: Dictionary,index: int) -> void:
 	var tone: Color = u.RED if category == "enemies" else FROST
 	var rim: Color = u.GOLD if r.has_point(u.pointer) else tone
 	_frame(u,r,rim if known else u.EDGE,Color("0e1c2e") if known else Color("111c2a"))
-	u.glow(p,255,Color(tone if known else u.EDGE,0.32))
+
 	var box := Rect2(p-Vector2(95,78),Vector2(190,156))
-	if category == "organs":
+	if category=="relics":
+		ArmyTheme.draw_relic_wc(u,c.id,box.grow(-11))
+	elif category == "organs":
 		u._draw_organ_badge(u,c.id,box.grow(-11),not known)
 	else:
-		Actors.draw_portrait(u,c.kind,[],box,category=="enemies",not known)
+		ArmyTheme.draw_unit_wc(u,c.kind,box,category=="enemies",false,not known)
 	if known:
 		u.regions["entry/%d"%index] = r
 		u.label(c.name,p.x,p.y+98,23,u.CREAM,true)
@@ -343,7 +294,10 @@ func _info(u,x: float,c: Dictionary) -> void:
 	u.label(c.name,x,183,32,u.GOLD,true)
 	var box := Rect2(x-340,234,218,206)
 	u.glow(box.get_center(),359,Color(FROST,0.22))
-	if category == "organs":
+	if category=="relics":
+		ArmyTheme.draw_relic_wc(u,c.id,box)
+		u.label(Relics.DEFS[c.id].effect,x+117,330,20,u.ICE)
+	elif category == "organs":
 		u._draw_organ_badge(u,c.id,box.grow(-22))
 		u.label("负荷  %d"%c.load,x+124,259,21,u.GOLD)
 		u.label(u.workshop.EFFECT.get(c.id,c.effect),x+124,318,22)
@@ -352,7 +306,10 @@ func _info(u,x: float,c: Dictionary) -> void:
 			names.append(Units.DEFS[kind].name)
 		u.label("提取  ·  "+" / ".join(names),x+124,393,20,u.ICE)
 	else:
-		Actors.draw_portrait(u,c.kind,[],box,true)
+		if c.is_boss:
+			ArmyTheme.draw_boss_splash(u,c.kind,Rect2(x-397,242,319,180))
+		else:
+			ArmyTheme.draw_unit_wc(u,c.kind,box,true)
 		u.label("遭遇 %d    击杀 %d"%[c.seen,c.kills],x+124,246,22,u.RED)
 		u.label("生命 %s    攻击 %s    射程 %s"%[c.hp,c.damage,c.reach],x+124,296,20)
 		u.label("攻间 %ss    移速 %s"%[c.cooldown*C.STEP,c.speed],x+124,337,20)
@@ -405,21 +362,21 @@ func _monument(u,x: float) -> void:
 			var card: Dictionary = r.lineup[j]
 			var p := Vector2(x-474+j*49,y+110)
 			u.glow(p,87,Color(FROST,0.18))
-			Actors.draw_portrait(u,card.kind,card.organs,Rect2(p-Vector2(25,27),Vector2(50,54)))
+			u.portrait(card,Rect2(p-Vector2(25,27),Vector2(50,54)))
 		var new_lords: Array = r.get("new_lords",[])
 		u.label(Lords.DEFS[u.RogueUI.lord(r)].name,x-181,y+94 if new_lords else y+110,18,u.GOLD,true)
 		if new_lords:
 			u.label("新",x-226,y+121,18,u.ICE)
 			for j in new_lords.size():
-				Actors.draw_lord_crest(u,new_lords[j],Rect2(x-208+j*36,y+105,32,32))
+				ArmyTheme.draw_lord_art(u,new_lords[j],Rect2(x-208+j*36,y+105,32,32))
 		var unlocked: bool = "blood_moon" in r.get("new_difficulties",[])
 		if unlocked:
 			u.label("新解锁：血月试炼",x-33,y+68,18,u.RED,true)
 		else:
 			u.label("种子 %d"%r.seed,x-33,y+68,18,u.MUTED)
-		u.button("replay/%d"%i,Rect2(x-104,y+90,165,44),"再战 %d"%r.seed if unlocked else "同种子再战","ice",18)
+		u.button("replay/%d"%i,Rect2(x-104,y+90,165,48),"再战 %d"%r.seed if unlocked else "同种子再战","ice",18)
 		if u.has_run and not u.unfinished and r.run_id == u.run.d.run_id:
-			u.button("recap",Rect2(x-12,y+10,76,42),"战报")
+			u.button("recap",Rect2(x-12,y+10,76,48),"战报")
 	_pager(u,x-251,640,d.runs.size(),RECORDS)
 	var short := {"archer_fusion":["骨弓主体","首次缝魂"],"collector_3":["三种造物"],
 		"first_graft":["首次缝魂"],"flawless_gate":["满门通关"],"third_barrack":["战中增营"],
@@ -460,13 +417,12 @@ static func badge(u,p: Vector2,id: String,earned := true,scale := 1.0) -> void:
 				u.diamond(q,(14 if i==1 else 7)*scale,hue)
 			u.draw_arc(p,25*scale,0.12,PI-0.12,28,edge,4*scale,true)
 		"third_barrack":
-			u.draw_texture_rect(u.ICONS.tower,Rect2(p-Vector2.ONE*29*scale,Vector2.ONE*58*scale),false,
-				Color.WHITE if earned else Color("52657b"))
+			ArmyTheme.draw_building_wc(u,"barrack",Rect2(p-Vector2.ONE*29*scale,Vector2.ONE*58*scale),not earned)
 		"collector_3":
 			for i in 3:
 				u.hud._gem(u,p+Vector2.from_angle(i*TAU/3-PI/2)*16*scale,11*scale,hue)
 		"archer_fusion":
-			Actors.draw_organ_icon(u,"keen_eye",Rect2(p-Vector2.ONE*28*scale,Vector2.ONE*56*scale),not earned)
+			ArmyTheme.draw_organ_wc(u,"keen_eye",Rect2(p-Vector2.ONE*28*scale,Vector2.ONE*56*scale),not earned)
 		_:
 			var icon: String = {"first_graft":"skull","fog_clear":"flag","flawless_gate":"HOLD"}[id]
 			u.hud._mark(u,p,icon,hue,1.28*scale)
@@ -477,7 +433,7 @@ func _hall(u,x: float) -> void:
 	u.label("领主大厅",x-493,73,29,u.GOLD,true)
 	for i in 2:
 		var tab: String = ["lords","starters"][i]
-		u.button("hall_tab/"+tab,Rect2(x-196+i*202,49,190,50),["领主","起手编组"][i],"gold" if hall_tab==tab else "",22)
+		u.button("hall_tab/"+tab,Rect2(x-196+i*202,49,190,50),["领主","起手编组"][i],"ice" if hall_tab==tab else "",22)
 	_rule(u,x,120,416,BRASS)
 	var lords := hall_tab=="lords"
 	var catalog: Dictionary = Lords.DEFS if lords else Starters.DEF
@@ -525,10 +481,10 @@ func _lord(u,x: float,id: String,owned: bool,tint: Color) -> void:
 		"harbinger":
 			good = "灵限 %d  ·  回灵 +%d%%"%[C.MANA_CAP+def.cap,def.regen_pct]
 			trade = "大厅 %d金/波"%def.hall_income
-	u.sigil(Vector2(x,324),81,tint)
-	Actors.draw_lord_crest(u,id,Rect2(x-75,249,150,150))
+	var art := Rect2(x-160,236,320,180)
+	ArmyTheme.draw_lord_art(u,id,art)
 	if not owned:
-		u.draw_circle(Vector2(x,324),78,Color("07132488"))
+		u.draw_rect(art,Color("07132440"))
 	u.label(good,x,432,20,u.ICE if owned else u.MUTED)
 	u.label(trade,x,467,20,(u.GOLD if id=="warden" else u.RED) if owned else u.MUTED)
 
@@ -538,7 +494,7 @@ func _pair(u,x: float,y: float,id: String,scale: float) -> void:
 		var kind: String = Starters.DEF[id].units[i]
 		var p := Vector2(x+(i-0.5)*158*scale,y)
 		u.sigil(p,69*scale,FROST)
-		Actors.draw_portrait(u,kind,[],Rect2(p-Vector2(68,64)*scale,Vector2(136,128)*scale))
+		ArmyTheme.draw_unit_wc(u,kind,Rect2(p-Vector2(68,64)*scale,Vector2(136,128)*scale))
 		u.label(Units.DEFS[kind].name,p.x,y+85*scale,19,u.CREAM)
 
 
