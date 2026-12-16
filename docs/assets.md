@@ -6,6 +6,7 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
+| 本机 `build/nightwatch-character-study/` 与 `build/Nightwatch-Character-Study.zip` | Orca 内置浏览器的 ChatGPT 图片功能生成 3 张九宫格与 2 张双路战场。复用上一轮 Flow 的兵种、蝠翼和全景原图，另存本轮 4 张浏览器截图 | 仅供内部评审，发行前核对生成服务和参考素材授权。项目字体附[完整 OFL](../game/art/type/OFL.txt) | 图片来源及生成关系见包内 `sources.csv`，文字起稿和微调提示词见 `prompts.txt` | [兵种比例对照](art-studio.md)，不进入游戏发行包 |
 | 本机 `build/nightwatch-art-studio/` 和 `build/Nightwatch-Art-Studio.zip` | Google Flow · Nano Banana 3。新增 2 张全景、17 张方格原画、3 张领主、5 张首领与 1 张工坊室内图，复用主城与远征 21 张。7 张游戏截图来自本作，18 张浏览器截图见 `evidence/` | 仅内部评审，正式采用前复查服务条款与参考图权利。字体附[完整 OFL](../game/art/type/OFL.txt) | 37 种示意搭配使用项目自绘 SVG 挂件，见 `combinations.csv`。原图及来源见 `sources.csv`，本轮提示词见 `prompts.txt` | [军团美术评审](art-studio.md)。不进入游戏发行包，未提交大图 |
 | 本机 `build/expedition-design-v11/` 和 `build/Nightwatch-Expedition-Preview.zip` | Google Flow · Nano Banana 3。本轮世界地图初稿与夜稿各一，雾谷选路一幅。渡溪用第四轮迁城与石书夜景作参考，再派生五幅目的地图，六幅均有独立宽屏扩画，共新增 15 张。见 `sources.csv` 与 `prompts.txt` | 仅供内部评审，发行前核对生成服务条款和参考素材授权。沿用项目字体与[完整 OFL](../game/art/type/OFL.txt) | 保留主城样稿、项目 SVG 图标、V0.10 截图和六张浏览器预览，未进入发行包 | 世界地图、雾谷两处岔路、迁城与抵达交互设计 |
 | 本机 `build/home-design-v11/` 与 `build/Nightwatch-Hub-Preview.zip` | Google Flow · Nano Banana 3。文字起稿 `moon-court.jpg`，据此微调 `court-night.jpg`，再向两侧扩画 `court-wide.jpg`。另复用第四轮主城、迁城、战场夜色稿及 V0.10 模拟器截图。原图关系与提示词见 `sources.csv`、`prompts.txt` | 仅供内部评审。正式采用前核对生成服务条款和授权。项目字体子集随附[完整 OFL](../game/art/type/OFL.txt) | SVG 图标为本项目绘制，预览截图取自本地样稿。未入库或发行包 | 局外主城双画幅构图、地标识别和存档入口演示 |
