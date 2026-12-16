@@ -40,7 +40,7 @@ static func paint(c: Node2D, _projection: Transform2D, width: float) -> void:
 				c.draw_texture_rect(texture,Rect2(pos,size),false)
 	# Feather adjacent slivers of masonry across the join, without blurring
 	# the faces of the gates or moving their lit thresholds.
-	var feather := width*0.019
+	var feather := width*0.028
 	for side in [-1,1]:
 		var x: float = feather*side
 		var a := Vector2(0,right.position.y)
@@ -50,9 +50,15 @@ static func paint(c: Node2D, _projection: Transform2D, width: float) -> void:
 		c.draw_primitive([a,b,b+Vector2(x,0),a+Vector2(x,0)],
 			[Color(Color.WHITE,0.5),Color(Color.WHITE,0.5),Color.TRANSPARENT,Color.TRANSPARENT],
 			[uv,uv+Vector2.DOWN,uv+Vector2.DOWN-du,uv-du],valley if side < 0 else courtyard)
-		var dark := Color("0e17265e")
+		var dark := Color("101a2c66")
 		c.draw_primitive([a,b,b+Vector2(x*1.8,0),a+Vector2(x*1.8,0)],
 			[dark,dark,Color(dark,0),Color(dark,0)],[])
+	# The seam is local x = 0 on both plates. Offset the two soft washes so
+	# the wall keeps its irregular stone edge even under magnification.
+	for side in [-1,1]:
+		var center := right.position+Vector2(feather*0.28*side,right.size.y*(0.5+0.19*side))
+		var size := Vector2(feather*4.2,right.size.y*1.08)
+		c.draw_texture_rect(GLOW,Rect2(center-size*0.5,size),false,Color("7992b22b"))
 	for edge in [left.position.x,right.end.x]:
 		var end: float = edge*1.4
 		var cold := Color("101a2b")

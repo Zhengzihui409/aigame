@@ -333,13 +333,31 @@ class BatchPose:
 		canvas.draw_texture_rect(HALO,Rect2(p-size*0.5,size),false,col*body_tint)
 
 
+static func uses_rig(kind: String, enemy: bool) -> bool:
+	return (not enemy or kind == "boss_iron_colossus") and ArmyWcRig.has_rig(kind)
+
+
+static func _draw_bow(canvas: CanvasItem, part: Dictionary, dst: Rect2, pull: float, tint: Color) -> void:
+	# Pin the hood, bow tips and feet. Move the painted nock and drawing hand
+	# along the arrow shaft during wind-up, then relax the string on release.
+	var pivot := Vector2(0.49,0.41)
+	var hand := dst.position+dst.size*(pivot+Vector2(0.105,-0.044)*pull)
+	var uv := Rect2(part.region.position/part.texture.get_size(),part.region.size/part.texture.get_size())
+	var edge := [Vector2.ZERO,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN]
+	for i in 4:
+		var a: Vector2 = edge[i]
+		var b: Vector2 = edge[(i+1)%4]
+		canvas.draw_primitive([hand,dst.position+a*dst.size,dst.position+b*dst.size],[tint],
+			[uv.position+pivot*uv.size,uv.position+a*uv.size,uv.position+b*uv.size],part.texture)
+
+
 static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary) -> void:
-	if kind in ["spider","boss_iron_colossus","archer"]:
-		BatchPose.new().render(canvas,kind,a)
-		canvas.draw_set_transform(Vector2.ZERO)
-		return
-	if ArmyWcRig.has_rig(kind):
-		ArmyWcRig.draw_unit(canvas,kind,a)
+	if uses_rig(kind,a.enemy):
+		if kind in ["spider","boss_iron_colossus","archer"]:
+			BatchPose.new().render(canvas,kind,a)
+			canvas.draw_set_transform(Vector2.ZERO)
+		else:
+			ArmyWcRig.draw_unit(canvas,kind,a)
 		return
 	if part.is_empty():
 		return
@@ -360,13 +378,21 @@ static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dict
 	var feet: Vector2 = a.pos+Vector2(sign_x*(sway-dead*0.32),-lift+0.09*dead-0.24*decay)*h
 	var tilt: float = sign_x*(stride*0.034+sway+a.move_weight*0.06-dead*1.55)
 	var stretch := Vector2(1-breath+hit*0.045,1+breath-0.055*hit+0.021*stride)
+	if kind == "wolf":
+		var spring: float = hit-a.attack_wind*0.55
+		feet += Vector2(sign_x*spring*0.23,-hit*0.21-absf(stride)*0.035)*h
+		stretch += Vector2(0.09*spring,-0.075*a.attack_wind+0.025*stride)
 	a.body_xf = Transform2D(tilt,stretch,0,feet)
 	canvas.draw_set_transform_matrix(a.body_xf)
 	var scale: float = h/part.region.size.y
 	var tint := Color(1+hurt*0.72,1+hurt*0.49,1+hurt*0.4,1-maxf(dead,decay))
 	if decay > 0:
 		tint = Color(0.68,1.16,1.38,tint.a)
-	canvas.draw_texture_rect_region(part.texture,Rect2(-part.foot*scale,part.region.size*scale),part.region,tint)
+	var dst := Rect2(-part.foot*scale,part.region.size*scale)
+	if kind == "archer" and a.attack_wind > 0:
+		_draw_bow(canvas,part,dst,a.attack_wind,tint)
+	else:
+		canvas.draw_texture_rect_region(part.texture,dst,part.region,tint)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 
@@ -1295,7 +1321,7 @@ static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx) -> Diction
 	var hurt := clampf((fx.hurt.get(id,fx.clock)-fx.clock)/0.2,0,1)
 	var h: float = u.height
 	var phase := fposmod(state.distance/(0.93*h),1)
-	if ArmyWcRig.has_rig(u.kind):
+	if uses_rig(u.kind,u.enemy):
 		phase = ArmyWcRig.walk_phase(u.kind,state.distance,h,u.organs)
 	var wind := 0.0
 	if u.target >= 0 and u.ready_tick >= tick and hit == 0:

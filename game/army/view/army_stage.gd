@@ -660,7 +660,7 @@ func _ruin(p: Vector2, size: float) -> void:
 
 
 func _camp() -> void:
-	var p := _map(Vector2(C.CAMP_X,350))+Vector2(0,31)
+	var p := _map(Vector2(C.CAMP_X,350))+Vector2(0,41)
 	if _shake:
 		p += _fx.shake("camp")
 	var health := float(_state.camp_hp)/maxf(_state.wave.camp_hp,1)
@@ -670,7 +670,8 @@ func _camp() -> void:
 		return
 	var kind := "bastion" if _state.wave.wave_type == "timed_siege" else "keep"
 	var size := 190 if kind == "bastion" else 175
-	_glow(_field,p,Vector2(225,57),Color("131124ee"))
+	_glow(_field,p-Vector2(0,9),Vector2(size*1.68,68),Color("181829db"))
+	_glow(_field,p-Vector2(0,6),Vector2(size*1.23,32),Color("0a0e1cf2"))
 	ArmyTheme.draw_camp_wc(_field,kind,Rect2(p-Vector2(size*0.5,size),Vector2.ONE*size))
 	_damage(p,health,1.0)
 	if protected_camp:
@@ -698,24 +699,23 @@ func _damage(p: Vector2, health: float, scale: float) -> void:
 			continue
 		var side := 1 if i%2 else -1
 		var root := p+Vector2(side*(48-6*i),-79+14*i)*scale
-		var fissure := PackedVector2Array([root])
-		for offset: Vector2 in [Vector2(-6,12),Vector2(0,16),Vector2(-12,21),Vector2(-8,27),Vector2(-19,42)]:
-			fissure.append(root+offset*Vector2(side,1)*scale)
-		Ink.polyline(_field, fissure,Color("190e25"),4*scale,true)
-		Ink.polyline(_field, fissure,Color("cb7847"),1.6*scale,true)
-		Ink.line(_field, fissure[3],fissure[3]+Vector2(-14*side,2)*scale,GOLD,1.4*scale,true)
-		_glow(_field,root,Vector2.ONE*61*scale,Color("ff39089a"))
-		var plumes := []
-		for j in 7:
-			var t := fposmod(_fx.clock*0.6+j/7.0+i*0.4,1)
-			var smoke := root+Vector2(10*sin(i+t*7)+side*t*43,-117*t)*scale
-			var size := (31+47*t)*scale
-			var tint := Color("532e3c").lerp(Color("9ba0bd"),t)
-			plumes.append([smoke,size,Color(tint,(1-t)*0.94)])
-			Ink.circle(_field, smoke,size*0.22,Color(tint,(1-t)*0.4),true,-1,true)
-			Ink.circle(_field, smoke+Vector2(9,7),1.4,Color(GOLD,1-t))
-		for plume in plumes:
-			_glow(_field,plume[0],Vector2.ONE*plume[1],plume[2])
+		var axis := Vector2(side,1)*scale
+		var joint := root+Vector2(-6,14+i*2)*axis
+		var fissure := PackedVector2Array([root,root+Vector2(-2,10)*axis,joint,
+			joint+Vector2(-1,8)*axis,joint+Vector2(-9,11)*axis,joint+Vector2(-13+i*3,25)*axis])
+		for k in range(1,fissure.size()):
+			var edge := Vector2(1,0.7)*scale
+			Ink.line(_field,fissure[k-1]+edge,fissure[k]+edge,Color("b5a49162"),1.4*scale,true)
+			Ink.line(_field,fissure[k-1],fissure[k],Color("171522de"),(3.4-0.45*k)*scale,true)
+		Ink.line(_field,joint,joint+Vector2(12,4)*axis,Color("231f2aba"),1.2*scale,true)
+		Ink.line(_field,root,fissure[1],Color("ac5442ab"),1.2*scale,true)
+		_glow(_field,root,Vector2.ONE*41*scale,Color("9b382b",0.49+0.09*sin(_fx.clock*3+i)))
+		for j in 5:
+			var t := fposmod(_fx.clock*0.47+j*0.2+i*0.4,1)
+			var smoke := root+Vector2(6*sin(i+t*7)+side*t*29,-82*t)*scale
+			var size := (27+45*t)*scale
+			var tint := Color("5c3639").lerp(Color("8791a4"),t)
+			_glow(_field,smoke,Vector2.ONE*size,Color(tint,(1-t)*0.62))
 
 
 func _label(p: Vector2, text: String, color: Color, size := 18) -> void:
@@ -749,10 +749,15 @@ func _post(lane: int) -> void:
 	for batch in _state.wave.plan:
 		if batch.lane != lane or batch.actual_tick >= 0 or batch.cancelled:
 			continue
-		var due := maxf(0,batch.due_tick-_state.tick)
-		var dial := p+Vector2(49,-108)
-		Ink.circle(c,dial,11,INK)
-		Ink.arc(c,dial,10,-PI/2,TAU*clampf(due*C.STEP/12.0,0.01,1)-PI/2,24,ArmyTheme.GOLD,2,true)
+		var seconds := maxf(0,batch.due_tick-_state.tick)*C.STEP
+		var progress := clampf(seconds/12.0,0,1)
+		if locked or (seconds <= 12 and progress > 0.01):
+			var dial := p+Vector2(49,-108)
+			var tone := ICE if locked else ArmyTheme.GOLD
+			Ink.circle(c,dial,10,Color(INK,0.36),true,-1,true)
+			Ink.circle(c,dial,10,Color(tone,0.28),false,1.5,true)
+			if progress > 0.01:
+				Ink.arc(c,dial,10,-PI/2,TAU*progress-PI/2,28,Color(tone,0.88),2,true)
 		if locked:
 			_label(p-Vector2(0,132),"封锁中 +%.1fs" % (line.delay_ticks*C.STEP),ICE,15)
 		break

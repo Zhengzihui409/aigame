@@ -1428,6 +1428,8 @@ func _roster() -> void:
 		check(not Actors._region(kind,enemy,false).is_empty(),"watercolor "+kind)
 	for key in ["archer","wolf"]:
 		check(Actors._region(key,false,false).texture != Actors._region(key,true,false).texture,"rival art "+key)
+		check(Actors.uses_rig(key,false) and not Actors.uses_rig(key,true),"ally-only rig "+key)
+	check(Actors.uses_rig("boss_iron_colossus",true),"enemy colossus rig")
 	for key in ["skeleton","winged_skeleton","archer","wolf","spider","iron_guard","boss_iron_colossus"]:
 		check(Rig.has_rig(key) and Rig.walk_phase(key,11,90) > 0,"rig "+key)
 	for id in Actors.PARTS:
