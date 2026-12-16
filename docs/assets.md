@@ -6,6 +6,7 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
+| 本机 `build/flow-storybook-v10/`，B1、B2、B3 各 a–d 四稿 | Google Flow 的 Nano Banana 3。每组 a、b 参考上轮 B1 绘制，c、d 按同一战斗设定独立构图。媒体标识见同目录 `sources.csv` | 仅内部风格对照，正式采用前核对服务条款和发行授权 | 未入库，未入游戏包 | 暗黑童话第二轮，待选 |
 | 本机 `build/flow-art-v10/`，A0–A2、B1–B2、C1–C2、D1–D2 | 本作 V0.10 骨王战截图作构图参考，经 Google Flow 生成。原图与媒体标识对应表见同目录 `sources.csv` | 仅内部选型，正式采用前核对生成服务条款及发行授权 | 不能据此认定发行许可，原图不入游戏包 | 四种画风与少字战斗界面对照，尚未定稿 |
 | `game/army/art/road1280.png`、`road1600.png` | 项目内军团战场代码，由 [Godot 烘焙脚本](../game/army/tools/bake_army.gd) 生成 | 项目自制，复用本表中的山谷与光效 | 无外部底图，按下方命令重建 | 两档古道背景 |
 | `game/army/art/poses.png`、`organs.png` | [角色造型与挂点](../game/army/view/army_actors.gd)和[器官烘焙代码](../game/army/tools/bake_army.gd)，Godot 4.8 离线生成 | 项目自制，复用本表光晕 | 无外部底图。保留 mipmaps，按原画布尺寸重绘旧区 | V0.10 主图集 4032×3240，保留原 15 行角色，每行 9 帧行进、5 帧攻击。13 列挂件与圆章，2496×384 |
