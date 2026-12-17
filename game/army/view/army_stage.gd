@@ -462,6 +462,8 @@ func _refresh(delta := 0.0) -> void:
 			var previous := _state
 			_state = _battle.ui_state()
 			_formation_targets(previous)
+			# last_seen holds references. Gliding updates those same objects.
+			_fx.remember(_state.units)
 			_march_fraction -= (_state.tick-previous.get("tick",_state.tick))*C.STEP
 			_cached_tick = _state.tick
 			_cached_unit_count = _state.units.size()
@@ -470,7 +472,6 @@ func _refresh(delta := 0.0) -> void:
 		if delta > 0:
 			_march_fraction = clampf(_march_fraction+delta,0,C.STEP)
 			_glide(delta)
-		_fx.remember(_state.units)
 		var hover = _overlay.get("hover_world")
 		_actors.hovered = _at_pixel(world_to_screen(hover)).get("uid",-1) if hover is Vector2 and hover.is_finite() else -1
 		_actors.update_motion(_state.units,_state.tick,delta,_fx)
@@ -875,6 +876,9 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 		var cost := trial.distance_to(p)*0.16
 		if file_line and cost >= score and _fx.warnings.is_empty():
 			break
+		# All overlap penalties are nonnegative. Ties retain the first slot.
+		if cost >= score:
+			continue
 		for other in team:
 			var diff: Vector2 = (other.target_feet-trial).abs()
 			if diff.y > 90 or diff.x > 70:
@@ -883,6 +887,8 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 			var gap := 68.0 if heavy else 54.0
 			cost += maxf(0,gap-diff.x-diff.y*0.65)
 			cost += maxf(0,30-diff.length())*(10 if file_line else 3)
+			if cost >= score:
+				break
 		if cost < score:
 			score = cost
 			best = trial
@@ -991,7 +997,7 @@ func _paint() -> void:
 	var rims := _fx.ground(c,_map,units,_state.tick)
 	var actors := units
 	if visible_area.position.x < 130:
-		var queue := Citadel.rally(_state,_city_projection(),maxf(0,_march_fraction))
+		var queue := Citadel.rally(_state,_city_projection(),maxf(0,_march_fraction),_citadel.routes)
 		if not queue.is_empty():
 			actors = units+Citadel.march(queue,_fx,_state.tick,visible_area,_visual_variants)
 			actors.sort_custom(func(a,b): return a.feet.y < b.feet.y)

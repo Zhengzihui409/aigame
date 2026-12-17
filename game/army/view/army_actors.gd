@@ -741,9 +741,12 @@ class BatchPose:
 	func dot(p, radius, col):
 		var count := clampi(ceili(sqrt(radius)*5),6,36)
 		var prev: Vector2 = p+Vector2.RIGHT*radius
-		for i in range(1,count+1):
-			var next: Vector2 = p+Vector2.from_angle(i*TAU/count)*radius
-			canvas.draw_primitive([p,prev,next,p],[col*body_tint],flat,SHEET)
+		var tint := PackedColorArray([col*body_tint])
+		# Adjacent triangles of the fan share a diagonal in one quad.
+		for i in range(1,count+1,2):
+			var mid: Vector2 = p+Vector2.from_angle(i*TAU/count)*radius
+			var next: Vector2 = p+Vector2.from_angle((i+1)*TAU/count)*radius if i<count else p
+			canvas.draw_primitive([p,prev,mid,next],tint,flat,SHEET)
 			prev = next
 
 	func spot(p, rx, ry, col):
@@ -762,6 +765,8 @@ static func uses_rig(kind: String, _enemy: bool) -> bool:
 # The rig uses plate pixels. Loose layers on the other units use local UI pixels.
 static func _root(a: Dictionary) -> Transform2D:
 	var arrival: float = a.get("arrival",0.0)
+	if arrival<=0. and not a.has("decay") and not a.has("recycle"):
+		return Transform2D(0,a.pos)
 	var drop := smoothstep(.58,1.,arrival)
 	var settle := sin(PI*smoothstep(.0,.65,arrival))
 	var size := Vector2(1.+.055*settle,1.-.10*settle+.05*drop)
@@ -1933,13 +1938,17 @@ func _monarch(step: float, reach: float) -> void:
 		_oval(p,Vector2(1.8,2.6),RED)
 
 
-static func prepare(u: Dictionary, bars: Array) -> void:
+static func prepare_body(u: Dictionary) -> void:
 	u.row = _row(u.kind,u.enemy)
 	u.mounts = _mounts(u.row,u.organs)
 	u.height = HEIGHT[u.row]
 	if u.kind == "boss_monarch" and u.get("enraged",false):
 		u.height *= 1.08
 	u.part = _region(u.kind,u.enemy,u.get("enraged",false))
+
+
+static func prepare(u: Dictionary, bars: Array) -> void:
+	prepare_body(u)
 	var height: float = u.height
 	if u.kind in ["wraith","enemy_wraith","bat","boss_crypt_lich"]:
 		height *= 1.18
@@ -1985,8 +1994,8 @@ func update_motion(units: Array, tick: int, delta: float, fx) -> void:
 	var alphas := {}
 	for u in units:
 		var id: int = u.uid
-		var state: Dictionary = motion.get(id,{"last":u.feet,"distance":0.0,"weight":0.0,
-			"dir":Vector2.LEFT if u.enemy else Vector2.RIGHT,"last_step":-1.0})
+		var state: Dictionary = motion[id] if motion.has(id) else {"last":u.feet,"distance":0.0,"weight":0.0,
+			"dir":Vector2.LEFT if u.enemy else Vector2.RIGHT,"last_step":-1.0}
 		if not paused and delta > 0:
 			var step: Vector2 = u.feet-state.last
 			var distance := step.length()
