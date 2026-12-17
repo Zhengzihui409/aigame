@@ -13,6 +13,8 @@ func run() -> void:
 		await _heart()
 		u.free()
 		cleanup(slot)
+		if renders:
+			await _silhouettes()
 	print("APPEARANCE checks=",checks," failures=",failures)
 	quit(int(failures > 0))
 
@@ -70,3 +72,42 @@ func _heart() -> void:
 	check(u.stage._visual_variants.get(pair)==wrist,"battle preference")
 	check(u.stage._state.units.any(func(unit): return unit.get("pose",{}).get("variants",{}).get("web_silk")=="wrist" and "giant_heart" in unit.organs),"live wrist and heart")
 	await shot("deployed")
+
+
+# Compare the ten single transplants at the actual 720p battle scale.
+# A blend, blink or outline alone should not pass for a visible organ.
+func _silhouettes() -> void:
+	var sheet := Node2D.new()
+	sheet.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	root.add_child(sheet)
+	for kind in Main.Actors.NEAR_CUTS:
+		var parts: Array = [""]+Main.Actors.NEAR_CUTS[kind]
+		sheet.draw.connect(_paint_samples.bind(sheet,kind,parts),CONNECT_ONE_SHOT)
+		sheet.queue_redraw()
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		for row in 3:
+			for i in range(1,parts.size()):
+				for j in i:
+					var changed := 0
+					for y in range(160*row,160*(row+1)):
+						for x in 180:
+							var a := image.get_pixel(180*i+x,y)
+							var b := image.get_pixel(180*j+x,y)
+							if maxi(abs(a.r8-b.r8),maxi(abs(a.g8-b.g8),abs(a.b8-b.b8)))>=20:
+								changed += 1
+					check(changed>=65,"%s %s vs %s pose %d pixels %d"%[kind,parts[i],parts[j],row,changed])
+	sheet.free()
+
+
+func _paint_samples(sheet: Node2D,kind: String,parts: Array) -> void:
+	sheet.draw_rect(Rect2(0,0,screen,720),Color("172531"))
+	for row in 3:
+		for i in parts.size():
+			var ids := [Units.DEFS[kind].native]
+			if i:
+				ids.append(parts[i])
+			var pose := {"pos":Vector2(78+180*i,140+160*row),"height":float(Main.Actors.HEIGHT[kind]),
+				"organs":ids,"time":.39,"move_weight":.84,"walk_phase":.24,"attack_hit":.8 if row==2 else .0,
+				"attack_wind":.85 if row==1 else .0,"hurt":.0,"enemy":false,"mounts":Main.Actors._mounts(kind,ids)}
+			Main.Actors._body_wc(sheet,kind,pose,Main.Actors._region(kind,false,false))
