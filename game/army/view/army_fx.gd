@@ -115,7 +115,7 @@ static func siege_anchor(key: String, lane: int) -> Vector2:
 	return Vector2(C.CAMP_X-6,361) # Stone breach between approaches.
 
 
-func consume(events: Array, city := {}) -> void:
+func consume(events: Array, city := {}, contact := Callable()) -> void:
 	# A casualty can also strike in this tick. Resolve all origins before releasing any.
 	var split := {}
 	var victims := {}
@@ -160,7 +160,7 @@ func consume(events: Array, city := {}) -> void:
 					impact = _at(e.target)
 				else:
 					var key: String = e.type.trim_suffix("_hit")
-					impact = siege_anchor(key,lane)
+					impact = contact.call(key,lane) if contact.is_valid() else siege_anchor(key,lane)
 					siege = key+str(lane) if key == "post" else key
 					shakes[siege] = clock+0.24
 				# Retain the target UID as well as the last known impact. The

@@ -25,6 +25,23 @@ const RANK_OFFSETS := [0,34,55,77]
 const MELEE_SLOTS := [Vector2(46,22),Vector2(46,-22),Vector2(70,13),Vector2(70,-13)]
 const LANDMARKS := {"wolf_valley":"wolf","silk_forest":"silk","iron_fortress":"iron",
 	"bone_tomb":"tomb","blood_moon":"king"}
+# Upper/lower approaches in the 1280 painting. X is the west silhouette at
+# body height. Y/Z locate solid paint for the strike, relative to the left
+# edge of the same sprite and the road axis. The keep's lower gate is a wing.
+const APPROACH := {
+	"wolf":[Vector3(39,52,-32),Vector3(0,11,-50)],
+	"silk":[Vector3(10,32,-42),Vector3(0,12,-50)],
+	"iron":[Vector3(36,42,-22),Vector3(0,9,-44)],
+	"tomb":[Vector3(54,59,22),Vector3(3,12,-55)],
+	"king":[Vector3(46,53,-12),Vector3(0,11,-30)],
+	"keep":[Vector3(0,12,-40),Vector3(70,75,-32)],
+	"bastion":[Vector3(0,11,-32),Vector3(76,81,-32)],
+}
+# Unlike the buildings the rigs use fixed 720-high plate pixels. Reserve
+# the extended hand (39 px) plus shake, and extra reach for longer poses.
+const FRONT_MARGIN := 46.0
+const EXTRA_REACH := {"wolf":21,"iron_guard":33,"brute":44,"enemy_brute":44,
+	"armored":6,"archer":7,"spider":8,"enemy_spider":12,"bat":16}
 var gate_road_min := 96.0
 var _exiting := {}
 var _visual_variants := {}
@@ -501,9 +518,13 @@ func _formation_targets(previous: Dictionary) -> void:
 			return a.uid < b.uid
 		return a.x < b.x if a.enemy else a.x > b.x)
 	_fx.sync_warnings(units,_state.tick)
+	var road_ends := [_east_road_max(0),_east_road_max(1)]
 	var occupied := [[],[]]
 	var bosses := []
 	for u in units:
+		u.east_limit = road_ends[u.lane]
+		if _state.camp_hp > 0:
+			u.east_limit -= 60 if u.is_boss else EXTRA_REACH.get(u.kind,0)
 		var team: Array = occupied[int(u.enemy)]
 		var p := _map(Vector2(u.x,u.y))
 		var last: Dictionary = _fx.last_seen.get(u.uid,{})
@@ -512,7 +533,7 @@ func _formation_targets(previous: Dictionary) -> void:
 		elif not u.is_boss:
 			p = _rank_feet(u,p,_by_id.get(u.target,{}),team,bosses)
 		else:
-			p.x = clampf(p.x,_road_start(u.lane),_east_road_max(u.lane))
+			p.x = clampf(p.x,_road_start(u.lane),u.east_limit)
 		if not u.enemy and not _fx.warnings.is_empty():
 			p = _respect_warnings(u,p)
 		# Resolve the entire file even on a zero-time event refresh. Neither
@@ -682,7 +703,7 @@ func _bridge_feet(u: Dictionary, p: Vector2, team: Array) -> Vector2:
 			p.y -= direction*(32-gap)
 	var start := _map(Vector2(u.x,C.LANE_Y[u.lane]))
 	p.y = start.y+direction*maxf(-38,(p.y-start.y)*direction)
-	p.x = clampf(p.x,_road_start(u.lane),_east_road_max(u.lane))
+	p.x = clampf(p.x,_road_start(u.lane),u.east_limit)
 	if approach > 64:
 		var spread := (24.0 if p.x < _width*0.5 else 26.0)*_width/1280.0
 		p.y = clampf(p.y,start.y-spread,start.y+spread)
@@ -703,7 +724,7 @@ func _respect_warnings(u: Dictionary, p: Vector2) -> Vector2:
 		if inside == (world.distance_to(origin) <= radius):
 			continue
 		var west := _unmap(Vector2(gate_road_min,0)).x
-		var east := _unmap(Vector2(_east_road_max(u.lane),0)).x
+		var east := _unmap(Vector2(u.east_limit,0)).x
 		if inside and absf(world.y-origin.y) >= radius:
 			world.y = actual.y
 		var half := sqrt(maxf(0,radius*radius-pow(world.y-origin.y,2)))
@@ -735,7 +756,24 @@ func _east_road_max(lane: int) -> float:
 	var s := _width/1280.0
 	if _state.camp_hp <= 0:
 		return _width-68*s
-	return _map(Vector2(C.CAMP_X,C.LANE_Y[lane])).x-(56.0 if lane == 0 else 44.0)*s
+	# The standing post also blocks its own garrison. Do not chase the
+	# impact shake with the formation, or idle feet would slide every hit.
+	if _state.lanes[lane].post_hp > 0:
+		return _post_rect(lane,"barrack",false).position.x-FRONT_MARGIN
+	var kind := _camp_kind()
+	return _camp_rect(kind,false).position.x+APPROACH[kind][lane].x*s-FRONT_MARGIN
+
+
+func _siege_contact(key: String, lane: int) -> Vector2:
+	var s := _width/1280.0
+	var y := _map(Vector2(C.CAMP_X,C.LANE_Y[lane])).y
+	if key == "post":
+		return _unmap(Vector2(_post_rect(lane,"barrack",false).position.x+10*s,y-21*s))
+	if key == "camp" and _state.camp_hp > 0:
+		var kind := _camp_kind()
+		var approach: Vector3 = APPROACH[kind][lane]
+		return _unmap(Vector2(_camp_rect(kind,false).position.x+approach.y*s,y+approach.z*s))
+	return Effects.siege_anchor(key,lane)
 
 
 func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, bosses: Array) -> Vector2:
@@ -744,10 +782,7 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 	var side := -1 if p.y < center.y or (p.y == center.y and u.uid%2 == 0) else 1
 	var s := _width/1280.0
 	var west := _road_start(u.lane)
-	var east := _east_road_max(u.lane)
-	var post := _map(Vector2(C.BARRACKS_X,C.LANE_Y[u.lane])).x
-	if not u.enemy and _state.lanes[u.lane].post_hp > 0 and u.x <= C.BARRACKS_X and _state.camp_hp > 0:
-		east = minf(east,post-42*s)
+	var east: float = u.east_limit
 	var gate: bool = p.x <= west+38*s
 	var siege: bool = p.x >= east-76*s or (not u.enemy and p.x >= east-u.reach*s)
 	var retreat: bool = not u.enemy and _state.lanes[u.lane].command == Battle.RETREAT
@@ -767,7 +802,14 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 		# Units at the same siege distance must share a common file origin.
 		# Projecting individual simulation file offsets here skews the pitch.
 		if siege and p.x >= east-12*s:
-			p.x = east
+			u.file_origin = east
+			for other in team:
+				if other.lane == u.lane and other.has("file_origin"):
+					u.file_origin = other.file_origin
+					break
+			p.x = u.file_origin
+			# Lead with the row facing the near parapet or the foot of the stairs.
+			p.y = center.y+(20 if u.lane == 0 else -20)*s
 	elif u.backline:
 		p.y = center.y+side*31
 		for other in team:
@@ -786,7 +828,7 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 	if gate and u.enemy and u.visual_engaged:
 		# Leave room for the defending melee rank between attacker and gate.
 		p.x = maxf(p.x,west+46)
-	p.x = clampf(p.x,west,east)
+	p.x = clampf(p.x,west,u.get("file_origin",east))
 	# Both factions yield the shoulder line to a boss, including guards
 	# summoned on its own exact simulation point.
 	for boss in bosses:
@@ -815,7 +857,12 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 			# even when three barracks send more than twelve waiting troops.
 			file = floori(rank/2.0)
 			trial.x += (1 if gate else -1)*(file*44+9*(rank%2))*s
-			trial.y = center.y+(20 if rank%2 == 0 else -20)*s
+			if trial.x > east:
+				continue # A longer pose needs the next full slot, never a half-rank.
+			var near_row := rank%2 == 0
+			if siege and u.lane == 1:
+				near_row = not near_row
+			trial.y = center.y+(20 if near_row else -20)*s
 		elif rank > 0:
 			trial.x += home*RANK_OFFSETS[file]
 			trial.y = center.y+side*[34,-34,0][rank%3]
@@ -854,7 +901,7 @@ func consume_events(events: Array) -> void:
 			_repaired = true
 		elif e.type == "furnace_distill":
 			_citadel.flare_furnace()
-	_fx.consume(events,city)
+	_fx.consume(events,city,_siege_contact)
 	sync_state()
 
 
@@ -1093,10 +1140,10 @@ func _fallback_camp() -> String:
 	return "bastion" if _state.wave.wave_type == "timed_siege" else "keep"
 
 
-func _camp_rect(kind: String) -> Rect2:
+func _camp_rect(kind: String, shaken := true) -> Rect2:
 	var s := _width/1280.0
 	var p := _map(Vector2(C.CAMP_X,C.LANE_Y[0]))+Vector2(6,66)*s
-	if _shake:
+	if shaken and _shake:
 		p += _fx.shake("camp")
 	if kind == "keep_ruin_stone":
 		return _footprint(kind,p+Vector2(0,86)*s,248)
@@ -1223,9 +1270,9 @@ func _post_kind(lane: int) -> String:
 	return "camp_ruin_wood" if _state.lanes[lane].post_hp <= 0 else "barrack"
 
 
-func _post_rect(lane: int, kind: String) -> Rect2:
+func _post_rect(lane: int, kind: String, shaken := true) -> Rect2:
 	var p := _map(Vector2(C.BARRACKS_X,C.LANE_Y[lane]))+Vector2(0,11)*(_width/1280.0)
-	if _shake:
+	if shaken and _shake:
 		p += _fx.shake("post"+str(lane))
 	return _footprint(kind,p,112)
 

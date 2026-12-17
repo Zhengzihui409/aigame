@@ -1644,6 +1644,14 @@ func _check_siege_contacts(render: bool) -> void:
 				else camps.get_pixelv(Vector2i(wing_pixel)+Vector2i(512,0))
 			check(paint.a > 0.95,"fortress contact hits opaque wall pigment")
 			check(inside and stone.x > wood.x+110*s,"fortress lane contact distinct from wood")
+			var edge := stage._map(stage._siege_contact("camp",lane))
+			var wing := (edge-stage._wing_origin())/(0.60*s)
+			var hit := _source_pixel(camps,buildings[stage._camp_kind()][0],keep,edge) if lane == 0 \
+				else camps.get_pixelv(Vector2i(wing)+Vector2i(512,0))
+			check(hit.a > 0.95 and (keep.has_point(edge) if lane == 0 else
+				Geometry2D.is_point_in_polygon(wing,stage._wing_points)),"front edge of keep or wing")
+			var post_hit := stage._map(stage._siege_contact("post",lane))
+			check(_source_pixel(camps,buildings.barrack[0],post,post_hit).a > 0.95,"front edge of post")
 	for key in ["gate","post","camp"]:
 		for lane in 2:
 			var b := _fixture()
@@ -1651,7 +1659,6 @@ func _check_siege_contacts(render: bool) -> void:
 			var goal := C.GATE_X if enemy else (C.BARRACKS_X if key == "post" else C.CAMP_X)
 			if key == "camp":
 				b.d.lanes[lane].post_hp = 0
-			var expected := Effects.siege_anchor(key,lane)
 			for kind in (["bone_guard","archer","enemy_spider"] if enemy else ["skeleton","archer","spider"]):
 				var x := goal+(1 if enemy else -1)*(30 if kind in ["bone_guard","skeleton"] else 92)
 				if enemy:
@@ -1659,13 +1666,20 @@ func _check_siege_contacts(render: bool) -> void:
 				else:
 					_friendly(b,kind,lane,x,0)
 			stage.bind(b)
-			stage.consume_events(b.step())
-			var sparks := _effects("spark")
-			check(sparks.size() == 3 and sparks.all(func(f): return f.p == expected),"actual "+key+" impacts")
-			for effect in ["slash","arrow","shot"]:
-				var hits := _effects(effect)
-				check(hits.size() == 1 and hits[0].q == expected and hits[0].siege.begins_with(key),
-					key+" "+effect+" contact")
+			var strikes := b.step()
+			for routed in [false,true]:
+				var expected := stage._siege_contact(key,lane) if routed else Effects.siege_anchor(key,lane)
+				if routed:
+					stage.bind(b)
+					stage.consume_events(strikes)
+				else:
+					stage._fx.consume(strikes)
+				var sparks := _effects("spark")
+				check(sparks.size() == 3 and sparks.all(func(f): return f.p == expected),"actual "+key+" impacts")
+				for effect in ["slash","arrow","shot"]:
+					var hits := _effects(effect)
+					check(hits.size() == 1 and hits[0].q == expected and hits[0].siege.begins_with(key),
+						key+" "+effect+" contact")
 	var siege := _chapter_battle("n2a",2)
 	siege.d.lanes[0].post_hp = 1
 	siege.d.camp_hp = 1
@@ -2231,6 +2245,9 @@ func _regions(render: bool) -> void:
 			var hit := stage._map(Effects.siege_anchor("camp",lane))
 			check(rect.has_point(hit) and _source_pixel(texture,src,rect,hit).a > 0.95,
 				"opaque "+kind+" contact "+str(lane))
+			var edge := stage._map(stage._siege_contact("camp",lane))
+			check(rect.has_point(edge) and _source_pixel(texture,src,rect,edge).a > 0.95,
+				"opaque "+kind+" west face "+str(lane))
 		check(Landscape.air_weight(-1) == 0 and Landscape.valley_clip(Rect2(-500,0,480,150)).size.x == 0,
 			"wall stops "+theme)
 		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -2275,8 +2292,13 @@ func _road_crowd(render: bool) -> void:
 		var front := [false,false]
 		for u in stage._state.units:
 			var center := stage._map(Vector2(C.CAMP_X,C.LANE_Y[u.lane]))
-			var limit := center.x-(56 if u.lane == 0 else 44)*s
+			# Independent plate measurements, including the standing wood on wave 3.
+			var wall := 1045.84 if spec[2] == 9 else 1035.84
+			if west or u.lane == 1:
+				wall = 993.6 if west else 999.84
+			var limit := wall*s-46
 			check(u.feet.x >= 96*s and u.feet.x <= stage._east_road_max(u.lane)
+				and u.feet.x <= center.x-(56 if u.lane == 0 else 44)*s
 				and absf(u.feet.y-center.y) <= (24 if west else 26)*s
 				and is_equal_approx(stage._east_road_max(u.lane),limit),"bounded road file "+str(u.uid))
 			if west:
@@ -2570,6 +2592,144 @@ func _living_street(render: bool) -> void:
 	stage.bind(null)
 
 
+# Render the same poses and architecture to separate transparent layers.
+# Exclude shadows, meters, FX and the traversable ruins of a broken post.
+func _east_pixels(tag: String, strike := Vector2.INF) -> void:
+	var mask := SubViewport.new()
+	mask.transparent_bg = true
+	mask.disable_3d = true
+	mask.size = Vector2i(560,960)
+	var origin := Vector2(viewport.size.x-mask.size.x,144)
+	root.add_child(mask)
+	var actors := Node2D.new()
+	var walls := Node2D.new()
+	for layer in [actors,walls]:
+		layer.texture_filter = stage._field.texture_filter
+		mask.add_child(layer)
+	actors.position = -origin
+	actors.draw.connect(func():
+		for u in stage._state.units:
+			if u.feet.x >= origin.x-110:
+				Actors._body_wc(actors,u.kind,u.pose.duplicate(),u.part))
+	walls.position = Vector2(0,480)-origin
+	walls.draw.connect(func():
+		var kind := stage._camp_kind()
+		ArmyTheme.draw_landmark_wc(walls,kind,stage._camp_rect(kind))
+		for lane in 2:
+			if stage._post_kind(lane) == "barrack":
+				ArmyTheme.draw_camp_wc(walls,"barrack",stage._post_rect(lane,"barrack")))
+	mask.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	var pixels := mask.get_texture().get_image()
+	mask.queue_free()
+	var data := pixels.get_data()
+	var half := mask.size.x*480*4
+	var collisions := 0
+	var nearest := INF
+	var painted := 0
+	var stone := 0
+	for i in range(3,half,4):
+		stone += int(data[i+half] >= 32)
+		if data[i] < 32:
+			continue
+		painted += 1
+		if data[i+half] >= 32:
+			collisions += 1
+		if strike.is_finite():
+			var at := Vector2((i>>2)%mask.size.x,floori(i/(4.0*mask.size.x)))+origin
+			nearest = minf(nearest,at.distance_to(strike))
+	print("EAST ",tag," body=",painted," wall=",stone," overlap=",collisions,
+		" strike_px=%.2f" % nearest if strike.is_finite() else "")
+	check(painted > 1000 and stone > 1000 and collisions == 0,"no painted bodies inside masonry "+tag)
+	if strike.is_finite():
+		check(pixels.get_pixelv(Vector2i(strike-origin)+Vector2i(0,480)).a > 0.95 and nearest <= 32,
+			"strike on solid paint within melee arc "+tag)
+
+
+func _east_assault(render: bool) -> void:
+	# 6 and 7 share the fortress. The crowned mausoleum in wave 9 is king.
+	for spec in [["n2a",1,6,1,"wolf"],["n2a",2,7,0,"skeleton"],["n3",1,9,0,"wolf"]]:
+		var b := _chapter_battle(spec[0],spec[1])
+		var lane: int = spec[3]
+		var tag := "v114-east-%d" % spec[2]
+		b.d.lanes[lane].post_hp = 0
+		for i in 12:
+			_friendly(b,spec[4] if i < 6 else "archer",lane,C.CAMP_X-28,i%3*8-8)
+		for i in 4:
+			_place(b,"armored",1-lane,C.BARRACKS_X,i%2*14-7)
+		stage.bind(b)
+		stage.consume_events(b.step())
+		stage.tick_visual(0.01,false)
+		check(stage._camp_kind() == ("king" if spec[2] == 9 else "iron") and
+			b.d.wave.wave_index == spec[2],"campaign art "+tag)
+		var hits := _effects("spark").filter(func(f): return f.siege == "camp")
+		check(not hits.is_empty(),"live camp strikes "+tag)
+		if hits.is_empty():
+			continue
+		var strike := stage._map(hits[0].p)
+		var front := 0.0
+		for u in stage._state.units:
+			var y := stage._map(Vector2(u.x,C.LANE_Y[u.lane])).y
+			check(u.feet.x <= stage._east_road_max(u.lane) and absf(u.feet.y-y) <= viewport.size.x*26/1280.0,
+				"two grounded files "+tag)
+			if u.enemy:
+				check(u.feet.x+40 < stage._post_rect(u.lane,"barrack").position.x,"guard outside wood "+tag)
+			else:
+				front = maxf(front,u.feet.x)
+		check(strike.x-front > 0 and strike.x-front <= (82 if spec[4] == "wolf" else 62),
+			"contact by front rank "+tag)
+		if render:
+			await _capture(tag)
+			await _east_pixels(tag,strike+stage._fx.shake("camp"))
+			await _measure(tag)
+	# Also expose the other regional silhouettes without a wooden post.
+	for theme in ["silk_forest","bone_tomb","wolf_valley"]:
+		var b := _fixture()
+		b.d.wave.theme = theme
+		for lane in 2:
+			b.d.lanes[lane].post_hp = 0
+			_friendly(b,"wolf",lane,C.CAMP_X-28,0)
+			_friendly(b,"skeleton",lane,C.CAMP_X-28,0)
+		stage.bind(b)
+		stage.consume_events(b.step())
+		stage.tick_visual(0.01,false)
+		for u in stage._state.units:
+			check(u.feet.x <= stage._east_road_max(u.lane),"regional approach "+theme)
+		if render:
+			await _east_pixels(theme)
+	stage.bind(null)
+
+
+func _east_replay() -> void:
+	# Optional local first-hit saves from the emulator. The tests above also
+	# run in a clean checkout without any external campaign files.
+	var fixtures := OS.get_environment("ARMY_EAST_FIXTURES")
+	if fixtures.is_empty():
+		return
+	for n in [6,7,9]:
+		var c := preload("res://army/sim/army_campaign.gd").new()
+		var save := preload("res://army/sim/army_store.gd")._read(fixtures.path_join("east%d.dat" % n))
+		if not save.ok or not c.restore(save.snapshot) or c.battle == null:
+			check(false,"east replay %d" % n)
+			continue
+		var b: Battle = c.battle
+		check(b.d.wave.wave_index == n and b.d.tick == (528 if n == 7 else 247),"first hit %d" % n)
+		stage.bind(b)
+		stage.tick_visual(0,true)
+		print("REPLAY ",n," ",b.d.wave.theme," ",stage._camp_kind()," ",b.d.tick)
+		b.paused = false
+		# The armored reinforcements arrive after the initial camp strike.
+		var steps := [41,57,61] if n == 6 else [13,21]
+		for i in steps.back():
+			var events := b.step()
+			stage.consume_events(events)
+			stage.tick_visual(C.STEP,false)
+			if i+1 in steps:
+				await _capture("east%d-t%d" % [n,i+1])
+				await _east_pixels("replay-%d-%d" % [n,i+1])
+	stage.bind(null)
+
+
 func _run() -> void:
 	# The dummy renderer cannot read pixels or measure draw calls. Run the actual
 	# projection, picking and simulation-isolation checks on both drivers.
@@ -2613,6 +2773,9 @@ func _run() -> void:
 		_tick_cache()
 		await _panels()
 		await _road_crowd(renders)
+		await _east_assault(renders)
+		if renders:
+			await _east_replay()
 		await _dispatches(renders)
 		await _living_street(renders)
 		await _regions(renders)
