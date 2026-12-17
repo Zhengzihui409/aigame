@@ -37,6 +37,10 @@ const MANA_CAP := 60 # 点
 const START_MANA := 35 # 点
 # 规则 11 暂定经济。最低整批价也高于三级熔炉整批返灵。
 const SUPPLY_RULES := 11
+const FLAG_RULES := 12
+const FLAG_LIMIT := 4
+const PRECISE_SPEED := 0.35
+const REAR_GAP := 54.0 # 远程集结间距，像素
 const SUPPLY_PERIOD := 8 # 步/灵
 const SUPPLY_COST := {"skeleton":7,"spider":8,"archer":8,"wolf":8,"bat":8,
 	"iron_guard":10,"brute":12,"necromancer":11,"wraith":9}

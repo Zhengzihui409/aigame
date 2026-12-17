@@ -9,6 +9,7 @@ var id := ""
 var count := 1
 var ticket := -1
 var target := -1
+var flag := 0
 var drop := 0.0
 
 
@@ -34,8 +35,9 @@ static func meter(u, v: Dictionary) -> void:
 static func tray(u, v: Dictionary) -> void:
 	for i in v.city.barracks.size():
 		var b: Dictionary = v.city.barracks[i]
-		var x: int = 22+i*137
-		var r := Rect2(x,618,129,86)
+		var compact: bool = v.city.has("flags") and v.city.barracks.size()==5 and u.width<1340
+		var x: int = 22+i*(122 if compact else 137)
+		var r := Rect2(x,618,117 if compact else 129,86)
 		var selected: bool = u.hud.supply.slot == i
 		u.regions["supply/%d"%i] = r
 		u.hud._plate(u,r,Color("102134"),u.GOLD if selected else u.EDGE)
@@ -64,6 +66,7 @@ func act(u, key: String, pos: Vector2) -> void:
 		battle.cancel_dispatch(int(arg))
 		return
 	if action == "supply":
+		flag = 0
 		var was := slot
 		hud.cancel()
 		hud.lane = -1
@@ -79,6 +82,7 @@ func act(u, key: String, pos: Vector2) -> void:
 	match action:
 		"policy": battle.configure_supply(slot,arg,b.priority)
 		"priority": battle.configure_supply(slot,b.policy,int(arg))
+		"reinforce": flag = int(arg)
 		"stock_card":
 			id = arg
 			count = 1
@@ -105,7 +109,7 @@ func act(u, key: String, pos: Vector2) -> void:
 					target = -1
 		"walk","land":
 			var p: Dictionary = battle.issue_dispatch(ticket if action=="land" else u.view.supply.ticket,slot,id,count,
-				target if action=="land" else int(arg),drop,action=="land")
+				target if action=="land" else int(arg),drop,action=="land",flag)
 			if p.ok:
 				hud.cancel()
 				u.tell("步行 ×%d · %s"%[count,u.LANES[p.lane]] if action=="walk" else "传送 ×%d · %d灵"%[count,p.cost])
@@ -114,7 +118,7 @@ func act(u, key: String, pos: Vector2) -> void:
 
 
 func preview(u, lane: int, x: float) -> Dictionary:
-	return u.battle.preview_dispatch(slot,id,count,lane,x,true)
+	return u.battle.preview_dispatch(slot,id,count,lane,x,true,flag)
 
 
 func draw(u) -> void:
@@ -149,6 +153,15 @@ func draw(u) -> void:
 	if id not in b.ready:
 		id = b.ready.keys()[0]
 		count = 1
+	if v.city.has("flags"):
+		var choices := [0]
+		for f in v.city.flags:
+			choices.append(f.id)
+		if flag not in choices:
+			flag = 0
+		var next_id: int = choices[(choices.find(flag)+1)%choices.size()]
+		var name: String = u.Battle.Flags.get_flag(v.city,flag).get("name","随路")
+		u.button("reinforce/%d"%next_id,Rect2(727,522,172,61),"补员 · "+name+"  >","ice" if flag else "")
 	var n: int = b.ready[id]
 	count = mini(count,maxi(1,n))
 	var card := City.resolve_card(v.city,v.city.cards[id])
@@ -159,5 +172,5 @@ func draw(u) -> void:
 	u.button("stock_count/1",Rect2(340,526,46,54),"+","" if count<n else "off",22)
 	for i in 2:
 		u.button("walk/%d"%i,Rect2(395+76*i,526,71,54),["步行↑","步行↓"][i],"ice" if n else "off")
-	var p := preview(u,b.lane,C.NEAR_END)
+	var p := preview(u,b.lane if not flag else u.Battle.Flags.get_flag(v.city,flag).lane,C.NEAR_END)
 	u.button("aim",Rect2(548,526,151,54),"传送 %d灵"%p.cost if p.ok else p.reason,"gold" if p.ok else "off")

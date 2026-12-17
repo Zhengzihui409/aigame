@@ -256,7 +256,7 @@ func _position_layers() -> void:
 	var y_limit := 360*absf(1-1/_view)
 	_cam_y = clampf(_cam_y,-y_limit,y_limit)
 	var drift := Vector2.ZERO
-	if _shake and not _actors.paused and not _overlay.get("hold_flag_mode",false) and _overlay.get("summon_card_id","") == "":
+	if _shake and not _overlay.get("precision",false) and not _actors.paused and not _overlay.get("hold_flag_mode",false) and _overlay.get("summon_card_id","") == "":
 		drift = _fx.shake("screen")
 	_field.scale = Vector2.ONE*_view*_zoom
 	_field.position = (Vector2(_width,720)*0.5*(1-_view)-Vector2(_cam_x*_projection.x.x,_cam_y)*_view+drift)*_zoom
@@ -328,6 +328,13 @@ func _at_pixel(screen_pos: Vector2) -> Dictionary:
 			closest = d.length_squared()
 			result = u
 	return result
+
+
+func unit_center(uid: int) -> Vector2:
+	var u: Dictionary = _by_id.get(uid,{})
+	if not u:
+		return Vector2.INF
+	return to_global((u.feet-Vector2(0,u.height*0.46))*_field.scale+_field.position)
 
 
 func unit_at_screen(screen_pos: Vector2) -> Dictionary:

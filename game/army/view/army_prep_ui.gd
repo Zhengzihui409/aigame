@@ -267,8 +267,9 @@ func _lineup(u) -> void:
 func _scout(u,x: float) -> void:
 	var wave: Dictionary = u.run.d.wave
 	var goal: String = u.route._goal(wave)
-	u.panel(Rect2(x-222,86,444,54))
-	u.label(wave.name+"  ·  "+goal,x,112,22,u.CREAM,true)
+	if not u.teams.flag:
+		u.panel(Rect2(x-222,86,444,54))
+		u.label(wave.name+"  ·  "+goal,x,112,22,u.CREAM,true)
 	for lane in 2:
 		var counts := {}
 		var arrival := 0

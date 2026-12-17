@@ -1,6 +1,7 @@
 extends RefCounted
 ## 规则 11。库存含已锁定的人，行军队列已离开库存。仅在穿过城门时生成战场单位。
 const C = preload("res://army/data/config.gd")
+const Flags = preload("res://army/sim/army_flags.gd")
 const City = preload("res://army/sim/army_city.gd")
 
 
@@ -19,12 +20,16 @@ static func begin(battle) -> void:
 			_make(battle,i,true)
 
 
-static func blocked(s: Dictionary, b: Dictionary) -> String:
+static func blocked(s: Dictionary, b: Dictionary, d := {}) -> String:
 	if not b.card_id:
 		return "空营"
 	if b.policy == "stop":
 		return "停产"
-	if b.policy == "stock" and City.stock_used(s,b) + 1 > City.stock_cap(s,b):
+	var fraction := 1.0 if b.policy=="stock" else 0.0
+	if b.policy=="advance" and s.has("flags") and d and b.stock:
+		var card := City.resolve_card(s,s.cards[b.card_id])
+		fraction = float(Flags.allocation(d,b,card).left)/card.batch
+	if City.stock_used(s,b) + fraction > City.stock_cap(s,b):
 		return "满营"
 	return ""
 
@@ -35,12 +40,12 @@ static func head(d: Dictionary) -> int:
 		var first: int = d.supply.waiting[priority]
 		if first >= 0:
 			var waiting: Dictionary = camps[first]
-			if waiting.priority == priority and waiting.next_tick <= d.tick and not blocked(d.city,waiting):
+			if waiting.priority == priority and waiting.next_tick <= d.tick and not blocked(d.city,waiting,d):
 				return first
 		for offset in range(1,camps.size()+1):
 			var i: int = (d.supply.cursor[priority]+offset) % camps.size()
 			var b: Dictionary = camps[i]
-			if b.priority == priority and b.next_tick <= d.tick and not blocked(d.city,b):
+			if b.priority == priority and b.next_tick <= d.tick and not blocked(d.city,b,d):
 				return i
 	return -1
 
@@ -50,11 +55,11 @@ static func advance(battle) -> void:
 	var marches: Array = d.supply.marches
 	while marches and marches[0].next_tick <= d.tick:
 		var row: Dictionary = marches.pop_front()
-		battle._depart_batch(row.card_id,row.lane,C.GATE_X,"auto",row.count,row.instance_id)
+		battle._depart_batch(row.card_id,row.lane,C.GATE_X,"auto",row.count,row.instance_id,row.get("flag",0))
 	if not battle._open():
 		return
 	for b in d.city.barracks:
-		if b.card_id and blocked(d.city,b):
+		if b.card_id and blocked(d.city,b,d):
 			b.next_tick = maxi(d.tick,b.next_tick) + 1
 	var i := head(d)
 	while i >= 0:
@@ -82,6 +87,15 @@ static func _make(battle, slot: int, free: bool) -> void:
 		d.report.paid_batches += 1
 	if b.policy != "advance":
 		b.stock[card.id] = b.stock.get(card.id,0) + card.batch
+	elif d.city.has("flags"):
+		var plan := Flags.allocation(d,b,card)
+		d.rotation[plan.key] = plan.cursor
+		if plan.left:
+			b.stock[card.id] = b.stock.get(card.id,0)+plan.left
+		for id in plan.picked:
+			march(d,slot,card.id,Flags.get_flag(d.city,id).lane,plan.picked[id],id)
+			if free:
+				d.supply.marches.back().next_tick = 0
 	elif free:
 		march(d,slot,card.id,b.lane,card.batch)
 		d.supply.marches.back().next_tick = 0
@@ -92,9 +106,11 @@ static func _make(battle, slot: int, free: bool) -> void:
 	battle._drum_schedule(b)
 
 
-static func march(d: Dictionary, slot: int, id: String, lane: int, count: int) -> void:
+static func march(d: Dictionary, slot: int, id: String, lane: int, count: int, flag := 0) -> void:
 	d.supply.marches.append({"instance_id":d.city.barracks[slot].instance_id, "slot":slot,
 		"card_id":id, "count":count, "lane":lane, "next_tick":d.tick+C.COURTYARD_TICKS})
+	if flag:
+		d.supply.marches.back().flag = flag
 
 
 static func locked(d: Dictionary, slot: int, id: String) -> int:
@@ -129,7 +145,7 @@ static func decorate(v: Dictionary) -> void:
 		for id in b.stock:
 			b.ready[id] = b.stock[id]-locked(v,i,id)
 			b.total += b.ready[id]
-		b.status = blocked(v.city,b)
+		b.status = blocked(v.city,b,v)
 		if not v.window_open:
 			b.status = "已停产"
 		elif not b.status and b.card.cost + v.city.mana_floor > v.city.mana_cap:

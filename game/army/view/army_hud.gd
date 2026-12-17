@@ -42,7 +42,7 @@ func cancel() -> void:
 
 
 func overlay(u) -> Dictionary:
-	var data := {"show_world_bars":false,"tray_height":0.0, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
+	var data := {"precision":"precision" in u and u.precision!="","show_world_bars":false,"tray_height":0.0, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
 		"selected_city_id": u.city.id, "selected_city_plot": u.city.plot,
 		"hover_world": u.stage.screen_to_world(u._local(u.pointer))}
 	if mode == "summon" and supply.slot >= 0:
@@ -65,7 +65,7 @@ func act(u, key: String, pos: Vector2) -> void:
 		return
 	var parts := key.split("/")
 	var id := parts[1] if parts.size() > 1 else ""
-	if u.view.has("supply") and (parts[0] in ["supply","floor","policy","priority","stock_card","stock_count","walk","aim","land","recall"] or (parts[0]=="ground" and supply.slot>=0)):
+	if u.view.has("supply") and (parts[0] in ["supply","floor","policy","priority","stock_card","stock_count","reinforce","walk","aim","land","recall"] or (parts[0]=="ground" and supply.slot>=0)):
 		supply.act(u,key,pos)
 		return
 	if lane < 0 and parts[0] in ["command", "flag", "ratio"]:
@@ -383,6 +383,8 @@ func _top(u,v: Dictionary,w: float) -> void:
 	_objective(u,v,w*.48)
 	if u.is_in_city():
 		u.label("城内 0.25×",w-400,31,19,u.ICE,true)
+	elif u.get("precision") and u.playback_speed()==C.PRECISE_SPEED:
+		u.label("0.35×",w-400,31,19,u.GOLD,true)
 	if not is_equal_approx(u.zoom_level(),1):
 		u.button("zoom_reset",Rect2(w-328,6,74,50),"复位")
 	for i in 4:
@@ -438,6 +440,13 @@ func _tray(u,v: Dictionary,w: float) -> void:
 
 func _commands(u,v: Dictionary,w: float) -> void:
 	var x := w-789
+	if v.city.has("flags"):
+		var names := []
+		for f in v.city.flags:
+			if f.lane==lane or v.units.any(func(row): return row.get("flag",0)==f.id and row.lane==lane):
+				names.append(f.name)
+		u.panel(Rect2(x,465,378,48))
+		u.label("整路改令 · "+"、".join(names),x+189,489,18,u.GOLD)
 	transfer_rect = Rect2(x,515,762,92)
 	ArmyTheme.thin_plate(u,transfer_rect,Color("0a1523f2"))
 	for i in 4:
@@ -550,6 +559,8 @@ func _pause(u) -> void:
 	var actions := {"resume":"继续战斗","observe":"观察 · 点兵","health":"血条   "+HEALTH.get(hp,"智能"),
 		"shake":"震屏   "+("开" if shake else "关"),"mute":"开声" if u.sound.muted else "静音",
 		"home":"回主城","restart":"重开本局","exit":"保存退出"}
+	if u.view.city.has("flags"):
+		u.button("team/assist",Rect2(x-236,91,218,54),"精确减速    "+("开" if u.prep.precise else "关"),"ice" if u.prep.precise else "")
 	var y := 155
 	for key in actions:
 		u.button(key,Rect2(x+23,y,263,51),actions[key],"primary" if key=="resume" else "",20)
