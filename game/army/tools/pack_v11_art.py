@@ -29,6 +29,8 @@ GRIDS = {
     "organs_wc": "bone_marrow web_silk wolf_fang bat_wing iron_plate keen_eye giant_heart venom_sac leech_fang thorn_shell soul_siphon frost_touch volatile_core gold soul blueprint",
     "relics_wc": "empty_coffin_drum stitch_needle soul_bell lantern_path blank_deed vigil_candle shield map hourglass",
     "wings_wc": "bat_wing web_silk",
+    "graft_parts_wc": "thorn_shell giant_heart venom_sac iron_plate keen_eye soul_siphon",
+    "landmarks_wc": "king wolf silk iron tomb",
 }
 
 
@@ -79,6 +81,9 @@ def dilate(mask, size=3):
 # Explicit passages through strings, chain loops and gaps between limbs. The
 # two archer paintings have different proportions. Coordinates are in-cell.
 PASSAGES = {
+    "graft_venom_sac": [(123, 89), (99, 133)],
+    "graft_soul_siphon": [(267,137)],
+    "landmark_silk": [(167,119), (379,154), (106,353), (76,332), (126,313), (390,309)],
     "archer": [(269, 139), (267, 225), (264, 179), (199, 158), (152, 159), (233, 177), (90, 359)],
     "wing": [(186, 112)],
     # Enemy v2 is a 1024 square. The bowstring crosses the face, the
@@ -128,6 +133,32 @@ def glow_mask(size, name):
         # The two wisps are translucent. Stop at the broken wall and rafters.
         draw.polygon([174, 86, 231, 86, 209, 181, 190, 179], 1)
         draw.polygon([358, 71, 448, 71, 448, 182, 374, 205, 355, 194], 1)
+    elif name == "graft_soul_siphon":
+        draw.ellipse((161, 146, 390, 401), 1)
+        draw.polygon([250,154, 290,154, 290,177, 336,206, 335,218, 326,224, 317,307,
+                      323,313, 322,323, 293,340, 270,369, 248,343, 213,323, 217,308,
+                      210,226, 203,219, 203,207, 250,177], 0)
+    elif name == "landmark_silk":
+        # Isolate the fine webs in the forks. Keep the dark hollow opaque.
+        for web in (
+                [124,91, 178,105, 192,138, 157,132, 145,140, 145,103],
+                [219,105, 303,90, 304,107, 246,165, 229,160, 218,147],
+                [359,116, 419,155, 355,175, 369,147],
+                [98,190, 112,166, 138,162, 153,162, 178,165, 199,198,
+                 193,231, 143,258, 118,286, 103,264],
+                [348,213, 391,191, 455,199, 437,211, 407,197, 401,308,
+                 382,327, 364,290, 353,273, 329,256],
+                [38,330, 138,282, 137,313, 94,330, 70,349],
+                [387,322, 393,298, 468,323, 469,353, 422,322]):
+            draw.polygon(web, 1)
+        draw.polygon([140,160, 148,160, 147,191, 158,205, 154,230, 144,240, 130,229, 130,203, 139,190], 0)
+    elif name == "landmark_wolf":
+        draw.polygon([336,100, 366,127, 368,188, 339,207, 349,190, 331,163, 313,149], 1)
+        draw.rectangle((357, 135, 367, 160), 0)
+    elif name == "landmark_tomb":
+        draw.polygon([2,579, 190,570, 189,719, 181,704, 169,677, 143,653,
+                      123,676, 117,692, 120,709, 68,732, 7,726], 1)
+        draw.polygon([901,617, 1018,615, 1018,816, 942,795, 906,745], 1)
     elif name == "soul_siphon":
         draw.ellipse((44, 118, 462, 495), 1)
         draw.polygon([174,204, 321,204, 351,319, 340,366, 312,398, 326,420,
@@ -187,7 +218,7 @@ def matte(cell, name, png=False):
             margin.polygon([70,342, 96,348, 99,357, 80,369], 1)
             margin.polygon([117,151, 155,152, 155,162, 127,162], 1)
             tolerance = np.where(np.asarray(shadows), 18, tolerance)
-        if name in GRIDS["structures_wc"].split() or (not png and name in GRIDS["units_foe"].split()+["red_archer"]):
+        if name.startswith(("graft_", "landmark_")) or name in GRIDS["structures_wc"].split() or (not png and name in GRIDS["units_foe"].split()+["red_archer"]):
             # Suppress JPEG chroma ringing along the ink, keeping the deep
             # shadows of the arch, windows and rubble behind the contour.
             lo, hi, tolerance = 12, 24, 15
@@ -208,7 +239,10 @@ def matte(cell, name, png=False):
             # Extend into smooth spill bounding the light, stopping at ink.
             spill = (delta.min(2) > -6) & (distance < 88)
             glow = (light & (delta.min(2) > -6)) | (spill & connected(spill | light) & dilate(light, 17))
-            if name == "enemy_mage":
+            if name.startswith(("landmark_", "graft_")):
+                glow = light & (delta.min(2) > -6)
+                intensity = np.clip((delta.max(2)-7)/115, 0, 1)**.77
+            elif name == "enemy_mage":
                 glow &= light
             alpha[glow] = intensity[glow]
         # Remove isolated JPEG speckles. Keep the gaps between fingers and
@@ -241,7 +275,7 @@ def bleed(img, depth=6):
     return Image.fromarray(pixels)
 
 
-def finish_ink(img):
+def finish_ink(img, refinement=False):
     """Recover clipped JPEG edge pigments before the six-pixel extrusion."""
     pixels = np.array(img)
     rgb, alpha = pixels[:, :, :3], pixels[:, :, 3]
@@ -250,6 +284,9 @@ def finish_ink(img):
     # Near-navy surviving at a cut line is a mixed texel. Neutralize the
     # chroma only at that boundary, retaining internal blue fur and armour.
     paper = np.max(np.abs(rim.astype('int16')-[11, 23, 35]), axis=1) < 6
+    if refinement:
+        for key in ([11, 23, 35], [16, 29, 42], [15, 28, 41]):
+            paper |= np.max(np.abs(rim.astype('int16')-key), axis=1) <= 6
     rim[paper] = [20, 19, 24]
     rgb[edge] = rim
     return Image.fromarray(pixels)
@@ -369,6 +406,157 @@ def wall_plates(courtyard, valley):
     return panorama.crop((0, 0, 1600, 900)), panorama.crop((1600, 0, 3200, 900))
 
 
+# Painted lamp pixel, terrace stretch and flag position relative to the lamp.
+# Each expanded canvas is a separate study, not a center crop of the short one.
+DECK = {
+    "crossing": ((258, 256), (427, 268), 1.18, 1.12, 220, 194),
+    "iron": ((259, 238), (422, 240), .88, .79, 157, 137),
+    "king": ((231, 283), (406, 299), 1.03, 1.05, 202, 171),
+    "silk": ((299, 259), (467, 263), 1.06, 1.14, 202, 190),
+    "tomb": ((355, 293), (514, 293), .90, .80, 161, 146),
+    "wolf": ((381, 373), (544, 379), .82, .73, 146, 130),
+}
+
+
+def empty_terrace(im, donor, name, wide):
+    """Reuse the empty stone path in the approved departure study.
+
+    Work in local lamp coordinates, masking out the tree roots, scutes,
+    traveller and landscape. Inpaint only the towers, flags and smoke
+    above the new silhouette, preserving the valley's own sky/cliff hue.
+    """
+    cal = DECK[name]
+    x, y = cal[wide]
+    sx, sy, flag, peak = cal[2:]
+    box = (x, y-210, x+550, y+160)
+    patch = im.crop(box)
+    # Independent tower masks. In particular the silk/king tiles have a
+    # larger gap between the lantern and the first house than crossing.
+    right = {"silk":374, "king":367}.get(name, round(448*sx/1.18))
+    start = {"silk":112, "king":107}.get(name, round(101*sx/1.18))
+    mask = Image.new("L", patch.size)
+    pen = ImageDraw.Draw(mask)
+    def sky(poly):
+        pen.polygon([(round(u), round(210+v)) for u, v in poly], 255)
+    sky([(start-7,0), (start+10,-peak*.30), (flag*.74,-peak*.37),
+         (flag*.74,-peak*.51), (flag*.83,-peak*.58), (flag*.83,-peak*.78),
+         (flag-10,-peak*.84), (flag-10,-peak-7), (flag+peak*.37,-peak-7),
+         (flag+peak*.38,-peak*.84), (flag+peak*.20,-peak*.80),
+         (flag+peak*.20,-peak*.62), (right*.91,-peak*.63),
+         (right+18,-peak*.62), (right+42,-peak*.29), (right+52,-5),
+         (right+24,19), (right-10,24), (start+18,14)])
+    sky([(flag+8,-peak*.31), (flag+peak*.27,-peak*.77),
+         (flag+peak*.85,-peak*.91), (flag+peak*.79,-peak*.66),
+         (flag+peak*.55,-peak*.53), (flag+peak*.41,-peak*.32)])
+    if name in ("silk", "king"):
+        sky([(right-50,6), (right-28,-peak*.16), (right+peak*.37,-peak*.39),
+             (right+peak*.65,-peak*.37), (right+peak*.34,-peak*.20), (right,18)])
+    if name in ("king", "silk"):
+        sky([(start, -13), (start+20, -peak*.40), (flag*.8, -peak*.35), (flag*.82, 0)])
+    if name == "crossing":
+        sky([(right-18,-86), (right+65,-55), (right+66,34), (right-12,16)])
+    if name == "wolf":
+        sky([(flag+65,-78), (flag+69,-95), (flag+169,-128), (flag+160,-102)])
+    # Solve on a reduced grid, extending local cloud colours from all
+    # sides. Restore the paper grain with a high-pass sample of clean sky.
+    size = (110, 74)
+    active = np.asarray(mask.filter(ImageFilter.MaxFilter(9)).resize(size)) > 15
+    base = np.array(patch.resize(size), np.float32)
+    base[active] = np.median(base[:24], axis=(0, 1))
+    # Keep the lower edge of the solve in sky colours even where the
+    # previous terrace would otherwise bleed brown into blue mist.
+    ledge = active & (np.indices(active.shape)[0] >= 40)
+    active[ledge] = False
+    if name == "wolf":
+        base[ledge] = np.median(base[:31, 18:65], axis=(0, 1))
+    else:
+        base[ledge] = np.median(base[28:38, -9:], axis=(0, 1))
+    for _ in range(420):
+        a = np.pad(base, ((1, 1), (1, 1), (0, 0)), "edge")
+        avg = (a[2:, 1:-1]+a[:-2, 1:-1]+a[1:-1, 2:]+a[1:-1, :-2])*.25
+        base[active] = avg[active]
+    clouds = np.array(Image.fromarray(base.astype('uint8')).resize(patch.size, Image.Resampling.BICUBIC), float)
+    sky_sample = donor.crop((0, 0, 260, 124))
+    detail = np.array(sky_sample, float)-np.asarray(sky_sample.filter(ImageFilter.GaussianBlur(6)))
+    clouds += np.pad(np.clip(detail, -16, 16), ((0, 246), (0, 290), (0, 0)), "reflect")*.85
+    # Feather outwards, leaving no trace of a roof or flag at the edge.
+    surround = mask.filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.GaussianBlur(5))
+    alpha = np.maximum(np.asarray(mask.filter(ImageFilter.GaussianBlur(1))), np.asarray(surround))
+    # The right edge of the lantern tree overlaps the upper mask on
+    # several studies. Keep the crown and the trunk entirely original.
+    yy, xx = np.indices(alpha.shape)
+    top = np.maximum(xx-flag*.73, yy-(210-peak*.41))
+    feather = np.clip(np.minimum(top/10+.4, (xx-start+10)/9), 0, 1)
+    alpha = (alpha*feather).round().astype("uint8")
+    patch.paste(Image.fromarray(clouds.clip(0, 255).astype('uint8')), mask=Image.fromarray(alpha))
+    # Trace the silhouette of the painted masonry, feather only the lower
+    # transition into the neighbouring moss and shell plates.
+    terrace = donor.crop((347, 132, 847, 382))
+    edge = Image.new("L", terrace.size)
+    line = [(80,112), (96,98), (107,91), (108,86), (118,80), (118,69),
+            (137,64), (142,65), (142,70), (150,67), (150,61), (177,56),
+            (183,58), (184,62), (189,62), (194,68), (211,68), (211,74),
+            (229,73), (260,75), (264,69), (274,67), (277,60), (293,59),
+            (301,62), (315,63), (321,59), (339,63), (343,67), (343,73),
+            (353,76), (358,90), (366,96), (370,96), (373,85), (384,91),
+            (388,108), (415,129), (433,157)]
+    ImageDraw.Draw(edge).polygon(line+[(434,250), (0,250), (0,112)], 255)
+    lower = Image.new("L", terrace.size)
+    ImageDraw.Draw(lower).polygon([(56,140), (93,112), (97,34), (425,28),
+        (413,107), (403,136), (392,157), (357,186), (261,194), (99,205), (52,193)], 255)
+    if name not in ("king", "silk"):
+        ImageDraw.Draw(lower).polygon([(321, 51), (432, 39), (431, 166), (335, 177)], 255)
+    coverage = np.asarray(edge.filter(ImageFilter.GaussianBlur(.55)), float)
+    coverage *= np.clip((np.asarray(lower.filter(ImageFilter.GaussianBlur(4)), float)-10)/228, 0, 1)
+    size = round(500*sx), round(250*sy)
+    patch.paste(terrace.resize(size, LANCZOS), (0, 210-round(100*sy)),
+                Image.fromarray(coverage.round().astype('uint8')).resize(size, LANCZOS))
+    im.paste(patch, box)
+    return im
+
+
+def wide_departure(im):
+    # Hold the turtle and tomb at native scale. Extend the far valley
+    # by sampling the open slopes with a gently rising horizon.
+    y, x = np.indices((720, 1600))
+    u = x-160
+    left = np.clip((63-u)/223, 0, 1)
+    right = np.clip((u-1075)/364, 0, 1)
+    xx = u + 95*left**1.4 - 113*right**1.5
+    rise = np.maximum(xx-1250, 0)
+    yy = y + np.maximum(16-xx, 0)*.40 + rise*(.24+.47*np.clip((y-321)/160, 0, 1))
+    xx = 1250-np.abs(1234-np.abs(xx-16))
+    # Fold the mist a second time at the edge of the valley before the
+    # distant crown can enter the left margin. Preserve the paper grain.
+    xx -= np.where(u < 0, np.maximum(xx-57, 0)*2, 0)
+    yy = 719-np.abs(719-yy)
+    ix, iy = xx.astype(int), yy.astype(int)
+    dx, dy = (xx-ix)[:, :, None], (yy-iy)[:, :, None]
+    src = np.pad(np.asarray(im), ((0, 1), (0, 1), (0, 0)), "edge")
+    rgb = ((1-dx)*src[iy, ix]+dx*src[iy, ix+1])*(1-dy)
+    rgb += ((1-dx)*src[iy+1, ix]+dx*src[iy+1, ix+1])*dy
+    # Displace the upper wash independently through the corner.
+    corner = np.asarray(im.crop((18, 1, 180, 193)).transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+    cy, cx = np.indices(corner.shape[:2])
+    blend = np.clip((150-cx)/78, 0, 1)*np.clip((190-cy)/76, 0, 1)
+    rgb[:192, :162] += (corner-rgb[:192, :162])*blend[..., None]
+    # A foreground slope and pine canopy screen the continuation of the
+    # bridge. Fade through the mist, never mirror a bridge or a tower.
+    forest = np.asarray(im.crop((1080, 273, 1258, 539)).resize((235, 541), LANCZOS))
+    fy, fx = np.indices(forest.shape[:2])
+    blend = np.clip((170-fx-.13*(fy-265))/54, 0, 1)*np.clip(fy/140, 0, 1)
+    blend = np.maximum(blend, np.clip((203-fx)/47, 0, 1)*np.clip((fy-128)/66, 0, 1))
+    rgb[179:, :235] += (forest-rgb[179:, :235])*blend[..., None]
+    # Break the reflection at the right-hand pine line with a second
+    # staggered stand taken from the lower valley.
+    pines = np.asarray(im.crop((1075, 415, 1259, 561)).resize((188, 158), LANCZOS))
+    py, px = np.indices(pines.shape[:2])
+    weight = np.clip((px-37)/39, 0, 1)*np.clip((py+px*.41-70)/44, 0, 1)
+    weight *= np.clip((157-py)/35, 0, 1)
+    rgb[398:556, -188:] += (pines-rgb[398:556, -188:])*weight[..., None]
+    return Image.fromarray(rgb.round().astype("uint8"))
+
+
 def scene_plates(root, bridge, studio, gen):
     hub = root / "home-design-v11"
     expedition = root / "expedition-design-v11"
@@ -387,6 +575,8 @@ def scene_plates(root, bridge, studio, gen):
         plates["lord_"+key] = studio/(src+".jpg")
     city, valley = wall_plates(*(ImageOps.fit(Image.open(plates[key]).convert("RGB"),
         (1600, 900), LANCZOS) for key in ("citadel_courtyard", "battle_valley")))
+    departure = Image.open(root/"v11-refinement-raw"/"victory_departure_scene_1797474142786.jpg")
+    departure = departure.convert("RGB").resize((1280, 720), LANCZOS)
     for key, src in plates.items():
         size = (1800, 772) if key == "hub_20x9" else (1600, 900)
         if key.startswith("migrate_"):
@@ -396,8 +586,12 @@ def scene_plates(root, bridge, studio, gen):
         im = {"battle_valley": valley, "citadel_courtyard": city}.get(key)
         if im is None:
             im = ImageOps.fit(Image.open(src).convert("RGB"), size, LANCZOS)
+        if key.startswith("migrate_"):
+            empty_terrace(im, departure, key.split("_")[1], key.endswith("_wide"))
         im.save(OUT/(key+".webp"), quality=89, method=6)
-    return list(plates)
+    departure.save(OUT/"victory_departure.webp", quality=89, method=6)
+    wide_departure(departure).save(OUT/"victory_departure_wide.webp", quality=89, method=6)
+    return list(plates)+["victory_departure", "victory_departure_wide"]
 
 
 def grid_plates(root, bridge, studio, gen):
@@ -469,7 +663,25 @@ def grid_plates(root, bridge, studio, gen):
         piece = fit_rgba(ImageOps.expand(art, 3), (472, 760))
         dest.paste(piece, (i*512+(512-piece.width)//2, (1024-piece.height)//2))
     save_grid(dest, "wings_wc", 512, ["bat_wing", "web_silk"])
+    refinement_grids(root/"v11-refinement-raw")
     return plates
+
+
+def refinement_grids(raw):
+    grafts = Image.open(raw/"graft_attachments_3x2_v1.jpg").convert("RGB")
+    keeps = Image.open(raw/"landmark_bastions_2x2_final_1797474240324.jpg").convert("RGB")
+    crypt = Image.open(raw/"landmark_tomb_crypt_v1.jpg").convert("RGB")
+    for key, src, cols, size, prefix in (
+            ("graft_parts_wc", grafts, 3, 416, "graft_"),
+            ("landmarks_wc", keeps, 2, 512, "landmark_")):
+        names = GRIDS[key].split()
+        atlas = Image.new("RGBA", (1536, 1024))
+        for i, name in enumerate(names):
+            x, y = i % cols * size, i // cols * size
+            cell = crypt if name == "tomb" else src.crop((x, y, x+size, y+size))
+            art = fit_rgba(matte(cell, prefix+name), (472, 472))
+            atlas.paste(art, (i%3*512+(512-art.width)//2, i//3*512+(512-art.height)//2))
+        save_grid(atlas, key, 512, names)
 
 
 def save_grid(dest, key, cell, names):
@@ -490,7 +702,7 @@ def save_grid(dest, key, cell, names):
             for who, start, end in (("ghost", 0, split), ("cart_skeleton", split, cell)):
                 l, t, r, b = tight(tile.crop((start, 0, end, cell)))
                 rows.append((who, x+start+l, y+t, r-l, b-t))
-    if key in ("structures_wc", "units_foe"):
+    if key in ("structures_wc", "units_foe", "graft_parts_wc", "landmarks_wc"):
         # Unmixing and Lanczos can clip translucent ink to black. Recover its
         # pigment from nearby opaque paint *before* the six-texel RGB bleed.
         pixels = np.array(dest)
@@ -499,8 +711,8 @@ def save_grid(dest, key, cell, names):
         pigment = np.asarray(dest.convert("RGBa").filter(ImageFilter.BoxBlur(1)).convert("RGBA"))
         rgb[clipped] = np.maximum(pigment[:, :, :3][clipped], [8, 9, 12])
         dest = Image.fromarray(pixels)
-    if key == "units_foe":
-        dest = finish_ink(dest)
+    if key in ("units_foe", "graft_parts_wc", "landmarks_wc"):
+        dest = finish_ink(dest, refinement=key != "units_foe")
     dest = bleed(dest)
     dest.save(OUT/(key+".png"), compress_level=7)
     # Godot pixel coordinates, anchor relative to the tight region's top left.

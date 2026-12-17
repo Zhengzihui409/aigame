@@ -24,13 +24,21 @@ const LANE_HALF := 55.0
 const RANK_OFFSETS := [0,34,55,77]
 const MELEE_SLOTS := [Vector2(46,22),Vector2(46,-22),Vector2(70,13),Vector2(70,-13)]
 const EXIT_X := 48.0
+const LANDMARKS := {"wolf_valley":"wolf","silk_forest":"silk","iron_fortress":"iron",
+	"bone_tomb":"tomb","blood_moon":"king"}
 var _smooth_feet := {}
+var _dirty := true
+var _cached_tick := -1
+var _cached_unit_count := -1
+var _cached_result := ""
+var _by_id := {}
 var _battle
 var _state := {}
 var _overlay := {}
 var _fx := Effects.new()
 var _actors := Actors.new()
 var _ground := Node2D.new()
+var _street := Node2D.new()
 var _field := Node2D.new()
 var _projection: Transform2D
 var _width := 1280.0
@@ -52,6 +60,10 @@ func _init() -> void:
 	_font.allow_system_fallback = false
 	_ground.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_ground.draw.connect(_terrain)
+	# Keep the pavers in a separately culled canvas item. Their geometry
+	# only changes with the projection, never during a pan or a battle tick.
+	_ground.add_child(_street)
+	_street.draw.connect(func(): Citadel.street(_street,_city_projection()))
 	# Retained ground commands hold texture RIDs across scene-cache eviction.
 	_plates.assign([ArmyTheme.scene_texture("citadel_courtyard"),ArmyTheme.scene_texture("battle_valley")])
 	_field.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -105,12 +117,13 @@ func set_viewport_size(size: Vector2) -> void:
 	_width = size.x/_zoom
 	_projection = projection(_width)
 	_ground.queue_redraw()
+	_street.queue_redraw()
 	_position_layers()
 	if _battle != null:
 		_actors.motion.clear()
 		_smooth_feet.clear()
 		_fx.last_seen.clear()
-		_refresh()
+		sync_state()
 
 
 func min_camera_x() -> float:
@@ -312,6 +325,7 @@ func set_inspected_unit(unit_id: int) -> void:
 
 
 func _update_bars() -> void:
+	_dirty = true
 	for u in _state.get("units",[]):
 		_actors.opacity[u.uid] = float(_actors.wants_bar(u))
 	_field.queue_redraw()
@@ -371,11 +385,14 @@ func bind_battle(battle) -> void:
 
 
 func sync_state() -> void:
+	_dirty = true
 	_refresh()
 
 
 func bind(battle) -> void:
 	_battle = battle
+	_dirty = true
+	_by_id.clear()
 	_smooth_feet.clear()
 	_fx = Effects.new()
 	_state = {}
@@ -393,10 +410,29 @@ func bind(battle) -> void:
 	_refresh()
 
 
+func _snapshot_changed(d: Dictionary) -> bool:
+	# Orders can be issued while paused, before the next simulation tick.
+	if _dirty or d.tick != _cached_tick or d.units.size() != _cached_unit_count \
+			or d.result != _cached_result or d.sequence != _state.sequence:
+		return true
+	for unit in d.units:
+		var cached: Dictionary = _by_id.get(unit.uid,{})
+		if cached.is_empty() or unit.hp != cached.hp or unit.current_max_hp != cached.current_max_hp:
+			return true
+	return false
+
+
 func _refresh(delta := 0.0) -> void:
 	if _battle != null:
-		_state = _battle.ui_state()
-		_formation(delta)
+		if _snapshot_changed(_battle.d):
+			_state = _battle.ui_state()
+			_formation_targets()
+			_cached_tick = _state.tick
+			_cached_unit_count = _state.units.size()
+			_cached_result = _state.result
+			_dirty = false
+		if delta > 0:
+			_glide(delta)
 		_fx.remember(_state.units)
 		var hover = _overlay.get("hover_world")
 		_actors.hovered = _at_pixel(world_to_screen(hover)).get("uid",-1) if hover is Vector2 and hover.is_finite() else -1
@@ -406,20 +442,23 @@ func _refresh(delta := 0.0) -> void:
 		var danger: bool = _state.city.gate_hp < 0.35*_state.get("gate_max_hp",C.GATE_HP) or boss
 		for line in _state.lanes:
 			danger = danger or line.get("danger",{}).get("level",0) == 2
-		_citadel.update(delta,danger)
+		_citadel.update(delta,danger,_overlay.get("selected_city_plot",-1))
 		_pressure = move_toward(_pressure,float(boss),delta*1.8)
 	_position_layers()
 
 
 # Feet are in unzoomed plate pixels. The simulation's nearest opponent can
 # be across the entire map, even under RETREAT. Only close ranks make contact.
-func _formation(delta := 0.0) -> void:
+func _formation_targets() -> void:
 	var units: Array = _state.units
-	var by_id := {}
+	_by_id.clear()
 	for u in units:
-		by_id[u.uid] = u
+		_by_id[u.uid] = u
+	for id in _smooth_feet.keys():
+		if not _by_id.has(id):
+			_smooth_feet.erase(id)
 	for u in units:
-		var target: Dictionary = by_id.get(u.target,{})
+		var target: Dictionary = _by_id.get(u.target,{})
 		u.visual_engaged = u.to_lane < 0 and u.queue == 0 and u.reach <= 45 and not target.is_empty() \
 			and Vector2(target.x-u.x,target.y-u.y).length() <= u.reach+1
 		u.backline = not u.is_boss and u.kind in ["archer","spider","enemy_spider","necromancer","enemy_mage"]
@@ -442,46 +481,62 @@ func _formation(delta := 0.0) -> void:
 	_fx.sync_warnings(units,_state.tick)
 	var occupied := [[],[]]
 	var bosses := []
-	var moving := delta > 0 and not _actors.paused
-	var next := {}
 	for u in units:
 		var team: Array = occupied[int(u.enemy)]
 		var p := _map(Vector2(u.x,u.y))
 		var last: Dictionary = _fx.last_seen.get(u.uid,{})
-		var prior: Vector2 = _smooth_feet.get(u.uid,last.get("feet",Vector2.INF))
-		if not moving and prior.is_finite():
-			p = prior
-		elif u.to_lane >= 0:
+		if u.to_lane >= 0:
 			p = _bridge_feet(u,p,team)
 		elif not u.is_boss:
-			p = _rank_feet(u,p,by_id.get(u.target,{}),team,bosses)
-		# Keep the desired file independent of interpolation. Otherwise the
-		# next soldier continually tries to fill the gap under a moving foot.
-		u.target_feet = p
-		if moving and prior.is_finite():
-			var distance := prior.distance_to(p)
-			if distance <= 180:
-				var pace := maxf(32,u.speed*_projection.x.x)
-				var catch_up := clampf((distance-pace*C.STEP)*8,0,280)
-				p = prior.move_toward(p,(pace+catch_up)*delta)
-		if not u.enemy and not _fx.warnings.is_empty() and (moving or not prior.is_finite()):
+			p = _rank_feet(u,p,_by_id.get(u.target,{}),team,bosses)
+		if not u.enemy and not _fx.warnings.is_empty():
 			p = _respect_warnings(u,p)
-		u.feet = p
-		u.display_pos = _unmap(p)
-		u.facing_hint = -1.0 if u.enemy else 1.0
-		if prior.is_finite() and absf(p.x-prior.x) > 0.01:
-			u.facing_hint = signf(p.x-prior.x)
-		elif not moving or _fx.clock-_actors.motion.get(u.uid,{}).get("last_step",-1.0) <= 0.065:
-			u.facing_hint = last.get("facing_hint",u.facing_hint)
-		if moving:
-			next[u.uid] = p
+		# Resolve the entire file even on a zero-time event refresh. Neither
+		# adjacent ranks nor a boss's clearance depend on render frequency.
+		u.target_feet = p
+		u.feet = _smooth_feet.get(u.uid,last.get("feet",p))
+		if not u.enemy and not _fx.warnings.is_empty():
+			u.feet = _respect_warnings(u,u.feet)
+			if _smooth_feet.has(u.uid):
+				_smooth_feet[u.uid] = u.feet
+		u.display_pos = _unmap(u.feet)
+		u.facing_hint = last.get("facing_hint",-1.0 if u.enemy else 1.0)
 		if u.is_boss:
 			bosses.append(u)
 		team.append(u)
-	if moving:
-		_smooth_feet = next
+	_face_targets()
+	units.sort_custom(func(a,b): return a.feet.y < b.feet.y)
+	var bars := []
 	for u in units:
-		var target: Dictionary = by_id.get(u.target,{})
+		Actors.prepare(u,bars)
+		u.bar_offset = u.bar-u.feet
+
+
+func _glide(delta: float) -> void:
+	for u in _state.units:
+		var prior: Vector2 = u.feet
+		var p: Vector2 = u.target_feet
+		var distance := prior.distance_to(p)
+		if distance <= 180:
+			var pace := maxf(32,u.speed*_projection.x.x)
+			var catch_up := clampf((distance-pace*C.STEP)*8,0,280)
+			p = prior.move_toward(p,(pace+catch_up)*delta)
+		if not u.enemy and not _fx.warnings.is_empty():
+			p = _respect_warnings(u,p)
+		u.feet = p
+		u.display_pos = _unmap(p)
+		u.bar = p+u.bar_offset
+		if absf(p.x-prior.x) > 0.01:
+			u.facing_hint = signf(p.x-prior.x)
+		elif _fx.clock-_actors.motion.get(u.uid,{}).get("last_step",-1.0) > 0.065:
+			u.facing_hint = -1.0 if u.enemy else 1.0
+		_smooth_feet[u.uid] = p
+	_face_targets()
+
+
+func _face_targets() -> void:
+	for u in _state.units:
+		var target: Dictionary = _by_id.get(u.target,{})
 		if target.is_empty():
 			continue
 		var retreat: bool = not u.enemy and _state.lanes[u.lane].command == Battle.RETREAT
@@ -490,10 +545,6 @@ func _formation(delta := 0.0) -> void:
 		var dx: float = target.feet.x-u.feet.x
 		if absf(dx) > 0.01:
 			u.facing_hint = signf(dx)
-	units.sort_custom(func(a,b): return a.feet.y < b.feet.y)
-	var bars := []
-	for u in units:
-		Actors.prepare(u,bars)
 
 
 static func _bridge_track(destination: int) -> float:
@@ -577,13 +628,14 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 	# Both factions yield the shoulder line to a boss, including guards
 	# summoned on its own exact simulation point.
 	for boss in bosses:
-		if absf(boss.feet.y-p.y) < 64 and absf(boss.feet.x-p.x) < 45:
-			home = (1 if u.enemy else -1) if absf(boss.feet.x-p.x) < 12 else int(signf(p.x-boss.feet.x))
-			if boss.feet.x-55 < EXIT_X:
+		var shoulder: Vector2 = boss.target_feet
+		if absf(shoulder.y-p.y) < 64 and absf(shoulder.x-p.x) < 45:
+			home = (1 if u.enemy else -1) if absf(shoulder.x-p.x) < 12 else int(signf(p.x-shoulder.x))
+			if shoulder.x-55 < EXIT_X:
 				home = 1
-			elif boss.feet.x+55 > _width-49:
+			elif shoulder.x+55 > _width-49:
 				home = -1
-			p.x = boss.feet.x+home*55
+			p.x = shoulder.x+home*55
 			if not u.visual_engaged:
 				p.y = center.y+side*24
 	var best := p
@@ -621,19 +673,21 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 
 func consume_events(events: Array) -> void:
 	# Events may refer to a plot built since the previous UI snapshot.
-	var city: Dictionary = _state.get("city",{})
-	if _battle != null and events.any(func(e): return e.type == "city_build"):
-		city = _battle.ui_state().city
+	var city: Dictionary = _battle.d.city if _battle != null else _state.get("city",{})
 	for e in events:
 		if e.type in ["city_build","city_upgrade"]:
 			_citadel.busy(Citadel.anchor(e.instance_id,city))
 		elif e.type == "city_repair":
 			_repaired = true
+		elif e.type == "furnace_distill":
+			_citadel.flare_furnace()
 	_fx.consume(events,city)
-	_refresh()
+	sync_state()
 
 
 func tick_visual(delta: float, paused: bool) -> void:
+	if paused != _actors.paused:
+		_dirty = true
 	_actors.paused = paused
 	var elapsed := 0.0 if paused else maxf(delta,0)
 	if elapsed > 0:
@@ -642,6 +696,8 @@ func tick_visual(delta: float, paused: bool) -> void:
 
 
 func set_overlay(overlay: Dictionary) -> void:
+	if _overlay != overlay:
+		_dirty = true
 	_overlay = overlay.duplicate(true)
 	_position_layers()
 
@@ -743,8 +799,12 @@ func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
 # All building dimensions below are for the 1280-wide painting. Use the
 # trimmed sprite's aspect and baseline, including the shorter breached crown.
 func _footprint(kind: String, foot: Vector2, width: float) -> Rect2:
-	var atlas: Dictionary = ArmyTheme.CELLS.structures_wc if ArmyTheme.CELLS.structures_wc.has(kind) \
-		else ArmyTheme.CELLS.camps_residents_wc
+	var atlas: Dictionary = ArmyTheme.CELLS.get("landmarks_wc",{})
+	if not atlas.has(kind):
+		atlas = ArmyTheme.CELLS.structures_wc if ArmyTheme.CELLS.structures_wc.has(kind) \
+			else ArmyTheme.CELLS.camps_residents_wc
+		if not atlas.has(kind):
+			kind = _fallback_camp()
 	var src: Rect2 = atlas[kind][0]
 	var size := Vector2(width,width/src.size.aspect())*(_width/1280.0)
 	return Rect2(foot-Vector2(size.x*0.5,size.y),size)
@@ -810,6 +870,11 @@ func _ruin(kind: String, r: Rect2) -> void:
 func _camp_kind() -> String:
 	if _state.camp_hp <= 0:
 		return "keep_ruin_stone"
+	var theme: String = _state.wave.get("theme","fog_crossing")
+	return LANDMARKS.get(Landscape.THEMES.get(theme,theme),_fallback_camp())
+
+
+func _fallback_camp() -> String:
 	return "bastion" if _state.wave.wave_type == "timed_siege" else "keep"
 
 
@@ -820,6 +885,11 @@ func _camp_rect(kind: String) -> Rect2:
 		p += _fx.shake("camp")
 	if kind == "keep_ruin_stone":
 		return _footprint(kind,p+Vector2(0,86)*s,248)
+	if kind not in ["keep","bastion"]:
+		# Both impacts must fall on opaque pigment, including the split
+		# between the wolves and the narrow spires of the crypt.
+		var offset := Vector2(-49,102) if kind == "wolf" else Vector2(-54,106)
+		return _footprint(kind,p+offset*s,292 if kind == "wolf" else 280)
 	return _footprint(kind,p,256 if kind == "bastion" else 244)
 
 
@@ -869,13 +939,23 @@ func _camp() -> void:
 		return
 	var health := float(_state.camp_hp)/maxf(_state.wave.camp_hp,1)
 	_contact(p-Vector2(0,18)*s,r.size.x)
-	ArmyTheme.draw_camp_wc(_field,kind,r)
-	_damage(p,health,1.16*s)
-	_wing()
-	if _state.wave.get("camp_invulnerable",false):
-		_barrier(p,s)
+	var regional := kind not in ["keep","bastion"]
+	# Late bind the optional atlas so this script also loads with the old theme.
+	var api: Script = ArmyTheme
+	if ArmyTheme.CELLS.get("landmarks_wc",{}).has(kind) and api.has_method("draw_landmark_wc"):
+		api.call("draw_landmark_wc",_field,kind,r)
 	else:
-		_meter(Vector2(p.x-12*s,r.position.y-13*s),124,health,Color("cc6154"))
+		ArmyTheme.draw_camp_wc(_field,_fallback_camp() if regional else kind,r)
+	_damage(p,health,1.16*s)
+	if not regional:
+		_wing()
+	if _state.wave.get("camp_invulnerable",false):
+		_barrier(r.get_center()+Vector2(0,52)*s if regional else p,s)
+	else:
+		# Tall regional roofs put the meter at the upper post's countdown.
+		# Keep the full bar to its east even when the two lanes are busy.
+		var meter_x := p.x+(36 if regional else -12)*s
+		_meter(Vector2(meter_x,r.position.y-13*s),124,health,Color("cc6154"))
 
 
 func _barrier(p: Vector2, s: float) -> void:

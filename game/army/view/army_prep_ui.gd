@@ -16,6 +16,10 @@ const EFFECT := {
 	"soul_siphon":"每3击治疗同路伤兵18点", "frost_touch":"减速35%，攻间+20%，持续2.5秒",
 	"volatile_core":"战死时对周围敌军造成42伤害",
 }
+const STITCH_SECONDS := 0.85
+var stitch_left := 0.0
+var stitch_organs := []
+var stitch_recorded := false
 var city := CityUI.new()
 var page := "city"
 var host_page := 0
@@ -37,6 +41,7 @@ func back() -> bool:
 	elif city.back():
 		pass
 	elif page=="forge":
+		stitch_left = 0
 		if mat:
 			mat = ""
 		else:
@@ -50,7 +55,10 @@ func back() -> bool:
 func act(u, key: String) -> bool:
 	var s: Dictionary = u.prep
 	var id := key.get_slice("/",1)
-	match key.get_slice("/",0):
+	var action := key.get_slice("/",0)
+	if action in ["page","host","select","fill_card","swap","cancel","detach"]:
+		stitch_left = 0
+	match action:
 		"workshop","regroup":
 			modal = ""
 			city.back()
@@ -137,11 +145,14 @@ func act(u, key: String) -> bool:
 			modal = ""
 			base = result.product.id
 			var creation: String = u.Profile.creation_key(result.after.kind,result.after.organs)
-			if creation and creation not in u.profile.d.creations:
-				u.reveal = result.after.duplicate(true)
-				u.reveal_left = 1.65
+			stitch_left = STITCH_SECONDS
+			stitch_organs = []
+			for organ in result.after.organs:
+				if organ not in result.before.organs:
+					stitch_organs.append(str(organ))
+			stitch_recorded = creation != "" and creation not in u.profile.d.creations
 			mat = ""
-			host_page = 0
+			host_page = floori(s.cards.keys().find(base)/4.0)
 			offset = 0
 			pool = 0
 			u.sound.play("forge")
@@ -280,6 +291,23 @@ static func _fusion_cost(p: Dictionary,material: String) -> String:
 	return "消耗 "+material+"  ·  本次 0 灵"+empty
 
 
+func _stitch(u,frame: Rect2,t: float) -> void:
+	var center := frame.get_center()
+	var pull := smoothstep(0,.63,t)
+	var thread := Color(u.ICE,1-smoothstep(.42,.73,t))
+	for side in [-1,1]:
+		for i in 3:
+			var eye := center+Vector2(side*lerpf(166,31,pull),(i-1)*lerpf(95,29,pull))
+			var knot := center+Vector2(side*17,(1.5-i)*24)
+			var bend := (eye+knot)*.5+Vector2(0,(1-pull)*38)
+			u.draw_polyline(PackedVector2Array([eye,bend,knot]),thread,1.7,true)
+			u.glow(eye,36,thread)
+			u.diamond(eye,3,thread)
+	var alpha := 1-smoothstep(.82,1,t)
+	ArmyTheme.thin_plate(u,Rect2(center.x-114,422,228,40),Color(u.INK,.91*alpha),Color(u.ICE,.65*alpha),20)
+	u.label("已收录 · 缝魂录" if stitch_recorded else "缝魂完成",center.x,442,20,Color(u.ICE,alpha),true)
+
+
 func _forge(u,x: float) -> void:
 	var s: Dictionary = u.prep
 	ArmyTheme.draw_scene(u,"forge_room",Rect2(0,0,u.width,720))
@@ -302,7 +330,15 @@ func _forge(u,x: float) -> void:
 	var frame := Rect2(x-178,80,356,282)
 	if c:
 		u.draw_circle(frame.get_center(),141,Color("0b1724bf"),true,-1,true)
-		u.portrait(c,frame,true)
+		var t := 1-stitch_left/STITCH_SECONDS
+		var flash := sin(t*PI)
+		if stitch_left>0:
+			u.glow(frame.get_center(),345,Color(u.ICE,.38*flash))
+			var stitch_strength := 1.0-smoothstep(.46,.86,t)
+			u.Actors.draw_live_preview(u,c.kind,c.organs,frame,u.visual_time,flash*.45,stitch_organs,stitch_strength)
+			_stitch(u,frame,t)
+		else:
+			u.portrait(c,frame,true)
 		var half_name: float = u.SERIF.get_string_size(c.name,HORIZONTAL_ALIGNMENT_LEFT,-1,27).x*.5
 		var baseline: float = 390+(u.SERIF.get_ascent(27)-u.SERIF.get_descent(27))*.5
 		u.draw_string_outline(u.SERIF,Vector2(x-half_name,baseline).round(),c.name,HORIZONTAL_ALIGNMENT_LEFT,-1,27,4,u.INK)
@@ -319,7 +355,14 @@ func _forge(u,x: float) -> void:
 				var r := Rect2(x+(i-c.organs.size()*.5)*step,473,step,50)
 				var remove: bool = id in s.cards[base].grafts
 				u.regions[("remove/" if remove else "part/")+id] = r
-				ArmyTheme.thin_plate(u,r.grow(-1),ArmyTheme.SLATE_GLASS,u.ICE if p.ok and id not in p.before.organs else u.EDGE)
+				var lit := stitch_left>0 and id in stitch_organs
+				var rim: Color = u.ICE if p.ok and id not in p.before.organs else u.EDGE
+				if lit:
+					u.glow(r.get_center(),step*2.3,Color(u.ICE,.88*flash))
+					rim = rim.lerp(Color("e6ffff"),flash)
+				ArmyTheme.thin_plate(u,r.grow(-1),ArmyTheme.SLATE_GLASS,rim)
+				if lit:
+					u.glow(r.get_center(),step*1.4,Color(u.ICE,.58*flash))
 				u._draw_organ_badge(u,id,r.grow(-4))
 	if not base:
 		u.button("fill/0",Rect2(x-104,463,208,54),"选择主体","ice",21)
@@ -363,6 +406,13 @@ func _hosts(u,left: float,before: Dictionary,p: Dictionary) -> void:
 		var r := Rect2(left+16+77*i,178,73,89)
 		u.regions["host/"+id] = r
 		ArmyTheme.thin_plate(u,r,Color("101821b0"),u.ICE if base==id else u.EDGE)
+		if stitch_left>0 and base==id:
+			var t := smoothstep(.0,.48,stitch_left)
+			var end := r.get_center()
+			var start := Vector2(u.width*.5,221)
+			var spark := end.lerp(start,t)-Vector2(0,83*sin(t*PI))
+			u.glow(spark,76,Color(u.ICE,sin(t*PI)))
+			u.glow(end,114,Color(u.ICE,.74*sin(t*PI)))
 		u.portrait(_resolved(s,id),Rect2(r.position+Vector2(4,4),Vector2(65,60)),base==id)
 		var slot := Forge.slot_of(s,id)
 		u.label("%d营"%(slot+1) if slot>=0 else "库存",r.get_center().x,251,18,u.MUTED)

@@ -84,13 +84,17 @@ const STRIDES := {
 }
 
 
+static var _shared_pose := _Pose.new()
+const EMPTY_ORGANS := []
+
+
 static func has_rig(kind: String) -> bool:
 	return STRIDES.has(kind)
 
 
 ## Pixels traveled along the actual displayed path. One cycle = two steps.
 ## Pass the height before zoom, in the same units as distance. Freeze at rest.
-static func walk_phase(kind: String, distance: float, height: float, organs = []) -> float:
+static func walk_phase(kind: String, distance: float, height: float, organs = EMPTY_ORGANS) -> float:
 	if kind == "skeleton" and "bat_wing" in organs:
 		kind = "winged_skeleton"
 	if not has_rig(kind) or height <= 0:
@@ -104,7 +108,7 @@ static func walk_phase(kind: String, distance: float, height: float, organs = []
 static func draw_unit(canvas: CanvasItem, kind: String, params: Dictionary) -> void:
 	if not has_rig(kind) or params.get("height", 64.0) <= 0:
 		return
-	var pose := _Pose.new()
+	var pose := _shared_pose if _shared_pose.canvas == null else _Pose.new()
 	pose.render(canvas, kind, params)
 	canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
 
@@ -141,9 +145,10 @@ class _Pose:
 	var running := false
 	var enemy := false
 	var release := false
-	var feet := []
-	var bones := []
-	var joint_l := []
+	# Scratch buffers are owned by this render slot, including giant legs.
+	var feet := [{}, {}]
+	var bones := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+	var joint_l := [[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]]
 	var nearhand := Vector2.ZERO
 	var bowarm := Vector2.ZERO
 	var head := Vector2.ZERO
@@ -163,8 +168,25 @@ class _Pose:
 		return clampf(float(p.get(key, 0.0)), 0, 1)
 
 	func render(target: CanvasItem, kind: String, p: Dictionary) -> void:
+		# A nested layer callback gets another slot until this canvas is released.
 		canvas = target
-		if kind == "skeleton" and "bat_wing" in p.get("organs", []):
+		body_tint = Color.WHITE
+		world = Transform2D.IDENTITY
+		bend = 0.
+		angle = 0.
+		neckangle = 0.
+		nearhand = Vector2.ZERO
+		bowarm = Vector2.ZERO
+		head = Vector2.ZERO
+		hip = Vector2.ZERO
+		chest = Vector2.ZERO
+		_render(kind, p)
+		canvas = null
+		anchors = null
+		draw_layer = Callable()
+
+	func _render(kind: String, p: Dictionary) -> void:
+		if kind == "skeleton" and "bat_wing" in p.get("organs", EMPTY_ORGANS):
 			kind = "winged_skeleton"
 		var giant := kind == "boss_iron_colossus"
 		spear = kind == "bone_guard"
@@ -186,6 +208,8 @@ class _Pose:
 		phase = fposmod(p.get("walk_phase", 0.0), 1.0)
 		pitch = STRIDES[kind].y
 		pressure = weight(p, "bump")
+		if anchors != null and "iron_plate" in p.get("mounts", EMPTY_ORGANS):
+			pressure += .16
 		brace = weight(p, "brace") * (1.0 - move)
 		waiting = 1.0 - move
 		wind = weight(p, "attack_wind")
@@ -212,7 +236,7 @@ class _Pose:
 		travel_dir = p.get("travel_dir", Vector2(facing, 0))
 		travel_dir = travel_dir.normalized() * Vector2(facing, 1)
 		cross_weight = absf(travel_dir.y)
-		var beast := kind in ["wolf", "spider", "enemy_spider"]
+		var beast := kind == "wolf" or kind == "spider" or kind == "enemy_spider"
 		var fall := (-.22 if beast else (-.14 if giant else -1.29)) * broken
 		var root: Transform2D = p.get("root_xf", Transform2D(0, p.get("pos", Vector2.ZERO)))
 		var sink := .57 if beast else .19
@@ -236,8 +260,11 @@ class _Pose:
 				if anchors != null:
 					var skull := chest + Vector2(-1, -32) if iron else head
 					var rot := neckangle + (.53 * angle if iron else 0.0)
-					sockets(hip, chest, angle, skull, rot, Vector2(18, -65), Vector2(33, -5),
+					var eye := Vector2(31,-29) if iron else (Vector2(21,-35) if archer else Vector2(16,-49))
+					sockets(hip, chest, angle, skull, rot, eye, Vector2(47,11 if iron else -6),
 						bones[1], nearhand)
+					if winged:
+						wings()
 					layer("back")
 				if iron:
 					plated()
@@ -320,7 +347,7 @@ class _Pose:
 		var n = (end - start) / d
 		return start + n * step + Vector2(-n.y, n.x) * side * sqrt(maxf(0, r1 * r1 - step * step))
 
-	static func foot_at(left, cycle, d, height, body_alt = 1.0):
+	static func foot_at(left, cycle, d, height, body_alt = 1.0, out = null):
 		# World distance per two footfalls = 2*d. During support, -2*d
 		# exactly counters forward displacement. Swing transitions toe -> heel.
 		var s = fposmod(cycle + (.5 if left else 0.), 1.)
@@ -336,13 +363,20 @@ class _Pose:
 		var fixed_p = Vector2(step_x, y + lift)
 		var basepoint = Vector2(40 if tilt > 0 else -9, 0)
 		var ankle = fixed_p + basepoint + (Vector2(0, -21) - basepoint).rotated(tilt)
-		return {"q": s, "sole": fixed_p, "ankle": ankle, "tilt": tilt, "plant": s <= .55}
+		if out == null:
+			out = {}
+		out.q = s
+		out.sole = fixed_p
+		out.ankle = ankle
+		out.tilt = tilt
+		out.plant = s <= .55
+		return out
 
 	# The value on the ground advances by two step lengths per cycle.
 	# At a constant pace, support ends before the opposite heel lands.
 	# On the final approach contact widens until both feet are on the road.
 
-	static func jog_foot(left, cycle, d, running):
+	static func jog_foot(left, cycle, d, running, out = null):
 		var s = fposmod(cycle + (.5 if left else 0.), 1.)
 		var stance = .50 - .135 * running
 		var u = clampf((s - stance) / (1.0 - stance), 0., 1.)
@@ -365,7 +399,14 @@ class _Pose:
 		var pivot = Vector2(spot_x, 0)
 		var ankle = ground + pivot + (Vector2(0, -21) - pivot).rotated(roll)
 		ankle.x = lerpf(ankle.x, step_x, smoothstep(.0, .26, u))
-		return {"q": s, "sole": ground, "ankle": ankle, "tilt": roll, "plant": s <= stance + .000001}
+		if out == null:
+			out = {}
+		out.q = s
+		out.sole = ground
+		out.ankle = ankle
+		out.tilt = roll
+		out.plant = s <= stance + .000001
+		return out
 
 	func jog_pose():
 		var rate = clampf(move, 0., 1.)
@@ -389,15 +430,14 @@ class _Pose:
 			+ 13. * broken
 		)
 		hip = Vector2(arm_cycle * 1.7 + rate * 2.7 + recoil_x, body_y)
-		feet = []
-		joint_l = []
 		for j in 2:
-			var f = jog_foot(j == 0, phase, pitch, rate)
+			var f = jog_foot(j == 0, phase, pitch, rate, feet[j])
 			project_foot(f, j)
 			var pivot = hip + Vector2(-12 if j else 5, 9)
 			var knee = hinge(pivot, f.ankle, 69, 65, -1)
-			feet.append(f)
-			joint_l.append([pivot, knee, f.ankle])
+			joint_l[j][0] = pivot
+			joint_l[j][1] = knee
+			joint_l[j][2] = f.ankle
 		# Ribcage leads, the skull lags slightly and the face looks ahead.
 		var slant = (
 			.043 + .053 * waiting + .124 * brace + .262 * rate + .020 * rate * sin(2. * q - 1.8) - .019 * arm_cycle
@@ -429,7 +469,9 @@ class _Pose:
 				61 - 20*wind - 45*hit + bounce*5*rate)
 			elbow = hinge(axis, nearhand, 55, 57, 1)
 			bowarm = nearhand + Vector2(99, 0).rotated(spear_angle() - .32)
-		bones = [axis, elbow, nearhand]
+		bones[0] = axis
+		bones[1] = elbow
+		bones[2] = nearhand
 
 	func spear_angle() -> float:
 		return .12 + .28*hit + .17*wind + .084*swing_value() - .23*recoil - .44*broken
@@ -451,21 +493,20 @@ class _Pose:
 		)
 		if iron:
 			hip += Vector2(9 * brace - 9 * recoil, 13 * brace + 8 * landing + 6 * maxf(compression, 0.0))
-		feet = []
-		joint_l = []
 		for j in 2:
-			var f = foot_at(j == 0, phase, pitch, 17. if iron else 30.)
+			var f = foot_at(j == 0, phase, pitch, 17. if iron else 30., 1., feet[j])
 			project_foot(f, j)
 			if iron:
 				f.ankle.y -= 2
 			if move < .01 and f.plant:
 				f.tilt = 0.
 				f.ankle = f.sole - Vector2(0, 23 if iron else 21)
-			feet.append(f)
 			var pivot = hip + Vector2((-22 if j else 20) if iron else (-12 if j else 5), 9 if !iron else 1)
 			var lengths = Vector2(58, 57) if iron else Vector2(69, 65)
 			var knee = hinge(pivot, f.ankle, lengths.x, lengths.y, -1)
-			joint_l.append([pivot, knee, f.ankle])
+			joint_l[j][0] = pivot
+			joint_l[j][1] = knee
+			joint_l[j][2] = f.ankle
 		var slant = .043 + .039 * move - .046 * stride + .053 * waiting
 		angle = slant + .23 * hit - .15 * wind - .33 * recoil + .10 * pressure + .017 * rest
 		if iron:
@@ -486,10 +527,13 @@ class _Pose:
 		var elbow = axis + Vector2(0, 57).rotated(shoulder)
 		nearhand = elbow + Vector2(0, 56).rotated(shoulder - .43 + .10 * sin(q) * move - .45 * hit - .39 * wind)
 		bowarm = chest + Vector2(139 - 8 * move + 13 * wind - 12 * hit, -3 - 8 * wind + 3 * move - 11 * hit)
-		bones = [axis, elbow, nearhand]
+		bones[0] = axis
+		bones[1] = elbow
+		bones[2] = nearhand
 		if archer:
 			nearhand = chest + Vector2(59 - 65 * wind + 51 * hit, -12 - 11 * wind + move * 16)
-			bones = [axis, axis + Vector2(-43 - 28 * wind + 65 * hit, 28 - 35 * wind), nearhand]
+			bones[1] = axis + Vector2(-43 - 28 * wind + 65 * hit, 28 - 35 * wind)
+			bones[2] = nearhand
 		if iron:
 			nearhand = (
 				axis
@@ -500,7 +544,9 @@ class _Pose:
 				nearhand = chest + Vector2(-7 - 17*stride - 41*wind + 83*hit, 64 - 127*wind)
 			else:
 				nearhand += Vector2(10 + 43*brace, -30*brace)
-			bones = [axis, hinge(axis, nearhand, 74, 78, 1), nearhand]
+			bones[0] = axis
+			bones[1] = hinge(axis, nearhand, 74, 78, 1)
+			bones[2] = nearhand
 
 	func skeleton_leg(i):
 		var p = joint_l[i]
@@ -526,6 +572,13 @@ class _Pose:
 			var tumble := Vector2(-332*roll, -231 + 174*roll - 92*sin(PI*roll))
 			p = p.lerp(tumble.rotated(1.29*broken), roll)
 			ang -= roll * 3.6
+			if anchors != null:
+				var old: Transform2D = anchors.head
+				var next := world*Transform2D(ang,p)
+				var delta := next*old.affine_inverse()
+				anchors.head = next
+				anchors.brow = delta*anchors.brow
+				anchors.jaw = delta*anchors.jaw
 		if archer and enemy:
 			cut("foe_hood", Vector2(180, 834), p, ang, Vector2(-1.08, 1.08))
 		elif archer:
@@ -541,7 +594,7 @@ class _Pose:
 	func wings():
 		var f = sin(phase * TAU - .44)
 		var flap = (.35 * f - .18) * move - .2 * wind + .10 * hit
-		var base = chest + Vector2(-22, -15)
+		var base = chest + Vector2(-24, -14).rotated(angle)
 		for i in 2:
 			var sz = 1.50 if i == 0 else 1.96
 			cut(
@@ -591,7 +644,7 @@ class _Pose:
 			hand = (
 				e + Vector2(0, 50).rotated(upper - .85 - .61 * brace - .44 * move + .19 * sin(TAU * phase + .21) * move)
 			)
-		if winged:
+		if winged and anchors == null:
 			wings()
 		if archer or spear:
 			hand = bowarm
@@ -673,6 +726,13 @@ class _Pose:
 		cut("steel_cuff", Vector2(917, 646), mid, (bottom - mid).angle() - .68, Vector2(.87, .93), col)
 		cut("steel_glove", Vector2(1177, 686), bottom, 0., Vector2(1.17, 1.14), col)
 
+	const SPIDER_HIPS := [Vector2(-39,10), Vector2(-19,13), Vector2(23,22), Vector2(43,1),
+		Vector2(-40,14), Vector2(-28,23), Vector2(-6,23), Vector2(13,27)]
+	const SPIDER_TOES := [Vector2(-73,-16), Vector2(-45,-10), Vector2(49,-12), Vector2(78,-25),
+		Vector2(-63,-4), Vector2(-43,-1), Vector2(-12,-1), Vector2(20,-5)]
+	const HOUND_STANCE := [-105,-57,62,110]
+	const HOUND_ORDER := [0,2,1,3]
+
 	func arachnid():
 		var hard = sin(phase * TAU) * move
 		var b = Vector2(14 * hit - wind * 9 - 7 * recoil, -66 + absf(hard) * 3 + 14 * wind - 9 * hit + 6 * recoil)
@@ -680,19 +740,16 @@ class _Pose:
 		var tuck = Vector2(1. + .13*wind - .05*hit, 1. - .28*wind + .12*hit)
 		var face = b + (Vector2(31, 14)*tuck).rotated(tilt)
 		if anchors != null:
-			sockets(b + Vector2(-21, -4), b, tilt, face, tilt, Vector2(3, -4), Vector2(8, 16), b, face)
+			sockets(b + (Vector2(-33,-5)*tuck).rotated(tilt), b, tilt, face, tilt, Vector2(1,-1)*tuck, Vector2(7,15)*tuck, b, face)
 			anchors.back = world * Transform2D(tilt, b + (Vector2(-17,-32)*tuck).rotated(tilt))
 			layer("back")
 		for side in 2:
 			for i in 4:
 				var k = i + side * 4
-				var start = b + Vector2([-39, -19, 23, 43, -40, -28, -6, 13][k], [10, 13, 22, 1, 14, 23, 23, 27][k])
+				var start = b + SPIDER_HIPS[k]
 				var phase1 = fposmod(phase + i * .5 + side * .22 + .07 * i, 1.)
-				var anchor = [-73, -45, 49, 78, -63, -43, -12, 20][k]
-				var toe = foot_at(false, phase1, pitch, 12)
-				var end = Vector2(
-					anchor + toe.sole.x * move, [-16, -10, -12, -25, -4, -1, -1, -5][k] + toe.sole.y * move
-				)
+				var toe = foot_at(false, phase1, pitch, 12, 1., feet[0])
+				var end = SPIDER_TOES[k] + toe.sole * move
 				end += Vector2(travel_dir.x - 1., travel_dir.y) * toe.sole.x * move * cross_weight
 				var knee = (
 					start.lerp(end, .28) + Vector2(5 * signf(end.x - start.x), -17 + sin(phase1 * TAU) * 3 * move)
@@ -735,7 +792,7 @@ class _Pose:
 		var h = chest2 + Vector2(lead - wind * 5, -31 + sin(q) * 7 * move - 9 * recoil)
 		var look = lean * .6 + hit * .31 - .16 * wind
 		if anchors != null:
-			sockets(pelvis, chest2, lean, h, look, Vector2(43, -14), Vector2(65, 26), chest2, chest2)
+			sockets(pelvis, chest2, lean, h, look, Vector2(55, 4), Vector2(79, 34), chest2, chest2)
 			anchors.back = world * Transform2D(lean, center + Vector2(-15,-54).rotated(lean))
 			layer("back")
 		cut(
@@ -745,7 +802,7 @@ class _Pose:
 			lean + .20 * sin(q - .54) * move - .22,
 			Vector2(-1.28,1.02) if enemy else Vector2(1.04, 1.04)
 		)
-		for j in [0,2,1,3]:
+		for j in HOUND_ORDER:
 			if j == 1:
 				if enemy:
 					cut("foe_wolf_body", Vector2(858,203), center, lean, Vector2(-1.04,.93))
@@ -759,7 +816,7 @@ class _Pose:
 			var rt = (chest2 if front else pelvis) + Vector2(10 if near1 else -8, 4)
 			var arc = clampf((f - .31) / .69, 0., 1.)
 			var x = (
-				([-105, -57, 62, 110][j]) * (1 - move)
+				HOUND_STANCE[j] * (1 - move)
 				+ (
 					(
 						(-91 if !front else 79)
@@ -828,14 +885,18 @@ class _Pose:
 			- .64 * broken
 		)
 		for k in 2:
-			var f = foot_at(k == 0, phase, pitch, 31.)
+			var f = foot_at(k == 0, phase, pitch, 31., 1., feet[k])
 			var dx = -69 if k == 0 else 68
 			var toe = Vector2(dx - f.sole.x * move, f.sole.y * move + (-7 if k == 0 else 0))
 			var start = hip + Vector2(-52 if k == 0 else 59, 20)
 			var ankle = toe + Vector2(0, -32)
 			var knee = hinge(start, ankle, 87., 87., 1)
-			feet.append({"sole": toe, "plant": f.plant || move < .05, "tilt": f.tilt * .51 * move})
-			joint_l.append([start, knee, ankle])
+			f.sole = toe
+			f.plant = f.plant or move < .05
+			f.tilt *= .51 * move
+			joint_l[k][0] = start
+			joint_l[k][1] = knee
+			joint_l[k][2] = ankle
 
 	func link(points, b, e, p, q, tint = Color.WHITE, width = 1.):
 		var h = e - b

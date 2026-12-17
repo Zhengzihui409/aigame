@@ -4,6 +4,7 @@ extends SceneTree
 const T = preload("res://army/view/army_theme.gd")
 const R = preload("res://army/view/army_wc_rig.gd")
 const Actors = preload("res://army/view/army_actors.gd")
+const Effects = preload("res://army/view/army_fx.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Buildings = preload("res://army/data/buildings.gd")
@@ -58,6 +59,9 @@ func _texture(key: String, size: Vector2i, transparent: bool) -> Image:
 		check(Vector2i(tex.get_size()) == size, key + " imported size")
 	if transparent:
 		check(img.get_format() == Image.FORMAT_RGBA8, key + " RGBA")
+		if Actors.GraftInk.PAPER.has(key):
+			var pigment := img.get_pixelv(Vector2i(Actors.GraftInk.PAPER[key]))
+			check(pigment.a8==255 and minf(pigment.r,minf(pigment.g,pigment.b))>.95,key+" pale suture texel")
 		var adjacent := 0
 		var bled := 0
 		for y in range(0, img.get_height()-1, 3):
@@ -125,7 +129,60 @@ func _structures(img: Image) -> void:
 		check(rim > 0 and navy == 0,ids[i]+" clean navy matte")
 
 
+func _refinement_atlases() -> void:
+	var ids := {
+		"graft_parts_wc":["thorn_shell","giant_heart","venom_sac","iron_plate","keen_eye","soul_siphon"],
+		"landmarks_wc":["king","wolf","silk","iron","tomb"],
+	}
+	for key in ids:
+		var img := _texture(key,Vector2i(1536,1024),true)
+		_ink(img,key)
+		check(T.CELLS[key].keys() == ids[key],key+" cell count and order")
+		for i in 6:
+			var tile := Rect2i(i%3*512,floori(i/3.)*512,512,512)
+			var used := img.get_region(tile).get_used_rect()
+			if i >= ids[key].size():
+				check(not used.has_area(),"empty landmark slot")
+				continue
+			var id: String = ids[key][i]
+			var box := Rect2i(T.CELLS[key][id][0])
+			check(Rect2i(used.position+tile.position,used.size) == box and tile.encloses(box.grow(9)),
+				id+" tight cell inset")
+			_region(img,box,key+"/"+id,9)
+			if key == "graft_parts_wc":
+				check(Rect2i(T.graft_region(id)) == box,id+" distinct from inventory")
+			var missing := 0
+			for x in range(box.position.x,box.end.x):
+				for y in range(box.position.y,box.end.y):
+					if img.get_pixel(x,y).a8:
+						var edge := img.get_pixel(x,y-6)
+						missing += int(edge.a8 != 0 or edge.r8+edge.g8+edge.b8 == 0)
+						break
+			check(missing == 0,id+" vertical six-texel extrusion")
+
+
+func _decks() -> void:
+	for id in T.DESTINATIONS.keys()+["victory_departure"]:
+		var route: String = T.DESTINATIONS.get(id,id)
+		for wide in [false,true]:
+			var deck := T.caravan_deck(id,wide)
+			check(deck == T.caravan_deck(route,wide),id+" route key")
+			if id != "victory_departure":
+				check(deck == T.caravan_deck("migrate_"+route,wide),id+" illustration key")
+			var scene: Texture2D = T.scene_texture(id,wide)
+			check(scene.resource_path.ends_with(route+("_wide" if wide else "")+".webp"),id+" selected width")
+			var c0: Vector2 = deck.center
+			var span: Vector2 = deck.span
+			var lamp: Vector2 = deck.lantern
+			var frame := Rect2(0,0,1,1)
+			check(frame.has_point(lamp) and lamp.x < c0.x and deck.dir == 1. and deck.scale > .0
+				and span.x > .10 and span.y > .0 and frame.has_point(c0-span*.5)
+				and frame.has_point(c0+span*.5),id+" normalized terrace")
+
+
 func _art() -> void:
+	_refinement_atlases()
+	_decks()
 	var sizes := {"units_ally": 1536, "units_foe": 1536, "units_boss": 1536, "buildings_wc": 1536,
 		"camps_residents_wc": 1024, "structures_wc": 1024, "organs_wc": 1024,
 		"relics_wc": 768, "wings_wc": 1024}
@@ -193,7 +250,10 @@ func _art() -> void:
 		prior.append(cut[0])
 	var plates := {}
 	for key in T.SCENES:
-		var scene := _texture(key, Vector2i(1800, 772) if key == "hub_20x9" else Vector2i(1600, 900), false)
+		var size := Vector2i(1800, 772) if key == "hub_20x9" else Vector2i(1600, 900)
+		if key.begins_with("victory_departure"):
+			size = Vector2i(1600 if key.ends_with("_wide") else 1280,720)
+		var scene := _texture(key,size,false)
 		if key in ["citadel_courtyard","battle_valley"]:
 			plates[key] = scene
 	var seam := 0.0
@@ -208,13 +268,14 @@ func _art() -> void:
 		_texture("lord_"+key, Vector2i(640, 360), false)
 	for key in T.BOSSES.values():
 		_texture("boss_"+key, Vector2i(640, 360), false)
-	check(DirAccess.get_files_at(T.DIR).size() == 74, "37 textures with 37 import records")
+	check(DirAccess.get_files_at(T.DIR).size() == 82, "41 textures with 41 import records")
 
 
 func _ink(img: Image, key: String) -> void:
 	var config := ConfigFile.new()
 	check(config.load(T.DIR+key+".png.import") == OK and
 		config.get_value("params","mipmaps/generate",false),key+" mipmap import")
+	var refinement := key in ["landmarks_wc","graft_parts_wc"]
 	var halo := 0
 	var missing := 0
 	for y in range(7,img.get_height()-7):
@@ -223,8 +284,12 @@ func _ink(img: Image, key: String) -> void:
 			var color := img.get_pixel(x,y)
 			if color.a8:
 				last = x
-				if absi(color.r8-11)<6 and absi(color.g8-23)<6 and absi(color.b8-35)<6:
-					if img.get_pixel(x-1,y).a8 == 0 or img.get_pixel(x+1,y).a8 == 0:
+				var paper := absi(color.r8-11)<6 and absi(color.g8-23)<6 and absi(color.b8-35)<6
+				if refinement:
+					paper = paper or (absi(color.r8-16)<=6 and absi(color.g8-29)<=6 and absi(color.b8-42)<=6)
+				if paper:
+					if img.get_pixel(x-1,y).a8 == 0 or img.get_pixel(x+1,y).a8 == 0 or (
+							refinement and (img.get_pixel(x,y-1).a8 == 0 or img.get_pixel(x,y+1).a8 == 0)):
 						halo += 1
 			elif x-last <= 6 and color.r8+color.g8+color.b8 == 0:
 				missing += 1
@@ -310,7 +375,131 @@ func _record_layer(_canvas: CanvasItem, layer: String, anchors: Dictionary) -> v
 	check(anchors.chest is Transform2D and anchors.near_arm is Transform2D,layer+" transforms")
 
 
+# Measure the actual transformed plate corners even under the dummy driver.
+class FrameProbe extends R._Pose:
+	var box := Rect2()
+
+	func cut(id: String, src: Vector2, dst: Vector2, ang := 0.0, sz := Vector2.ONE, _col := Color.WHITE):
+		var rect: Rect2 = CUTS[id][1]
+		rect.position -= src
+		var bounds := world*Transform2D(ang,sz,0,dst)*rect
+		box = box.merge(bounds) if box.has_area() else bounds
+
+
+func _portrait_frames() -> void:
+	var probe := FrameProbe.new()
+	for kind in Units.PLAYABLE:
+		for id in Actors.PARTS+["full"]:
+			var organs: Array = Actors.PARTS if id == "full" else [id]
+			var mounts := Actors._mounts(kind,organs)
+			if mounts.is_empty():
+				continue
+			var part := T.unit_region(kind)
+			var pose := {"pos":Vector2.ZERO,"height":1.,"enemy":false,"organs":organs,"mounts":mounts,
+				"time":.0,"walk_phase":.0,"move_weight":.0,"attack_hit":.0,"attack_wind":.0,"hurt":.0,
+				"graft_bounds":Rect2(0,-.5,0,0)}
+			Actors._body_wc(c,kind,pose,part)
+			var frame := Actors._frame(kind,mounts,part)
+			check(frame.encloses(pose.graft_bounds),kind+" "+id+" fits card "+str(pose.graft_bounds)+" in "+str(frame))
+		if not R.has_rig(kind):
+			continue
+		for organs in [[],["bat_wing"]]:
+			probe.box = Rect2()
+			probe.render(c,kind,{"pos":Vector2.ZERO,"height":1.,"organs":organs})
+			var frame := Actors._frame(kind,Actors._mounts(kind,organs),T.unit_region(kind))
+			check(frame.encloses(probe.box),kind+" fits card "+str(probe.box)+" in "+str(frame))
+			c.draw_set_transform(Vector2.ZERO)
+
+
+func _transplant_pose(kind: String, organs: Array) -> Dictionary:
+	var pose := {"pos":Vector2(250,250),"height":153.,"organs":organs,"time":1.3,
+		"enemy":false,"move_weight":.71,"walk_phase":.21,"attack_hit":.0,
+		"attack_wind":.8,"hurt":.13,"mounts":Actors._mounts(kind,organs)}
+	Actors._body_wc(c,kind,pose,T.unit_region(kind))
+	return pose
+
+
+func _nested_draw(canvas: CanvasItem, layer: String, sockets: Dictionary) -> void:
+	if layer == "back":
+		var before: Transform2D = sockets.chest
+		Actors.draw_portrait(canvas,"skeleton",["giant_heart"],Rect2(0,0,72,72))
+		Actors.draw_portrait(canvas,"archer",["iron_plate"],Rect2(0,0,72,72))
+		check(before == sockets.chest,"nested pose preserves outer transform")
+
+
+func _grafts() -> void:
+	_portrait_frames()
+	var box := Rect2(0,0,128,128)
+	for kind in Units.PLAYABLE:
+		var organs := Actors.PARTS.duplicate()
+		for id in Actors.PARTS:
+			if id == Units.DEFS[kind].native:
+				continue
+			var single := _transplant_pose(kind,[id])
+			check(single.graft_points.has(id) and single.graft_points[id].is_finite(),kind+" socket "+id)
+			Actors.draw_portrait(c,kind,[id],box)
+			Actors.draw_live_preview(c,kind,[id],box,1.,.8,[id],1.)
+		var combo := _transplant_pose(kind,organs)
+		organs.reverse()
+		var reverse := _transplant_pose(kind,organs)
+		check(combo.graft_points == reverse.graft_points and combo.mounts == reverse.mounts
+			and combo.mounts.size() == 12,kind+" canonical order")
+		check(not combo.has("draw_layer") and not combo.has("anchors"),kind+" released layer callback")
+		var plain := _transplant_pose(kind,[Units.DEFS[kind].native])
+		check(not plain.has("anchors") and not plain.has("graft_points"),kind+" no extra sockets")
+	var duo := _transplant_pose("skeleton",["web_silk","thorn_shell"])
+	check(duo.graft_points.thorn_shell.y+20 < duo.graft_points.web_silk.y,"upper shoulder and lumbar sac")
+	var solo := _transplant_pose("skeleton",["web_silk"])
+	check(duo.graft_points.web_silk == solo.graft_points.web_silk and not solo.graft_points.has("thorn_shell"),
+		"removing the shoulder leaves the spinneret in place")
+	for kind in ["skeleton","archer"]:
+		var outer := {"pos":Vector2.ZERO,"height":70.,"enemy":false,"draw_layer":_nested_draw,"anchors":{}}
+		Actors._body_wc(c,kind,outer,T.unit_region(kind))
+	check(Actors._shared_batch.canvas == null and R._shared_pose.canvas == null,"render slots released")
+	for i in 3:
+		T.thin_plate(c,box)
+		T.parchment_card(c,box,true)
+		var n := T._style_cache.size()
+		T.parchment_card(c,box,true)
+		T.thin_plate(c,box)
+		check(T._style_cache.size() == n,"cached parchment and plate")
+	_graft_events()
+
+
+func _graft_events() -> void:
+	var fx := Effects.new()
+	var actors := Actors.new()
+	var u := {"uid":1,"kind":"skeleton","target":2,"height":88.,"enemy":false,"organs":Actors.PARTS,
+		"feet":Vector2(100,160),"x":100.,"y":160.,"root_until":0,"ready_tick":10,"is_boss":false,
+		"is_summoned_minion":false,"slow_until":0,"poison_until":0,"stable_ticks_left":10}
+	Actors.prepare(u,[])
+	var target := {"uid":2,"x":250.,"y":160.}
+	fx.remember([u,target])
+	var state := {"distance":.0,"weight":.0,"dir":Vector2.RIGHT}
+	var triggers := {"web_root":["web_silk",.42],"thorn_reflect":["thorn_shell",.38],
+		"plate_block":["iron_plate",.36],"poison_apply":["venom_sac",.42],
+		"siphon_heal":["soul_siphon",.48],"leech_heal":["leech_fang",.42],"frost_apply":["frost_touch",.38]}
+	for event in triggers:
+		fx.consume([{"type":"hit","uid":1,"tick":3,"target":2},{"type":event,"uid":1,"tick":3,"target":2}])
+		var pose := Actors.pose_for(u,3,state,fx)
+		var organ: String = triggers[event][0]
+		check(pose.graft_organ == organ and is_equal_approx(pose.graft_pulse,1.),event+" triggered")
+		u.pose = pose
+		actors.render_army(c,[u],3,fx)
+		check(fx.last_seen[1].graft_points.has("jaw"),event+" measured jaw")
+		if event == "poison_apply":
+			check(fx.pool.any(func(f): return f.get("type") == "poison_apply" and f.source == 1),
+				"poison gland source")
+		check(fx._socket(1,organ,Vector2.INF) == pose.graft_points[organ],event+" canvas point")
+		fx.draw(c,func(p): return p,Rect2(0,0,640,480))
+		fx.advance(triggers[event][1]-.001)
+		check(fx.graft_pulse.has(1),event+" retained")
+		fx.advance(.002)
+		check(fx.graft_pulse.is_empty(),event+" expired")
+
+
 func _smoke_poses() -> void:
+	_grafts()
 	for kind in Units.PLAYABLE + Units.ENEMIES + ["bone_thrall"]:
 		for enemy in [false,true]:
 			if enemy and kind not in Units.ENEMIES:

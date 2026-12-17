@@ -213,6 +213,75 @@ static func _valley_air(c: Node2D, r: Rect2, top: Color, base: Color, tex: Textu
 		start = end
 
 
+# Source plate coordinates. The near bank starts at y=390, with the
+# bridge centred at x=832. Leave both lanes and the crescent unobstructed.
+static func _ridge(c: Node2D, scene: Rect2, theme: String, time: float) -> void:
+	c.draw_set_transform(scene.position,0,Vector2.ONE*scene.size.x/1600)
+	var dark := Color("10192682")
+	match theme:
+		"wolf_valley":
+			for peak in [Vector2(1235,151),Vector2(1364,112)]:
+				var points := PackedVector2Array([Vector2(-179,160),Vector2(-66,85),Vector2(-53,54),
+					Vector2(-36,62),Vector2(-18,12),Vector2.ZERO,Vector2(5,36),Vector2(33,61),
+					Vector2(53,19),Vector2(64,74),Vector2(113,111),Vector2(196,160)])
+				for i in points.size():
+					points[i] += peak
+				Ink.fill(c,points,Color("1524386d"))
+				Ink.polyline(c,points.slice(1,10),Color("8ba6b747"),2,true)
+			for i in 6:
+				var t := fposmod(time*0.21+i*0.37,1)
+				var p := Vector2(987+410*t,220+i*17+4*sin(time+i))
+				Ink.polyline(c,[p,p+Vector2(81,-14),p+Vector2(114,-15)],
+					Color("bbdcea",0.24*sin(PI*t)),1.4,true)
+		"silk_forest":
+			Ink.polyline(c,[Vector2(1660,5),Vector2(1565,119),Vector2(1434,160),Vector2(1350,151)],
+				Color("111e27b0"),19,true)
+			for i in 4:
+				var knot := Vector2(1539-i*51,126+mini(i,2)*15)
+				Ink.polyline(c,[knot,knot+Vector2(-55,-27),knot+Vector2(-124,-17)],dark,6,true)
+				Ink.line(c,knot+Vector2(-43,-19),knot+Vector2(-73,-62),dark,4,true)
+				var silk := Color("b3d5c344")
+				var drop := Vector2(3*sin(time*0.7+i),66+i*13)
+				Ink.line(c,knot,knot+drop,silk,1,true)
+				for j in range(1,4):
+					var span := drop*j/4
+					Ink.polyline(c,[knot+span,knot+span+Vector2(-29,14),knot+span+Vector2(-51,5)],silk,1,true)
+			for i in 11:
+				var t := fposmod(time*0.08+0.27*i,1)
+				Ink.circle(c,Vector2(1080+i*39+sin(time+i)*12,343-141*t),1.8,
+					Color("a9e7c4",0.54*sin(PI*t)),true,-1,true)
+		"iron_fortress":
+			for i in 5:
+				var top := Vector2(1112+73*i,216+sin(i*5)*43)
+				Ink.line(c,top,Vector2(top.x,304),dark,19,true)
+				Ink.line(c,top-Vector2(14,0),top+Vector2(14,0),dark,8,true)
+				Ink.line(c,top-Vector2(7,0),top+Vector2(7,0),Color("e1946469"),3,true)
+				Ink.line(c,top+Vector2(0,29),Vector2(top.x+43,293),dark,5,true)
+			for i in 3:
+				var heat := Color("fc8b40",0.31+0.04*sin(time*4+i))
+				_valley_air(c,Rect2(992+127*i,158,271,186),heat,heat,GLOW)
+		"bone_tomb":
+			for i in 9:
+				var foot := Vector2(971+i*57,374-13*cos(i*1.7))
+				var head := foot+Vector2(11*sin(i*7),-31-15*sin(i*2.6))
+				var across := foot.direction_to(head).orthogonal()*12
+				Ink.line(c,foot,head,dark,15,true)
+				Ink.line(c,head-across,head+across,dark,6,true)
+				Ink.line(c,head,head+Vector2(0,-9),dark,7,true)
+				Ink.line(c,head-across,head,Color("71948786"),3,true)
+			var mist := Color("c7bde064")
+			_valley_air(c,Rect2(908+38*sin(time*0.35),314,578,82),mist,mist,GLOW)
+		"blood_moon":
+			for i in 5:
+				var q := Vector2(1168+i*69,196+sin(i*2.5)*39)
+				var base := Vector2(q.x,321)
+				Ink.fill(c,[base-Vector2(16,0),q+Vector2(-12,2),q+Vector2(-5,15),
+					q+Vector2(12,-7),base+Vector2(16,0)],dark)
+				Ink.line(c,q+Vector2(-14,24),q+Vector2(14,24),dark,8,true)
+				Ink.line(c,q+Vector2(-7,31),base+Vector2(-10,0),Color("b8928c52"),3,true)
+	c.draw_set_transform(Vector2.ZERO)
+
+
 static func atmosphere(c: Node2D, visible: Rect2, width: float, theme: String, time: float,
 		pressure: float) -> void:
 	theme = THEMES.get(theme,theme)
@@ -232,6 +301,8 @@ static func atmosphere(c: Node2D, visible: Rect2, width: float, theme: String, t
 		return
 	var dark := tint.lerp(Color("180f2090"),pressure)
 	_valley_air(c,Rect2(0,sky,visible.end.x,ground-sky),dark,Color(tint,0.035))
+	if visible.end.x > width*0.53 and theme in AIR and theme != "fog_crossing":
+		_ridge(c,scene,theme,time)
 	var moon := moon_layout(visible,width)
 	var center: Vector2 = moon.center
 	if moon.lifted and visible.grow(width*0.042).has_point(center):
@@ -239,7 +310,8 @@ static func atmosphere(c: Node2D, visible: Rect2, width: float, theme: String, t
 	var lunar := 0.24*pressure+(0.65 if theme == "blood_moon" else 0.0)
 	if lunar > 0.01:
 		var size := Vector2(0.31,0.29)*width
-		c.draw_texture_rect(GLOW,Rect2(center-size*0.5,size),false,Color("e84944",lunar))
+		var corona := Color("be193c" if theme == "blood_moon" else "e84944",lunar)
+		_valley_air(c,Rect2(center-size*0.5,size),corona,corona,GLOW)
 	# Anchor the wind to the valley, not to the viewport or the courtyard.
 	for i in MIST_COUNT:
 		var p := Vector2(width*(0.05+float(i)/(MIST_COUNT-1))+sin(time*0.24+i*6)*45,

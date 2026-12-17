@@ -432,9 +432,14 @@ func exercise() -> void:
 	await click("fill/0")
 	await click("fill_card/s1")
 	await click("fuse")
-	check(u.reveal_left>0 and u.regions.size()==1 and "skip_reveal" in u.regions,"exclusive first discovery")
-	await shot("v11-reveal")
-	await skip_reveal()
+	check(u.reveal_left==0 and u.workshop.stitch_left>0 and u.workshop.stitch_recorded and
+		u.workshop.stitch_organs==["web_silk"] and "remove/web_silk" in u.regions and
+		"skip_reveal" not in u.regions and u.prep.cards.size()==1,"first discovery stays at the workbench")
+	var created := u.run.snapshot()
+	u._process(.34)
+	await shot("v113-stitch")
+	check(created==u.run.snapshot() and u.profile.d.creations["skeleton|web_silk"].created_count==1,
+		"stitches never commit a second product")
 	check(u.prep.barracks[1].card_id == "" and u.prep.barracks[0].card_id == "c3", "web skeleton in place")
 	check(u.profile.d.creations.has("skeleton|web_silk"),"fusion recorded immediately")
 	await click("remove/web_silk")
@@ -449,7 +454,10 @@ func exercise() -> void:
 	check(u.workshop.base=="c3" and u.workshop.mat=="m4" and before_remake==u.run.snapshot(),"remake previews existing stock only")
 	await shot("v11-remake")
 	await click("fuse")
-	check(u.reveal_left==0 and u.prep.materials.is_empty() and u.prep.cards.size() == 1, "reuse graft")
+	check(u.reveal_left==0 and u.workshop.stitch_left>0 and not u.workshop.stitch_recorded and
+		u.prep.materials.is_empty() and u.prep.cards.size()==1,"repeat graft with immediate feedback")
+	u._process(.86)
+	check(u.workshop.stitch_left==0 and not u._film(),"stitch settles without dismissal")
 	# A donor with both a duplicate and an inheritable organ.
 	u.prep.cards.p6 = Units.card("p6","spider")
 	u.prep.cards.p6.grafts.giant_heart = "fixture"
@@ -467,7 +475,8 @@ func exercise() -> void:
 	check(u.prep.cards.has("p6"),"cancel discarding conflict")
 	await click("fuse")
 	await click("discard")
-	await skip_reveal()
+	check(u.reveal_left==0 and u.workshop.stitch_left>0 and u.workshop.stitch_organs==["giant_heart"],
+		"discard lights only the inherited organ")
 	check(u.prep.cards.c7.grafts.size()==2 and u.prep.barracks[1].card_id=="","explicit discard")
 	await page("city")
 	u.prep.gold = 120
@@ -611,7 +620,7 @@ func archer_journey() -> void:
 	await click("starter/archer_vanguard",true)
 	await shot("v07-hall-unlock")
 	u.free()
-	await mount()
+	await mount(true)
 	check(u.profile.d.selected_starter=="archer_vanguard","starter selection persisted")
 	await click("depart")
 	await click("embark")
@@ -882,13 +891,31 @@ func campaign() -> void:
 		additions.append("c%d"%u.prep.next_id)
 		await click("claim")
 		check(r.picked==pick and not u.regions.has("claim"),"single draft")
-		for item in r.remains.duplicate():
+		var pending: Array = r.remains.duplicate()
+		var initial_gold: int = u.prep.gold
+		if wave==4:
+			var first: String = pending[0].id
+			var second: String = pending[1].id
+			var before_focus := u.run.snapshot()
+			check(u.reward.active_remain==first and "remain/"+first+"/abandon" in u.regions and
+				"remain/"+second+"/abandon" not in u.regions and u.regions["focus_remain/"+second].size.y==74,
+				"one expanded remain, one strip")
+			await click("focus_remain/"+second,true)
+			check(u.reward.active_remain==second and "remain/"+second+"/abandon" in u.regions and
+				"remain/"+first+"/abandon" not in u.regions and before_focus==u.run.snapshot(),"focus without resolving")
+			await shot("v113-remains-switched")
+			pending.reverse()
+		for item in pending:
 			var action := "extract" if wave==1 else "abandon"
 			if wave==1:
 				additions.append("m%d"%u.prep.next_id)
 			check(not u.regions.has("remain/"+item.id+"/store"),"no morgue")
 			await click("remain/"+item.id+"/"+action)
 			await click("accept")
+			if wave==4:
+				check(u.prep.gold==initial_gold+C.ABANDON*r.receipts.size() and
+					u.reward.active_remain==("" if not r.remains else r.remains.front().id),
+					"advance after resolution, one compensation per receipt")
 		await click("next")
 	await shot("recap-win")
 	await click("home")
@@ -919,8 +946,7 @@ func campaign() -> void:
 	await click("recap")
 	await shot("v06-recap-seeds")
 	await click("rank/organ_amounts")
-	await click("wave/4")
-	await click("close")
+	await _recap_rows(5)
 	await click("again")
 	await click("embark")
 	check(u.run.d.run_seed!=1214,"again randomizes")
@@ -930,7 +956,8 @@ func campaign() -> void:
 func check_wave(wave: int) -> bool:
 	print("UI W",wave," ",u.phase," tick=",u.view.tick," result=",u.view.result)
 	var ok: bool = u.phase==(Campaign.REWARD if wave<5 else Campaign.CAMPAIGN_WIN)
-	check(ok and (u.recycle_time>0 or u.finale_left>0) and Store.load_run(slot).snapshot.phase==u.phase,"settled and saved")
+	check(ok and Store.load_run(slot).snapshot.phase==u.phase,"settled and saved")
+	check(u.finale_left>0 if wave==5 else (not u._film() and "next" in u.regions),"ordinary reward is immediate")
 	return ok
 
 
@@ -967,8 +994,12 @@ func loss() -> void:
 	check(u.phase==Campaign.CAMPAIGN_LOSS and not u.recycle_time,"lost without recycling")
 	u._process(.9)
 	await shot("v11-final-loss")
+	check((u as WorkshopProbe).labels.has_all(["城门失守","城门  0 / %d"%C.GATE_HP]),"gate collapse caption")
+	check(u.prep.gate_hp==0 and Main.RewardUI._gate_fallen(u.run.d.history.back(),u.prep.gate_hp),
+		"fallen gate uses the collapsing battlefield gatehouse")
 	await end_animation()
 	await shot("recap-loss")
+	check("wave/0" in u.regions and "waves_ledger" not in u.regions,"loss shows breach rows")
 	var previous: int = u.run.d.run_seed
 	await click("retry")
 	check(u.run.d.run_seed==previous and u.phase==Main.PREP,"retry same seed")
@@ -1300,7 +1331,8 @@ func _map_step(id: String, step: int) -> void:
 	if step==1:
 		u._process(0.60)
 		await shot("v08-migration")
-		await click("skip_migration",true)
+		await _skip_at(Vector2(screen*.5,644))
+		check(u.prep.gate_hp==gate and u.run.d.last_migration==arrived.last_migration,"no second repair on skip")
 	elif step==2:
 		u.free()
 		await mount()
@@ -1403,9 +1435,8 @@ func chapter() -> void:
 	check(report.stages_cleared=="4/4" and report.route==expected and report.waves.size()==8,"whole route")
 	check(u.profile.d.runs.size()==1 and u.profile.d.runs[0].route==expected,"single chapter record")
 	await shot("v08-recap-route")
-	for i in 8:
-		await click("wave/%d"%i)
-		await click("close")
+	check("wave/0" in u.regions and "waves_ledger" not in u.regions,"damaged win keeps wave table")
+	await _recap_rows(8)
 	await click("home")
 	await click("monument")
 	await shot("v08-monument-route")
@@ -1832,6 +1863,60 @@ func _v10_choices() -> void:
 			check(u.phase==Main.BATTLE and u.view.wave.enemy_option=="standard","default deployment")
 
 
+func _compare_shells() -> void:
+	var real: Dictionary = u.run.d.city
+	var deck := Main.MapUI.deck_for("migrate_wolf",screen>1440,screen)
+	var starter := City.initial_state()
+	var full := starter.duplicate(true)
+	full.gold = 1000
+	full.blueprints.append("furnace")
+	for plot in 3:
+		check(City.confirm_build(full,plot,["barrack","mine","furnace"][plot]).ok,"build shell fixture")
+	var low := Main.MapUI.shell_slots(full,deck,screen,.5)
+	for id in ["plot_1","plot_2"]:
+		for grade in 2:
+			check(City.confirm_upgrade(full,id).ok,"upgrade travelling structure")
+	var bare := Main.MapUI.shell_slots(starter,deck,screen,.5)
+	var built := Main.MapUI.shell_slots(full,deck,screen,.5)
+	check(bare.size()==4 and built.size()==7 and built.filter(func(item): return item.kind=="barrack").size()==3,
+		"empty plots remain empty on the same route")
+	check(Main.MapUI.manifest(starter)!=Main.MapUI.manifest(full),"different cities have different manifests")
+	for i in built.size():
+		var item: Dictionary = built[i]
+		if i>0:
+			check(item.rect.end.y>=built[i-1].rect.end.y,"shell depth order")
+		if item.kind in ["mine","furnace"]:
+			check(item.level==3 and item.rect.size.y>low[i].rect.size.y and
+				is_equal_approx(item.rect.end.y,low[i].rect.end.y),"growth on the same plot "+item.kind)
+		check(item.rect.position.y>50 and item.rect.end.y<550,"building on shell, outside HUD")
+	check(built!=Main.MapUI.shell_slots(full,deck,screen,.125),"step moves the occupied deck")
+	for scene in Main.MapUI.ArmyTheme.CARAVAN_DECK:
+		var wide := screen>1440
+		var source := Main.MapUI.ArmyTheme.caravan_deck(scene,wide)
+		var texture := Main.MapUI.ArmyTheme.scene_texture(scene,wide).get_size()
+		for w in [screen,1500 if wide else 1400]:
+			var size := Vector2(w,720)
+			var zoom := maxf(size.x/texture.x,size.y/texture.y)
+			var origin := (size-texture*zoom)*.5
+			var projected := Main.MapUI.deck_for(scene,wide,w)
+			for key in ["center","lantern"]:
+				var pixel: Vector2 = projected[key]*size
+				check(pixel.is_equal_approx(origin+source[key]*texture*zoom),"cover "+scene+" "+key)
+			var span: Vector2 = projected.span*size
+			check(span.is_equal_approx(source.span*texture*zoom),"covered span "+scene)
+			for item in Main.MapUI.shell_slots(full,projected,w,.125):
+				var foot := Vector2(item.rect.get_center().x,item.rect.end.y)
+				var delta: Vector2 = (foot-projected.center*size)/span
+				check(absf(delta.x)<=.4 and absf(delta.y)<1.5,"terrace "+scene+" "+item.id)
+	for city in [starter,full]:
+		u.run.d.city = city
+		u.refresh()
+		await shot("v113-shell-starter" if city==starter else "v113-shell-full")
+	u.run.d.city = real
+	u.refresh()
+	await frame()
+
+
 func _v10_branch(id: String) -> void:
 	var original := u.run.snapshot()
 	for option in u.run.available_next_nodes():
@@ -1844,6 +1929,13 @@ func _v10_branch(id: String) -> void:
 			check(u.route._goal(p.waves[1])==target and p.node.stage_trophy_gold==10,target)
 		elif option.begins_with("n1"):
 			check(p.node.blueprint_reward=="furnace" and p.node.stage_trophy_gold==8,"blueprint preview")
+		var last_y := 570.0
+		for i in p.waves.size():
+			var key := "%d   %s"%[i+1,u.route._goal(p.waves[i])]
+			var bounds: Rect2 = (u as WorkshopProbe).labels.get(key,Rect2())
+			check(bounds.has_area() and bounds.position.y>last_y and bounds.end.y<708 and
+				bounds.end.x<screen*.5-194,"route goal clears adjacent waves and portraits "+key)
+			last_y = bounds.end.y
 		check(original==u.run.snapshot(),"map preview unchanged")
 	await click("node/"+id)
 	if id!="n3":
@@ -1857,7 +1949,14 @@ func _v10_branch(id: String) -> void:
 		check(entry.kind==b.kind and entry.level==b.level,"same grade "+entry.id)
 	u._process(.48)
 	await shot("v11-migration-"+id)
+	var arrived := u.run.snapshot()
+	if id=="n1a":
+		await _compare_shells()
+	if id=="n3":
+		check(Main.ArmyTheme.DESTINATIONS[id]=="king","arrival faces the tomb")
 	await click("skip_migration")
+	check(arrived==u.run.snapshot() and Main.MapUI.manifest(Store.load_run(slot).snapshot.city)==manifest,
+		"travel retains the saved city and commits once")
 	check(u.run.d.current_node==id and u.phase==Main.PREP,"arrived "+id)
 
 
@@ -2070,9 +2169,23 @@ func _v10_fight(n: int,blood: bool) -> void:
 		u.refresh()
 		check(u.run.commit_battle_result(),"settle fast-forward")
 		u.transition()
+	if n==10:
+		check(u.finale_left>0 and u.recycle_time==0,"only departure at victory")
+	elif n in [5,8]:
+		check(u.recycle_time>0 and u.first_boss==wave.boss_kind,"reliable first defeat of each stage boss")
+	else:
+		check(not u._film(),"ordinary victories bypass the recycle film")
 	if u.recycle_time>0 or u.finale_left>0:
 		if n==10:
 			await shot("v11-final-victory")
+			var caption := "雾谷既平，孤城再迁" if blood else "无冕骨王伏诛 · 雾谷既平，孤城再迁"
+			check(u.phase==Campaign.CAMPAIGN_WIN and u.finale_left>0 and u.recycle_time==0 and
+				u.first_boss==("" if blood else "boss_monarch") and caption in (u as WorkshopProbe).labels,
+				"monarch first win and departure share a single film")
+			var wide := screen>1440
+			var available := Main.ArmyTheme.scene_texture("victory_departure",wide)!=null
+			check(Main.MapUI.departure_scene(wide)==("victory_departure" if available else "migrate_king"),
+				"dedicated departure painting when available")
 		elif n==5 and not blood:
 			check(u.first_boss==wave.boss_kind,"first boss highlight")
 			await shot("v11-first-boss")
@@ -2138,9 +2251,8 @@ func _v10_route(blood: bool) -> void:
 	check(u.phase==Campaign.CAMPAIGN_WIN and u.run.d.report.route==path and u.run.d.report.waves.size()==10,"ten waves")
 	check(u.profile.d.runs[0].difficulty==diff and u.profile.d.runs[0].bosses_defeated.size()==3,"three bosses")
 	await shot("v10-recap-bloodmoon" if blood else "v10-recap-unlocked")
-	for i in 10:
-		await click("wave/%d"%i)
-		await click("close")
+	await _recap_rows(10)
+	await _compare_recaps()
 	if not blood:
 		check("blood_moon" in u.run.d.meta_log.profile_receipt.new_difficulties,"first victory unlock")
 		await click("findings")
@@ -2155,8 +2267,51 @@ func _v10_route(blood: bool) -> void:
 		await click("close")
 
 
+func _recap_rows(count: int) -> void:
+	var ledger := "waves_ledger" in u.regions
+	if ledger:
+		await click("waves_ledger")
+		check(u.reward.modal=="waves_ledger" and "retry" not in u.regions,"ledger blocks recap actions")
+		await shot("v113-waves-ledger")
+	for i in count:
+		await click("wave/%d"%i)
+		check(u.reward.modal=="wave" and u.reward.target==str(i),"individual wave detail")
+		await click("close")
+		check(u.reward.modal==("waves_ledger" if ledger else ""),"return to wave list")
+	if ledger:
+		await click("close")
+
+
+func _compare_recaps() -> void:
+	# Only replace the presentation copy. Keep history and saved results intact.
+	var real: Dictionary = u.run.d.report
+	var report := real.duplicate(true)
+	u.run.d.report = report
+	for wave in report.waves:
+		wave.gate_damage_by_lane = [0,0]
+		wave.gate_damage_by_kind = {}
+		wave.first_gate_hit_tick = -1
+	u.refresh()
+	await shot("v113-lossless")
+	var probe := u as WorkshopProbe
+	check("主力造物军团" in probe.labels and "器官排行" in probe.labels and "本局新发现" in probe.labels and
+		"waves_ledger" in u.regions and "wave/0" not in u.regions,"lossless spotlights the actual lineup")
+	for slot_info in report.lineup:
+		if slot_info.card:
+			check(slot_info.card.name in probe.labels,"hero "+slot_info.card.name)
+	await _recap_rows(10)
+	report.waves[1].gate_damage_by_lane = [0,1]
+	u.refresh()
+	await frame()
+	check("wave/1" in u.regions and "waves_ledger" not in u.regions and "主力造物军团" not in probe.labels,
+		"one lower-lane point before repairs restores the damage table")
+	u.run.d.report = real
+	u.refresh()
+	await frame()
+
+
 func _v10() -> void:
-	await mount()
+	await mount(true)
 	await click("creations")
 	await click("atlas")
 	await click("atlas_tab/enemies")
@@ -2228,15 +2383,33 @@ func protect_saves() -> void:
 	check(Store.load_run(slot).snapshot.run_id==id,"no unintended replacement")
 
 
+func _skip_at(pos: Vector2) -> void:
+	var before := u.run.snapshot()
+	touch_event(pos,true)
+	touch_event(pos,false)
+	check(not u._film() and u.regions.is_empty() and u.pressed=="" and u.finger==-1,"skip clears input immediately")
+	await process_frame
+	# Some platforms synthesize a matching mouse pair on the new frame.
+	await tap(pos)
+	check(before==u.run.snapshot() and not u.in_hub and not u.world,"no skip penetration or repeated settlement")
+
+
 func end_animation() -> void:
 	await frame()
 	if u.finale_left>0:
 		var id: String = u.run.d.run_id
 		check(u.regions.size()==1 and "skip_finale" in u.regions,"exclusive finale")
-		await tap(Vector2(screen*.5+140,671),true)
+		var pos := Vector2(screen*.5+140,671)
+		if u.phase==Campaign.CAMPAIGN_WIN:
+			pos.x = screen*.5+(-165 if screen==1280 else 422)
+		await _skip_at(pos)
 		check(u.run.d.run_id==id and "retry" in u.regions and not u.in_hub,"final tap consumed")
+	elif u.recycle_time>0:
+		check(u.first_boss!="" and u.regions.size()==1,"only a first boss interrupts the draft")
+		await _skip_at(Vector2(screen*.5+360,631))
+		check(not u.reward.modal and "next" in u.regions,"skip does not also skip rewards")
 	else:
-		await click("skip")
+		check(u.phase==Campaign.REWARD and "next" in u.regions,"directly to draft")
 
 
 func skip_reveal() -> void:
@@ -2345,6 +2518,8 @@ func inspect_gestures() -> void:
 
 
 func timeout_loss() -> void:
+	u.free()
+	await mount(true)
 	var c := Campaign.new(1214)
 	for i in 3:
 		_breach(c)
@@ -2354,9 +2529,13 @@ func timeout_loss() -> void:
 	var hp: int = u.view.city.gate_hp
 	u.battle.d.tick = u.battle.d.wave.time_limit_ticks-1
 	await advance(C.STEP)
+	check(not Main.RewardUI._gate_fallen(u.run.d.history.back(),hp),"timeout leaves the gate standing")
 	check(u.phase==Campaign.CAMPAIGN_LOSS and u.prep.gate_hp==hp and hp>0 and
 		u.run.d.history.back().result==B.DEFEAT_TIMEOUT,"timeout preserves the gate")
+	u._process(.82)
 	await shot("v11-final-timeout")
+	check((u as WorkshopProbe).labels.has_all(["攻城超时","城门  %d / %d"%[hp,C.GATE_HP]]) and
+		"城门失守" not in (u as WorkshopProbe).labels,"timeout caption and exact nonzero gate HP")
 	var id: String = u.run.d.run_id
 	var retry := Vector2(screen*.5+140,671)
 	touch_event(retry,true)
@@ -2366,3 +2545,5 @@ func timeout_loss() -> void:
 	await frame()
 	check(u.run.d.run_id==id and u.phase==Campaign.CAMPAIGN_LOSS and "retry" in u.regions,"held tap cannot restart after auto finish")
 	await shot("v11-recap-timeout")
+	check("wave/3" in u.regions and "waves_ledger" not in u.regions and u.run.d.report.city.gate_hp==hp,
+		"timeout recap keeps nonzero HP and the table")

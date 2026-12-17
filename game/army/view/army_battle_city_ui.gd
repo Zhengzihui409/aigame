@@ -4,7 +4,7 @@ const ArmyTheme = preload("res://army/view/army_theme.gd")
 const Buildings = preload("res://army/data/buildings.gd")
 const Units = preload("res://army/data/units.gd")
 const C = preload("res://army/data/config.gd")
-const WIDTH := 544
+const WIDTH := 508
 const PAGE := 3
 var id := ""
 var plot := -1
@@ -88,143 +88,155 @@ func draw(u) -> void:
 	var v: Dictionary = u.view
 	var slot := _slot(v.city)
 	var b: Dictionary = v.city.buildings.get(id,{})
-	var height := 308
-	if slot >= 0:
+	var upgrade: Dictionary = u.battle.preview_upgrade(id) if b and b.kind != "workshop" else {}
+	var assign := {}
+	# Shared 92px header, then only visible actions and their 8px gutters.
+	var height := 104 + (56 if upgrade.has("cost") else 0)
+	if plot >= 0:
+		height = 284
+	elif slot >= 0:
 		var camp: Dictionary = v.city.barracks[slot]
-		height = 170
-		if v.idle_cards:
-			height += 116
 		if camp.pending_card_id:
-			height += 52
-		if choice:
-			height += 54
-	elif b:
-		height = 224 if b.kind == "hall" else (98 if b.kind == "workshop" else 168)
-	var x: float = 142 if selected_x > u.width/2 else u.width-WIDTH-144
-	var y := 514-height
+			height += 56
+		if offset >= v.idle_cards.size():
+			offset = 0
+		if not v.idle_cards.is_empty():
+			height += 112
+			if choice in v.idle_cards:
+				assign = u.battle.preview_assign_barrack(slot,choice,camp.lane)
+				if assign.ok:
+					height += 56
+	elif b.kind == "workshop":
+		height = 92
+	elif b.kind == "hall":
+		height += 56
+	# Use the live projection after camera motion. The HUD reserves the
+	# eastern 122px for alerts and y=78..129 for the pause control.
+	var box: Rect2 = u.stage.city_slot_screen_rect(id if id else "plot_%d"%plot)
+	if box.has_area():
+		selected_x = box.get_center().x
+	var x: float = 16 if selected_x > (u.width-122)/2 else u.width-WIDTH-132
+	var y := 520-height
 	bounds = Rect2(x,y,WIDTH,height)
 	ArmyTheme.thin_plate(u,bounds,Color("0c1420ee"))
-	u.button("city/close",Rect2(x+481,y+14,48,48),"×","",23)
+	u.button("city/close",Rect2(x+448,y+12,48,48),"×","",23)
 	if plot >= 0:
 		_build(u,x,y)
 	elif slot >= 0:
-		_barrack(u,x,y,b,slot)
+		_barrack(u,x,y,b,slot,upgrade,assign)
 	else:
-		u.workshop.city._crest(u,b.kind,Vector2(x+62,y+49),b.level)
-		u.label("%s  Lv%d"%[b.name,b.level],x+114,y+31,23,u.GOLD,true,true)
+		u.workshop.city._crest(u,b.kind,Vector2(x+58,y+46),b.level)
+		var title := "%s  Lv%d"%[b.name,b.level]
+		if b.kind != "workshop" and not upgrade.has("cost"):
+			title += " · 已满级"
+		u.label(title,x+112,y+29,21,u.GOLD,true,true)
 		if b.kind == "workshop":
-			u.label("整备期缝魂",x+114,y+66,19,u.MUTED,false,true)
+			u.label("整备期缝魂",x+112,y+64,19,u.MUTED,false,true)
 			return
-		var note := "寄存 %d/%d · 战后处理"%[v.city.morgue.size(),v.city.morgue_capacity] if b.kind == "morgue" else ""
-		if b.kind=="furnace" and b.next_grades:
-			note = "地契不减免"
-		if note:
-			u.label(note,x+355,y+31,18,u.MUTED)
-		_upgrade(u,x,y,b)
+		var effect: String = u.workshop.city._effect(b,upgrade.get("after",{}))
+		if b.kind == "morgue":
+			effect = "寄存 %d/%d"%[v.city.morgue.size(),v.city.morgue_capacity] + " · 战后处理"
+			if upgrade.has("after"):
+				effect += "   %d → %d"%[b.capacity,upgrade.after.capacity]
+		if b.kind == "furnace" and upgrade.has("cost"):
+			u.label("地契不减免",x+371,y+29,18,u.MUTED)
+		u.label(effect,x+112,y+65,19,u.ICE,false,true)
+		var row := _upgrade(u,x,y+92,upgrade)
 		if b.kind == "hall":
 			var p: Dictionary = u.battle.preview_repair()
 			var text := "修门 +%d · %d金   %s"%[p.repair,p.cost,_balance(p,v.city.gold)] if p.has("cost") else "城门完好"
-			u.button("city/repair",Rect2(x+18,y+157,508,49),text,"ice" if p.ok else "off",19)
+			u.button("city/repair",Rect2(x+14,row,480,48),text,"ice" if p.ok else "off",19)
 
 
-func _upgrade(u,x: float,y: float,b: Dictionary) -> void:
-	var p: Dictionary = u.battle.preview_upgrade(id)
-	var effect: String = u.workshop.city._effect(b,p.get("after",{}))
-	var text := "升级 %d金    %s"%[p.cost,_balance(p,u.view.city.gold)] if p.has("cost") else "已满级"
-	if b.kind == "barrack":
+func _upgrade(u,x: float,y: float,p: Dictionary,effect := "") -> float:
+	if not p.has("cost"):
+		return y
+	var text := "升级 %d金    %s"%[p.cost,_balance(p,u.view.city.gold)]
+	if effect:
 		text += "     "+effect
-	else:
-		u.label(effect,x+114,y+67,19,u.ICE,false,true)
-	u.button("city/upgrade",Rect2(x+18,y+99,508,49),text,"" if p.ok else "off",19)
+	u.button("city/upgrade",Rect2(x+14,y,480,48),text,"" if p.ok else "off",19)
+	return y+56
 
 
 func _build(u,x: float,y: float) -> void:
-	u.label("空地 %d   ·   %d 金"%[plot+1,u.view.city.gold],x+27,y+34,23,u.GOLD,true,true)
+	u.label("空地 %d   ·   %d 金"%[plot+1,u.view.city.gold],x+23,y+32,22,u.GOLD,true,true)
 	for i in u.workshop.city.OPTIONS.size():
 		var kind: String = u.workshop.city.OPTIONS[i]
 		var p: Dictionary = u.battle.preview_build(plot,kind)
-		if kind in Buildings.SPECIAL:
-			var card := Rect2(x+17,y+211,510,80)
-			var locked := not p.has("after")
-			u.hud._plate(u,card,Color("101f2c") if not locked else u.INK,u.EDGE if locked else u.ICE)
-			ArmyTheme.draw_building_wc(u,kind,Rect2(x+19,y+211,90,80))
-			if locked:
-				u.draw_rect(card.grow(-3),Color("060c1eb8"))
-				u.hub._lock(u,Vector2(x+64,y+249))
-				u.label(Buildings.NAMES[kind],x+151,y+251,20,u.MUTED,true)
-				u.label(p.reason,x+386,y+251,19,u.MUTED)
-			else:
-				u.label(Buildings.NAMES[kind],x+151,y+235,20,u.GOLD,true)
-				u.label(u.workshop.city._effect(p.after),x+200,y+266,18,u.ICE)
-				var price := "%d金  %s"%[p.cost,_balance(p,u.view.city.gold)]
-				u.button("city/build/"+kind,Rect2(x+332,y+224,179,54),price,"gold" if p.ok else "off",19)
-				if p.ok:
-					u.regions["city/build/"+kind] = card
-			continue
-		var r := Rect2(x+17+i*129,y+65,123,138)
-		var cx := r.get_center().x
+		var locked := not p.has("after")
+		var price: String = p.reason if locked else "%d金 %s"%[p.cost,_balance(p,u.view.city.gold)]
+		var special := kind in Buildings.SPECIAL
+		var r := Rect2(x+14,y+200,480,70) if special else Rect2(x+14+i*122,y+65,114,127)
 		var active: bool = p.ok and r.has_point(u.pointer)
 		u.hud._plate(u,r,Color("17354a") if active else u.INK,u.ICE if active else u.hud.BRONZE)
-		u.workshop.city._crest(u,kind,Vector2(cx,y+106))
-		u.label(Buildings.NAMES[kind],cx,y+159,20,u.CREAM,true)
-		u.label("%d金  %s"%[p.cost,_balance(p,u.view.city.gold)],cx,y+184,18,u.GOLD if p.ok else u.RED)
+		if special:
+			ArmyTheme.draw_building_wc(u,kind,Rect2(x+18,y+203,75,64))
+			if locked:
+				u.draw_rect(r.grow(-3),Color("060c1eb8"))
+				u.hub._lock(u,Vector2(x+56,y+234))
+				u.label(Buildings.NAMES[kind],x+162,y+235,20,u.MUTED,true)
+				u.label(p.reason,x+380,y+235,19,u.MUTED)
+			else:
+				u.label(Buildings.NAMES[kind],x+161,y+219,20,u.GOLD,true)
+				u.label(u.workshop.city._effect(p.after),x+194,y+249,18,u.ICE)
+				u.button("city/build/"+kind,Rect2(x+306,y+211,176,48),price,"gold" if p.ok else "off",19)
+		else:
+			var cx := r.get_center().x
+			ArmyTheme.draw_building_wc(u,kind,Rect2(cx-43,y+69,86,60),locked)
+			u.label(Buildings.NAMES[kind],cx,y+144,19,u.CREAM,true)
+			u.label(price,cx,y+176,18,u.GOLD if p.ok else u.RED)
 		if p.ok:
 			u.regions["city/build/"+kind] = r
-		else:
-			u.draw_rect(r.grow(-3),Color("070d1944"))
 
 
 func _seconds(ticks: int) -> String:
 	return ("%.2f"%(ticks*C.STEP)).trim_suffix("0")+"s"
 
 
-func _barrack(u,x: float,y: float,b: Dictionary,slot: int) -> void:
+func _barrack(u,x: float,y: float,b: Dictionary,slot: int,upgrade: Dictionary,assign: Dictionary) -> void:
 	var v: Dictionary = u.view
 	var camp: Dictionary = v.city.barracks[slot]
 	var limit: int = v.wave.time_limit_ticks
-	u.label("%d号营  Lv%d"%[slot+1,b.level],x+104,y+31,22,u.GOLD,true,true)
-	u.button("city/lane",Rect2(x+414,y+14,54,48),"下" if camp.lane else "上","ice",21)
+	var rank := "Lv%d"%b.level if upgrade.has("cost") else "已满级"
+	u.label("%d号营  %s"%[slot+1,rank],x+102,y+31,21,u.GOLD,true,true)
+	u.button("city/lane",Rect2(x+385,y+12,53,48),"下" if camp.lane else "上","ice",21)
 	if camp.card:
-		u.face(camp.card,x+58,y+51,69)
+		u.face(camp.card,x+54,y+47,69)
 		u.label(camp.card.name,x+309,y+31,19,u.CREAM,true)
 		var producing: bool = v.window_open and camp.next_tick < limit
-		u.draw_rect(Rect2(x+104,y+68,210,9),u.EDGE)
+		u.draw_rect(Rect2(x+102,y+65,186,9),u.EDGE)
 		if producing:
-			u.draw_rect(Rect2(x+104,y+68,210*camp.progress,9),u.ICE)
-		u.label(_seconds(camp.remaining_ticks) if producing else "本波停产",x+363,y+72,18,u.ICE)
+			u.draw_rect(Rect2(x+102,y+65,186*camp.progress,9),u.ICE)
+		u.label(_seconds(camp.remaining_ticks) if producing else "本波停产",x+339,y+69,18,u.ICE)
 	else:
-		u.workshop.city._crest(u,"barrack",Vector2(x+58,y+51))
+		u.workshop.city._crest(u,"barrack",Vector2(x+54,y+47))
 		u.label("空营 · 停产",x+104,y+68,19,u.MUTED,false,true)
-	_upgrade(u,x,y,b)
-	y += 158
+	y = _upgrade(u,x,y+92,upgrade,u.workshop.city._effect(b,upgrade.get("after",{})))
 	if camp.pending_card_id:
 		u.face(camp.pending_card,x+46,y+23,36)
 		var when := "下批" if v.window_open and camp.next_tick < limit else "下波"
 		u.label(when+" → "+camp.pending_card.name,x+84,y+23,19,u.ICE,false,true)
-		u.button("city/cancel",Rect2(x+403,y,122,48),"取消")
-		y += 52
+		u.button("city/cancel",Rect2(x+372,y,122,48),"取消")
+		y += 56
 	if v.idle_cards.is_empty():
 		return
 	for i in range(offset,mini(offset+PAGE,v.idle_cards.size())):
 		var key: String = v.idle_cards[i]
 		var card := Units.resolve_card(v.city.cards[key])
-		var cx := x+94+(i-offset)*155
-		var r := Rect2(cx-74,y,148,108)
+		var cx := x+82+(i-offset)*144
+		var r := Rect2(cx-68,y,136,104)
 		u.regions["city/pick/"+key] = r
 		u.hud._plate(u,r,Color("12344a") if key == choice else u.INK,u.ICE if key == choice else u.EDGE)
-		u.face(card,cx,y+30,48)
-		u.label(card.name,cx,y+68,18,u.CREAM,true)
-		u.label(_seconds(u.battle.barrack_interval_ticks(slot,key)),cx,y+91,18,u.ICE)
+		u.face(card,cx,y+26,44)
+		u.label(card.name,cx,y+60,18,u.CREAM,true)
+		u.label(_seconds(u.battle.barrack_interval_ticks(slot,key)),cx,y+89,18,u.ICE)
 	if v.idle_cards.size() > PAGE:
 		var next := offset+PAGE if offset+PAGE < v.idle_cards.size() else 0
-		u.button("city/page/%d"%next,Rect2(x+484,y+20,48,62),">")
-	if choice:
-		var p: Dictionary = u.battle.preview_assign_barrack(slot,choice,camp.lane)
-		if not p.ok:
-			return
-		var text := "下批换产" if p.mode == "queued" else "编入 · 首批 "+_seconds(p.eta_ticks)
-		if not v.window_open or p.get("due_tick",camp.next_tick) >= limit:
-			text = "下波换产" if p.mode == "queued" else "编入 · 下波出兵"
+		u.button("city/page/%d"%next,Rect2(x+446,y+21,48,62),">")
+	if assign.get("ok",false):
+		var text := "下批换产" if assign.mode == "queued" else "编入 · 首批 "+_seconds(assign.eta_ticks)
+		if not v.window_open or assign.get("due_tick",camp.next_tick) >= limit:
+			text = "下波换产" if assign.mode == "queued" else "编入 · 下波出兵"
 		if camp.pending_card_id:
 			text += " · 替换预约"
-		u.button("city/assign",Rect2(x+19,y+116,506,48),text,"gold",20)
+		u.button("city/assign",Rect2(x+14,y+112,480,48),text,"gold",20)

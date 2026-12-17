@@ -21,7 +21,6 @@ const RECYCLE_SECONDS := 1.8
 var SANS := preload("res://art/type/watch-sans.otf").duplicate() as FontFile
 var SERIF := preload("res://art/type/watch-serif.otf").duplicate() as FontFile
 const ArmyTheme = preload("res://army/view/army_theme.gd")
-const ArmyWcRig = preload("res://army/view/army_wc_rig.gd")
 const Units = preload("res://army/data/units.gd")
 const HALO = preload("res://art/halo.svg")
 const INK := ArmyTheme.INK
@@ -59,7 +58,7 @@ var unfinished: bool:
 	get: return has_run and run.d.phase in [PREP, BATTLE, Campaign.REWARD, Campaign.MAP]
 var confirm_reset := false
 var reward := RewardUI.new()
-var actors_script: Script = Actors
+var skip_guard_frame := -1
 var visual_time := 0.0
 var reveal := {}
 var reveal_left := 0.0
@@ -284,12 +283,14 @@ func transition() -> void:
 		sound.play("start")
 	elif phase in [Campaign.REWARD, Campaign.CAMPAIGN_WIN, Campaign.CAMPAIGN_LOSS]:
 		var won := phase != Campaign.CAMPAIGN_LOSS
+		# Read the previous kill count before checkpoint settles this wave.
+		var row: Dictionary = run.d.history.back()
+		var boss: String = row.get("boss_kind","")
+		if boss and row.result==Battle.VICTORY_BOSS and not profile.d.discoveries.enemies.get(boss,{}).get("kills",0):
+			first_boss = boss
 		if phase==Campaign.REWARD:
-			recycle_time = RECYCLE_SECONDS
-			var row: Dictionary = run.d.history.back()
-			var boss: String = row.get("boss_kind","")
-			if boss and row.result==Battle.VICTORY_BOSS and not profile.d.discoveries.enemies.get(boss,{}).get("kills",0):
-				first_boss = boss
+			if first_boss:
+				recycle_time = RECYCLE_SECONDS
 		else:
 			finale_left = WIN_SECONDS if won else LOSS_SECONDS
 		sound.play("win" if won else "lose")
@@ -327,6 +328,8 @@ func refresh(sync_stage := true) -> void:
 
 
 func _finish_film() -> void:
+	# Ignore the matching emulated mouse/touch pair even after the next redraw.
+	skip_guard_frame = Engine.get_process_frames()+1
 	reveal_left = 0
 	reveal = {}
 	finale_left = 0
@@ -450,6 +453,7 @@ func _ambience(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	visual_time += delta
+	workshop.stitch_left = maxf(0.0,workshop.stitch_left-delta)
 	_ambience(delta)
 	if _film():
 		if recycle_time>0:
@@ -689,6 +693,8 @@ func _input(e: InputEvent) -> void:
 		# Android already delivers its Back key via WM_GO_BACK_REQUEST.
 		if not OS.has_feature("android"):
 			back()
+		return
+	if Engine.get_process_frames()<=skip_guard_frame and (e is InputEventScreenTouch or e is InputEventMouseButton):
 		return
 	if _gesture(e):
 		return
@@ -1005,38 +1011,10 @@ func face(card: Dictionary, x: float, y: float, w: float) -> void:
 func portrait(card: Dictionary,box: Rect2,live := false) -> void:
 	var kind: String = card.kind
 	var organs: Array = card.get("organs",[])
-	if actors_script.has_method("draw_live_preview") and (live or organs.size()>1):
-		actors_script.call("draw_live_preview",self,kind,organs,box,visual_time if live else 0.0)
-		return
-	var part := ArmyTheme.unit_region(kind)
-	if not part:
-		return
-	var h := minf(box.size.y,box.size.x/part.region.size.aspect())
-	var p := box.get_center()
-	var rigged := live and ArmyWcRig.has_rig(kind)
-	if rigged:
-		h = minf(h,box.size.x/1.55)
-		ArmyWcRig.draw_unit(self,kind,{"pos":p+Vector2(0,h*.46),"height":h,"time":visual_time,
-			"organs":organs,"walk_phase":fposmod(visual_time*.38,1),"move_weight":.12})
+	if live:
+		Actors.draw_live_preview(self,kind,organs,box,visual_time)
 	else:
-		if live:
-			p.y += sin(visual_time*2.2)*h*.017
-		ArmyTheme.draw_unit_wc(self,kind,Rect2(p-box.size/2,box.size))
-	var attachments := organs.duplicate()
-	attachments.erase(Units.DEFS[kind].get("native",""))
-	attachments.sort()
-	for i in attachments.size():
-		var organ: String = attachments[i]
-		if rigged and organ=="bat_wing" and kind=="skeleton":
-			continue
-		var size := minf(box.size.x,h)*(.54 if organ=="bat_wing" else .29)
-		var at := p+Vector2(-.22 if i%2==0 else .22,-.06+floorf(i/2.0)*.17)*h
-		if kind in ["skeleton","archer","iron_guard","necromancer","wraith"]:
-			at = p+Vector2(-.105 if i%2==0 else .11,-.055+floorf(i/2.0)*.107)*h
-			size *= .86
-		if organ=="bat_wing":
-			at = p-Vector2(.23,.14)*h
-		ArmyTheme.draw_graft_wc(self,organ,Rect2(at-Vector2.ONE*size/2,Vector2.ONE*size))
+		Actors.draw_portrait(self,kind,organs,box)
 
 
 func dialog(w: float, h: float) -> void:

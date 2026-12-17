@@ -91,6 +91,21 @@ const CELLS := {
 		"bat_wing": [Rect2(20, 290, 472, 442), Vector2(236.0, 441)],
 		"web_silk": [Rect2(532, 351, 472, 321), Vector2(236.0, 321)],
 	},
+	"graft_parts_wc": {
+		"thorn_shell": [Rect2(20, 29, 472, 453), Vector2(236.0, 453)],
+		"giant_heart": [Rect2(581, 20, 373, 472), Vector2(186.5, 472)],
+		"venom_sac": [Rect2(1082, 20, 396, 472), Vector2(198.0, 472)],
+		"iron_plate": [Rect2(51, 532, 410, 472), Vector2(205.0, 472)],
+		"keen_eye": [Rect2(532, 538, 472, 460), Vector2(236.0, 460)],
+		"soul_siphon": [Rect2(1054, 532, 451, 472), Vector2(225.5, 472)],
+	},
+	"landmarks_wc": {
+		"king": [Rect2(20, 29, 472, 453), Vector2(236.0, 453)],
+		"wolf": [Rect2(532, 62, 472, 388), Vector2(236.0, 388)],
+		"silk": [Rect2(1044, 35, 472, 441), Vector2(236.0, 440)],
+		"iron": [Rect2(20, 542, 472, 452), Vector2(236.0, 451)],
+		"tomb": [Rect2(532, 559, 472, 418), Vector2(236.0, 418)],
+	},
 }
 
 ## Shared palette, fonts and paint helpers. Atlas regions and feet above are
@@ -120,7 +135,19 @@ const DESTINATIONS := {
 	"n0": "crossing", "n1a": "wolf", "n1b": "silk",
 	"n2a": "iron", "n2b": "tomb", "n3": "king",
 }
-const SCENES := ["battle_valley", "citadel_courtyard", "forge_room", "hub_16x9", "hub_20x9", "world_map", "fog_map"]
+const SCENES := ["battle_valley", "citadel_courtyard", "forge_room", "hub_16x9", "hub_20x9", "world_map", "fog_map",
+	"victory_departure", "victory_departure_wide"]
+# Lamp pixels for both widths, buildable span and arch in 720p pixels,
+# building height multiplier. The wider plate moves, never scales the animal.
+const CARAVAN_DECK := {
+	"crossing": [Vector2(258,256), Vector2(427,268), Vector2(306,23), 1.13],
+	"wolf": [Vector2(381,373), Vector2(544,379), Vector2(213,15), .76],
+	"silk": [Vector2(299,259), Vector2(467,263), Vector2(276,23), 1.09],
+	"iron": [Vector2(259,238), Vector2(422,240), Vector2(229,16), .81],
+	"tomb": [Vector2(355,293), Vector2(514,293), Vector2(234,16), .83],
+	"king": [Vector2(231,283), Vector2(406,299), Vector2(268,21), 1.04],
+	"victory_departure": [Vector2(347,232), Vector2(507,232), Vector2(260,20), 1.0],
+}
 const BUTTONS := {
 	"primary": [GOLD, Color("ffe2a1"), INK],
 	"thin": [SLATE_GLASS, HAIRLINE, CREAM],
@@ -133,33 +160,37 @@ const DIM := Color("858b9bc0")
 # Resource lifetimes only. No node, clock, RNG or simulation reference.
 static var _atlases := {}
 static var _illustrations := {}
+static var _style_cache := {}
 
 
-static func thin_plate(canvas: CanvasItem, rect: Rect2, fill := SLATE_GLASS, edge := HAIRLINE, radius := 10) -> void:
+static func _plate_style(fill: Color, edge: Color, radius: int, kind := 0) -> StyleBoxFlat:
+	var key := Vector4i(fill.to_rgba32(), edge.to_rgba32(), radius, kind)
+	var cached: StyleBoxFlat = _style_cache.get(key)
+	if cached != null:
+		return cached
 	var style := StyleBoxFlat.new()
 	style.set_corner_radius_all(radius)
 	style.bg_color = fill
 	style.set_border_width_all(1)
 	style.border_color = edge
-	canvas.draw_style_box(style, rect)
+	style.draw_center = kind != 2
+	if kind == 1:
+		style.shadow_color = SHADOW
+		style.shadow_size = 4
+		style.shadow_offset = Vector2(1, 3)
+	_style_cache[key] = style
+	return style
+
+
+static func thin_plate(canvas: CanvasItem, rect: Rect2, fill := SLATE_GLASS, edge := HAIRLINE, radius := 10) -> void:
+	canvas.draw_style_box(_plate_style(fill, edge, radius), rect)
 
 
 static func parchment_card(canvas: CanvasItem, rect: Rect2, highlight := false, radius := 10) -> void:
-	var style := StyleBoxFlat.new()
-	style.set_corner_radius_all(radius)
-	style.set_border_width_all(1)
-	style.bg_color = PARCHMENT
-	style.border_color = GOLD if highlight else PARCHMENT_EDGE
-	style.shadow_color = SHADOW
-	style.shadow_size = 4
-	style.shadow_offset = Vector2(1, 3)
-	canvas.draw_style_box(style, rect)
+	var edge := GOLD if highlight else PARCHMENT_EDGE
+	canvas.draw_style_box(_plate_style(PARCHMENT, edge, radius, 1), rect)
 	for i in range(1, 6):
-		var shade := StyleBoxFlat.new()
-		shade.draw_center = false
-		shade.set_border_width_all(1)
-		shade.set_corner_radius_all(maxi(0, radius-i))
-		shade.border_color = Color(PARCHMENT_EDGE, .23/i)
+		var shade := _plate_style(Color.TRANSPARENT, Color(PARCHMENT_EDGE, .23/i), maxi(0, radius-i), 2)
 		canvas.draw_style_box(shade, rect.grow(-i))
 	var pad := float(radius)+3
 	var inside := rect.grow(-pad)
@@ -203,13 +234,17 @@ static func btn(canvas: CanvasItem, rect: Rect2, label: String, font: Font, styl
 		HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, colors[2])
 
 
-static func draw_cover(canvas: CanvasItem, tex: Texture2D, rect: Rect2) -> void:
-	if tex == null or not rect.has_area():
-		return
+static func cover_region(tex: Texture2D, rect: Rect2) -> Rect2:
 	var image_size := tex.get_size()
 	var zoom := rect.size / image_size
 	var crop := rect.size / maxf(zoom.x, zoom.y)
-	canvas.draw_texture_rect_region(tex, rect, Rect2((image_size-crop)*.5, crop))
+	return Rect2((image_size-crop)*.5, crop)
+
+
+static func draw_cover(canvas: CanvasItem, tex: Texture2D, rect: Rect2) -> void:
+	if tex == null or not rect.has_area():
+		return
+	canvas.draw_texture_rect_region(tex, rect, cover_region(tex, rect))
 
 
 static func atlas(key: String) -> Texture2D:
@@ -278,9 +313,23 @@ static func draw_organ_wc(canvas: CanvasItem, organ_id: String, rect: Rect2, sil
 	_cell(canvas, "organs_wc", organ_id, rect, INK if silhouette else Color.WHITE)
 
 
-static func draw_graft_wc(canvas: CanvasItem, organ_id: String, rect: Rect2, flip_x := false) -> void:
-	var key := "wings_wc" if CELLS.wings_wc.has(organ_id) else "organs_wc"
-	_cell(canvas, key, organ_id, rect, Color.WHITE, flip_x)
+static func _graft_key(id: String) -> String:
+	if CELLS.graft_parts_wc.has(id):
+		return "graft_parts_wc"
+	return "wings_wc" if CELLS.wings_wc.has(id) else "organs_wc"
+
+
+static func graft_region(id: String) -> Rect2:
+	return CELLS[_graft_key(id)][id][0]
+
+
+static func draw_graft_wc(canvas: CanvasItem, organ_id: String, rect: Rect2, flip_x := false,
+		tint := Color.WHITE) -> void:
+	_cell(canvas, _graft_key(organ_id), organ_id, rect, tint, flip_x)
+
+
+static func draw_landmark_wc(canvas: CanvasItem, id: String, rect: Rect2, tint := Color.WHITE) -> void:
+	_cell(canvas, "landmarks_wc", id, rect, tint)
 
 
 static func draw_relic_wc(canvas: CanvasItem, relic_id: String, rect: Rect2, dimmed := false) -> void:
@@ -320,9 +369,24 @@ static func draw_boss_splash(canvas: CanvasItem, boss_id: String, rect: Rect2) -
 		draw_cover(canvas, _illustration("boss_"+key), rect)
 
 
+static func caravan_deck(scene_key: String, wide := false) -> Dictionary:
+	wide = wide or scene_key.ends_with("_wide")
+	var route: String = DESTINATIONS.get(scene_key, scene_key.trim_prefix("migrate_").trim_suffix("_wide"))
+	if not CARAVAN_DECK.has(route):
+		return {}
+	var row: Array = CARAVAN_DECK[route]
+	var size := Vector2(1600 if wide else 1280, 720)
+	var lantern: Vector2 = row[int(wide)]
+	var span: Vector2 = row[2]
+	var center := lantern + span * Vector2(.935, .83)
+	return {"center": center/size, "span": span/size, "scale": row[3], "lantern": lantern/size, "dir": 1.0}
+
+
 static func scene_texture(scene_key: String, wide := false) -> Texture2D:
 	if scene_key == "hub":
 		scene_key = "hub_20x9" if wide else "hub_16x9"
+	if scene_key == "victory_departure" and wide:
+		scene_key = "victory_departure_wide"
 	if scene_key in SCENES:
 		return _illustration(scene_key)
 	var route: String = DESTINATIONS.get(scene_key, scene_key.trim_prefix("migrate_"))

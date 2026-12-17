@@ -105,32 +105,36 @@ func _details(u) -> void:
 	for i in preview.waves.size():
 		var wave: Dictionary = preview.waves[i]
 		var y: float = 637+(i-(preview.waves.size()-1)*.5)*42
-		if wave.get("boss_kind",""):
+		if wave.wave_type=="boss_hunt" and wave.get("boss_kind",""):
 			boss = wave.boss_kind
 		u.label("%d   %s"%[i+1,_goal(wave)],x-393,y,18,u.CREAM if wave.wave_type=="normal" else u.RED,false,true)
 		var counts := {}
 		for row in wave.plan:
 			counts[row.kind] = counts.get(row.kind,0)+row.count
-		var stride := minf(76,341.0/counts.size())
+		# Keep portraits and counts inside the wave column, including six-kind plans.
+		var stride := minf(72,322.0/maxi(1,counts.size()))
+		var portrait := minf(36,stride-22)
 		for j in counts.size():
 			var k: String = counts.keys()[j]
-			var left := x-204+j*stride
-			ArmyTheme.draw_unit_wc(u,k,Rect2(left,y-19,36,38),true)
-			u.label(str(counts[k]),left+46,y,18,u.MUTED)
+			var left := x-194+j*stride
+			ArmyTheme.draw_unit_wc(u,k,Rect2(left,y-18,portrait,36),true)
+			u.label(str(counts[k]),left+portrait+11,y,18,u.MUTED)
 	if boss:
 		ArmyTheme.draw_boss_splash(u,boss,Rect2(x-609,577,190,106))
 		u.panel(Rect2(x-609,660,190,37))
 		u.label(node.name+(" · 狂怒" if boss=="boss_monarch" and u.run.d.rules_version>=10 else ""),x-514,678,19,u.CREAM,true)
 	else:
 		u.label(node.name,x-516,637,24,u.CREAM,true)
+	for divider in [-408,137,371]:
+		u.draw_line(Vector2(x+divider,586),Vector2(x+divider,689),u.EDGE)
 	var m: Dictionary = preview.migration
-	u.label(_repair(m),x+246,606,19,u.ICE)
+	u.label(_repair(m),x+254,607,19,u.ICE)
 	for i in node.organs.size():
-		u._draw_organ_badge(u,node.organs[i],Rect2(x+148+47*i,639,44,44))
+		u._draw_organ_badge(u,node.organs[i],Rect2(x+150+46*i,639,42,42))
 	if node.get("blueprint_reward","")=="furnace":
-		ArmyTheme.draw_resource_wc(u,"blueprint",Rect2(x+243,638,45,45))
+		ArmyTheme.draw_resource_wc(u,"blueprint",Rect2(x+245,638,42,44))
 	if node.get("stage_trophy_gold",0):
-		u.label("+%d金"%node.stage_trophy_gold,x+332,661,19,u.GOLD)
+		u.label("+%d金"%node.stage_trophy_gold,x+326,661,19,u.GOLD)
 	u.button("migrate",Rect2(x+387,608,211,60),"迁城启程","primary",24)
 
 
@@ -139,22 +143,155 @@ static func manifest(city: Dictionary) -> Array:
 	for id in ["hall","workshop","barrack_0","barrack_1"]+city.plots:
 		if id and id in city.buildings:
 			var b: Dictionary = city.buildings[id]
-			list.append({"id":id,"kind":b.kind,"level":b.level})
+			var item := {"id":id,"kind":b.kind,"level":b.level,"plot":b.plot_index}
+			if b.kind=="barrack":
+				var index: int = city.barracks.find_custom(func(slot): return slot.instance_id==id)
+				item.lane = city.barracks[index].lane
+			list.append(item)
 	return list
 
 
-static func caravan(u,scene: String,t: float,caption: String,status: String) -> void:
-	var x: float = u.width/2
+static func departure_scene(wide: bool) -> String:
+	return "victory_departure" if ArmyTheme.scene_texture("victory_departure",wide)!=null else "migrate_king"
+
+
+# Source UVs become canvas UVs after the same centered crop as the illustration.
+static func deck_for(scene: String,wide: bool,width := 0.0) -> Dictionary:
+	var deck := ArmyTheme.caravan_deck(scene,wide)
+	if width <= 0 or deck.is_empty():
+		return deck
+	var tex := ArmyTheme.scene_texture(scene,wide)
+	var size := tex.get_size()
+	var crop := ArmyTheme.cover_region(tex,Rect2(0,0,width,720))
+	deck.center = (deck.center*size-crop.position)/crop.size
+	deck.lantern = (deck.lantern*size-crop.position)/crop.size
+	deck.span *= size/crop.size
+	deck.scale *= size.y/crop.size.y
+	return deck
+
+
+# Fixed plot coordinates leave a gap where the player has not built yet.
+static func shell_slots(city: Dictionary,deck: Dictionary,width: float,t: float) -> Array:
+	var size := Vector2(width,720)
+	var span: Vector2 = deck.span*size
+	var center: Vector2 = deck.center*size
+	var stride := sin(t*PI*4.0)
+	var scale := minf(deck.scale,span.x/330.0)
+	var list := manifest(city)
+	for item in list:
+		var offset: float = {"hall":-.13,"barrack_0":-.26,"barrack_1":.26,"workshop":0.0}.get(item.id,0.0)
+		if item.plot>=0:
+			offset = [-.39,.13,.39][item.plot]
+		var crest: bool = item.kind in ["hall","mine","furnace"]
+		var depth := -.78 if crest else (-.23 if item.plot>=0 else .88)
+		var y := (depth+offset*offset*2.7)*span.y + absf(stride)*4.5 + stride*offset*2.4
+		var foot := center+Vector2(offset*span.x*deck.dir,y)
+		var src: Rect2 = ArmyTheme.CELLS.buildings_wc[item.kind][0]
+		var w: float = (89 if item.kind=="hall" else 73)*scale*(1+.17*(item.level-1))
+		var extent := Vector2(w,w/src.size.aspect())
+		item.rect = Rect2(foot-extent*Vector2(.5,1),extent)
+	list.sort_custom(func(a,b): return a.rect.end.y<b.rect.end.y)
+	return list
+
+
+static func _banner(u,p: Vector2,scale: float,dir: float,tint: Color,time: float) -> void:
+	var tip := p-Vector2(0,21*scale)
+	Ink.line(u,p,tip,Color("22202a"),2*scale,true)
+	var fold := sin(5*time+p.x)*3
+	var tail := tip+Vector2(-dir*23,fold)*scale
+	var mid := tip+Vector2(-dir*14,4-fold)*scale
+	Ink.fill(u,[tip,tail,mid,tail+Vector2(0,10*scale),tip+Vector2(0,9*scale)],tint)
+	Ink.line(u,tip,tail,Color("f4d79d"),scale,true)
+	u.diamond(tip,2*scale,u.GOLD)
+
+
+static func _rooftop(u,item: Dictionary,dir: float,time: float) -> void:
+	var r: Rect2 = item.rect
+	var kind: String = item.kind
+	var level: int = item.level
+	var k := r.size.x/80.0
+	var foot := Vector2(r.get_center().x,r.end.y)
+	var roof := r.position+Vector2(.5,.1)*r.size
+	u.draw_set_transform(foot-Vector2(0,4*k),0,Vector2(1,.23))
+	u.glow(Vector2.ZERO,r.size.x*1.5,Color("121e27d9"))
+	u.draw_set_transform(Vector2.ZERO)
+	ArmyTheme.draw_building_wc(u,kind,r)
+	# The building helper exposes only a locked flag. Tint within the same alpha mask.
+	u.draw_texture_rect_region(ArmyTheme.atlas("buildings_wc"),r,ArmyTheme.CELLS.buildings_wc[kind][0],Color("dce6f2",.6))
+	var light := .8+.15*sin(time*6.0+foot.x)
+	var window := r.position+Vector2(.67,.61)*r.size
+	if level>=2:
+		u.glow(window,36*k,Color(1,.58,.19,light))
+		u.draw_rect(Rect2(window-Vector2(2,3)*k,Vector2(4,6)*k),Color("ffe6a2"))
+		_banner(u,roof+Vector2(10,6)*k,k,dir,Color("965041"),time)
+	if level>=3:
+		var tip := roof-Vector2(0,28*k)
+		Ink.fill(u,[roof-Vector2(4,0)*k,tip,roof+Vector2(4,0)*k],Color("162531"))
+		Ink.line(u,tip-Vector2(5,-9)*k,tip+Vector2(5,9)*k,Color("292637"),2*k,true)
+		u.diamond(tip,2.5*k,u.GOLD)
+		u.glow(foot-Vector2(0,20*k),56*k,Color(1,.58,.23,.7*light))
+	match kind:
+		"barrack":
+			var cloth := Color("306994") if item.lane==0 else Color("ad423c")
+			_banner(u,r.position+Vector2(.31,.14)*r.size,k,dir,cloth,time)
+		"mine":
+			u.glow(r.position+r.size*Vector2(.76,.49),54*k,Color(1,.65,.18,light))
+		"furnace":
+			var hearth := r.position+r.size*Vector2(.58,.68)
+			u.glow(hearth,86*k,Color(1,.18,.04,light))
+			u.glow(hearth,39*k,Color("ffb231"))
+			u.diamond(hearth,4*k,Color("fff5b2"))
+		"altar","morgue":
+			var soul := r.get_center()
+			var tint := Color("7affee") if kind=="altar" else Color("8dbbff")
+			u.glow(soul,69*k,Color(tint,light))
+			for i in 5:
+				var f := fposmod(time*.42+i*.2,1)
+				var p := soul+Vector2(23*sin(i*12+f),12-52*f)*k
+				u.glow(p,15*k,Color(tint,1-f))
+				u.diamond(p,2*k,Color(tint,1-f))
+	if kind in ["mine","workshop","furnace"] or level>=3:
+		var stack := roof
+		if kind=="workshop":
+			stack = r.position+r.size*Vector2(.27,.05)
+		elif kind=="mine":
+			stack = r.position+r.size*Vector2(.35,.08)
+		elif kind=="furnace":
+			stack = r.position+r.size*Vector2(.48,.03)
+		var height := (98 if kind=="furnace" else 54)*k
+		for i in 12:
+			var f := fposmod(time*.54+stack.x+i/12.0,1)
+			var p := stack+Vector2(-dir*(f*34+sin(f*8+time)*7)*k,-height*f)
+			u.glow(p,(14+42*f)*k,Color(.8,.84,.88,.48*(1-f)))
+
+
+static func draw_caravan(u,scene: String,t: float,departure: bool) -> void:
 	var canvas := Rect2(0,0,u.width,720)
-	ArmyTheme.draw_scene(u,scene,canvas,u.width>1440)
-	var list := manifest(u.prep)
-	var span := 76*list.size()
-	ArmyTheme.thin_plate(u,Rect2(x-span*.5-9,22,span+18,90),Color("0b1421b0"))
-	for i in list.size():
-		var cx := x+76*(i-(list.size()-1)*.5)
-		ArmyTheme.draw_building_wc(u,list[i].kind,Rect2(cx-34,26,68,66))
-		for j in list[i].level:
-			u.diamond(Vector2(cx+(j-(list[i].level-1)*.5)*11,99),3,u.GOLD)
+	var wide: bool = u.width>1440
+	var deck := deck_for(scene,wide,u.width)
+	var time: float = u.visual_time
+	ArmyTheme.draw_scene(u,scene,canvas,wide)
+	for item in shell_slots(u.prep,deck,u.width,t):
+		_rooftop(u,item,deck.dir,time)
+	var lamp: Vector2 = deck.lantern*canvas.size+Vector2(6*sin(t*TAU*2+time),2*cos(time*5))
+	u.glow(lamp,76*deck.scale,Color(1,.59,.16,.7+.15*sin(time*6)))
+	u.glow(lamp,23*deck.scale,Color("ffe9ac"))
+	for i in 8:
+		var x := fposmod(237*i-time*27*deck.dir,u.width+250)-125
+		u.draw_set_transform(Vector2(x,465+97*sin(i*8+time*.3)),0,Vector2(1,.17))
+		u.glow(Vector2.ZERO,420,Color("c2d8e929"))
+	u.draw_set_transform(Vector2.ZERO)
+	if departure:
+		for i in 24:
+			var f := fposmod(i/24.0+time*.28,1.0)
+			var ember := Vector2(deck.center.x*u.width-deck.dir*(156+395*f),571-27*f+21*sin(i*7+time))
+			u.glow(ember,24,Color(1,.61,.18,.64*(1-f)))
+			u.diamond(ember,2,Color(u.GOLD,1-f))
+
+
+static func caravan(u,scene: String,t: float,caption: String,status: String,departure := false) -> void:
+	var x: float = u.width/2
+	draw_caravan(u,scene,t,departure)
 	u.shade_foot()
 	u.label(caption,x,592,34,u.CREAM,true)
 	u.icon("shield",Vector2(x-146,648),40)
@@ -169,5 +306,5 @@ func migration(u,t: float) -> void:
 	var status := "城门  %d / %d"%[u.prep.gate_hp,C.GATE_HP]
 	if d.last_migration and d.stage_wave==1 and d.last_migration.gate_after==u.prep.gate_hp:
 		status = _repair(d.last_migration)
-	caravan(u,d.current_node,t,"抵达 · "+d.wave.node_name,status)
+	caravan(u,"migrate_"+ArmyTheme.DESTINATIONS[d.current_node],t,"抵达 · "+d.wave.node_name,status)
 	u.regions.skip_migration = Rect2(0,0,u.width,720)

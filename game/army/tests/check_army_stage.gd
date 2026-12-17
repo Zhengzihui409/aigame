@@ -753,8 +753,28 @@ func _paint_buildings(c: Node2D) -> void:
 		for level in range(1,4):
 			var p := Vector2(145+i*284,240+(level-1)*264)
 			var kind: String = Citadel.KINDS[i]
+			Citadel._plinth(c,p,kind,level)
 			Citadel.facade(c,p,kind,level)
 			Citadel._growth(c,p,level,kind,0)
+			if kind == "morgue":
+				Citadel._niches(c,p,level,level-1,0)
+			elif kind == "furnace":
+				var town := Citadel.new()
+				town._hearth(c,p,level,0)
+
+
+func _growth_headless() -> void:
+	var canvas := Node2D.new()
+	viewport.add_child(canvas)
+	var draws := [0]
+	canvas.draw.connect(func():
+		_paint_buildings(canvas)
+		draws[0] += 1)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await process_frame
+	await process_frame
+	check(draws[0] > 0,"submit every Lv1-3 facade and addition")
+	canvas.free()
 
 
 func _building_sheet() -> void:
@@ -766,6 +786,13 @@ func _building_sheet() -> void:
 	canvas.draw.connect(_paint_buildings.bind(canvas))
 	var frame := await _frame()
 	check(frame.save_png(folder.path_join("buildings-sheet.png")) == OK,"building review")
+	for i in Citadel.KINDS.size():
+		# Exclude the rank diamonds, compare painted architecture only.
+		var previous := PackedByteArray()
+		for row in 3:
+			var upper := frame.get_region(Rect2i(45+i*284,12+row*264,200,210)).get_data()
+			check(upper != previous,"distinct facade "+Citadel.KINDS[i]+" "+str(row+1))
+			previous = upper
 	canvas.queue_free()
 	stage.show()
 
@@ -1112,10 +1139,13 @@ func _chapter_combat(render: bool, dense: bool) -> void:
 	check(_effects("siphon_heal").size() >= 2,"lich mass heal")
 	print("COMBAT ",b.d.units.size()," active, effects=",stage._fx.pool.filter(func(f): return f.end > 0).size())
 	check(_effects("furnace_distill").size() == 1 and b.d.furnace_mana_gained == 6,"single aggregate return")
+	check(stage._citadel.furnace_flare == Citadel.FLARE_SECONDS,"distillation ignites city hearth")
 	check(_effects("furnace_distill")[0].q == Citadel.PLOTS[0],"soul returns to a real furnace")
 	check(stage._fx.warnings.size() == int(dense),"no false warnings")
 	var before := b.state_hash()
 	stage.tick_visual(0.18,false)
+	check(stage._citadel.furnace_flare < Citadel.FLARE_SECONDS and stage._citadel.furnace_flare > 0,
+		"flare decays on visual clock")
 	for caster in [alpha,brood,lich]:
 		check(is_equal_approx(stage._fx.last_seen[caster.uid].pose.cast,1.0-0.18/0.78),
 			caster.kind+" summon drives the rendered pose")
@@ -1577,6 +1607,7 @@ func _check_siege_contacts(render: bool) -> void:
 	check(Geometry2D.triangulate_polygon(stage._wing_points).size() > 0,"valid crenellated wall")
 	for timed in [false,true]:
 		var b := _chapter_battle("n2a",2) if timed else _fixture()
+		b.d.wave.theme = "outpost"
 		stage.bind(b)
 		var keep := stage._camp_rect(stage._camp_kind())
 		check(stage._camp_kind() == ("bastion" if timed else "keep") and
@@ -1634,7 +1665,7 @@ func _check_siege_contacts(render: bool) -> void:
 	var reference := stage.world_to_screen(Vector2(500,350))
 	stage.consume_events(siege.step())
 	check(stage._post_kind(0) == "camp_ruin_wood" and stage._post_kind(1) == "barrack" and
-		stage._camp_kind() == "bastion","wood breaks independently")
+		stage._camp_kind() == "iron","wood breaks independently")
 	_place(siege,"skeleton",0,C.CAMP_X-30,0)
 	stage.sync_state()
 	stage.consume_events(siege.step())
@@ -1700,7 +1731,7 @@ func _draw_siege(render: bool) -> void:
 	stage.bind(assault)
 	stage.consume_events(assault.step())
 	stage.tick_visual(0.12,false)
-	check(stage._camp_kind() == "bastion" and _effects("spark").any(func(f): return f.siege == "camp")
+	check(stage._camp_kind() == "iron" and _effects("spark").any(func(f): return f.siege == "camp")
 		and _effects("spark").any(func(f): return f.siege == "post1"),"timed siege hits stone and wood")
 	if render:
 		await _capture("v111-siege-hits")
@@ -1948,6 +1979,16 @@ func _danger_crowd(render: bool) -> void:
 			danger += int(exposed)
 			check(fx.in_warning(u.display_pos) == exposed,"smoothed feet preserve exact slam membership")
 	check(danger == 7 and before == b.state_hash(),"warning includes boundary without moving the simulation")
+	if not render and "benchmark" in OS.get_cmdline_user_args():
+		# Same 32-unit snapshot and warning. Measure CPU refresh only, excluding drawing.
+		var samples := []
+		for i in 105:
+			var start := Time.get_ticks_usec()
+			stage.tick_visual(C.STEP/3,false)
+			if i >= 15:
+				samples.append(Time.get_ticks_usec()-start)
+		samples.sort()
+		print("INTERMEDIATE ",viewport.size.x," median_us=",samples[45]," p95_us=",samples[85])
 	if render:
 		var frame := await _capture("v112-danger-32")
 		check(stage._state.units.all(func(u): return not u.pose.has("anchors") and not u.pose.has("draw_layer")),
@@ -1962,12 +2003,308 @@ func _danger_crowd(render: bool) -> void:
 		await _measure("v112-danger-32")
 
 
+# Measure the actual text and touch regions without loading saves or entering
+# the game's process loop. This also runs with the headless canvas driver.
+class PanelProbe extends "res://army/view/army_main.gd":
+	var pieces := {}
+	var panel_rect := Rect2()
+	var fits := true
+
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_DISABLED
+		add_child(stage)
+		stage.hide()
+		sound.free()
+
+	func _draw() -> void:
+		pass
+
+	func dialog(w: float, h: float) -> void:
+		panel_rect = Rect2((width-w)/2,360-h/2,w,h)
+
+	func label(s: String,x: float,y: float,size := 18,color := CREAM,title := false,left := false) -> void:
+		var font := SERIF if title else SANS
+		var span := font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size)
+		pieces[s+str(pieces.size())] = Rect2(x if left else x-span.x/2,y-span.y/2,span.x,span.y)
+
+	func button(key: String,r: Rect2,s: String,style := "",size := 18) -> void:
+		var font := SERIF if style == "gold" else SANS
+		fits = fits and r.size.y >= 48 and font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x <= r.size.x
+		pieces[key] = r
+
+
+func _panel_layout(u: PanelProbe, key: String, prep: bool) -> void:
+	u.pieces.clear()
+	u.regions.clear()
+	u.fits = true
+	var place := {"type":"plot","plot":0} if key == "plot" else {"type":"building","id":key}
+	var rect: Rect2
+	if prep:
+		u.workshop.city.select(place)
+		u.workshop.city.draw(u)
+		rect = u.panel_rect
+		var stored: bool = key == "plot_1" and not u.prep.morgue.is_empty()
+		check(rect.size == Vector2(1040,372) if key == "plot" else
+			(rect.size.x == (780 if stored else 496) and rect.size.y <= (382 if stored else 272)),
+			"content sized "+key)
+	else:
+		place.screen_rect = u.stage.city_slot_screen_rect("plot_0" if key == "plot" else key)
+		u.city.select(place)
+		if key == "barrack_0" and not u.view.idle_cards.is_empty():
+			u.city.choice = u.view.idle_cards[0]
+		u.city.draw(u)
+		rect = u.city.bounds
+		check(rect.end.x < u.width-122 and rect.position.y >= 130 and not rect.has_point(place.screen_rect.get_center()),
+			"clear selected site and alerts "+key)
+		if key == "workshop" or (key == "barrack_0" and u.view.idle_cards.is_empty()):
+			check(rect.size.y <= 160,"no idle tray "+key)
+	check(u.fits and u.pieces.size() >= 3,"touch targets and button captions "+key)
+	var seen := {}
+	for text in u.pieces:
+		var box: Rect2 = u.pieces[text]
+		check(rect.encloses(box),"inside "+key+" "+text)
+		for other in seen:
+			if box.intersects(seen[other]):
+				check(false,"overlap "+key+" "+text+" / "+other)
+		seen[text] = box
+
+
+func _panel_cases(u: PanelProbe) -> void:
+	var b := _fixture()
+	b.d.city.gold = 500
+	b.d.city.gate_hp -= 100
+	for i in 5:
+		if i == 4:
+			b = _city_fixture(false)
+		u.run.d.city = b.d.city.duplicate(true)
+		u.run.d.city.phase = "prep"
+		u.run.battle = b
+		u.view = b.ui_state()
+		u.stage.bind(b)
+		var keys: Array = b.d.city.buildings.keys()
+		if i == 0:
+			keys.append("plot")
+		for key in keys:
+			_panel_layout(u,key,true)
+			_panel_layout(u,key,false)
+		if i == 0:
+			b.d.city.blueprints.append("furnace")
+			u.view = b.ui_state()
+			u.run.d.city.blueprints.append("furnace")
+			_panel_layout(u,"plot",true)
+			_panel_layout(u,"plot",false)
+			for j in 3:
+				check(b.confirm_build(j,["furnace","morgue","altar"][j]).ok,"inspector fixture")
+		else:
+			if i == 1:
+				b.d.city.morgue = _city_fixture(false).d.city.morgue
+			if i < 3:
+				for key in keys:
+					if key != "workshop":
+						check(b.confirm_upgrade(key).ok,"upgrade visible site")
+
+
+func _panels() -> void:
+	var u := PanelProbe.new()
+	u.width = viewport.size.x
+	u.stage.set_viewport_size(viewport.size)
+	u.stage.set_camera_x(u.stage.min_camera_x())
+	u.draw.connect(_panel_cases.bind(u),CONNECT_ONE_SHOT)
+	viewport.add_child(u)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await process_frame
+	await process_frame
+	check(u.pieces.size() > 0,"submitted panel probes")
+	u.free()
+
+
+class CountingBattle extends Battle:
+	var reads := 0
+
+	func ui_state() -> Dictionary:
+		reads += 1
+		return super.ui_state()
+
+
+func _tick_cache() -> void:
+	var b := CountingBattle.new()
+	var runner := _friendly(b,"skeleton",0,318,0)
+	_friendly(b,"archer",1,335,-5)
+	_place(b,"wolf",0,677,8)
+	stage.set_camera_x(0)
+	stage.set_overlay({})
+	stage.bind(b)
+	var reference := Stage.new()
+	reference.set_viewport_size(viewport.size)
+	for i in 6:
+		var before: Vector2 = stage._by_id[runner.uid].feet
+		var reads := b.reads
+		var events := b.step()
+		if i%2 == 0:
+			stage.consume_events(events)
+		else:
+			stage.tick_visual(0,false)
+		check(b.reads == reads+1 and stage._state.tick == b.d.tick,"one snapshot per step")
+		var cached := stage._state
+		var snapshot := b.snapshot()
+		var fresh := Battle.new()
+		check(fresh.restore(snapshot),"cold reference battle")
+		reference.bind(fresh)
+		for u in cached.units:
+			check(u.target_feet == reference._by_id[u.uid].feet,"target matches cold formation")
+		for frame in 3:
+			stage.tick_visual(C.STEP/3,false)
+			var actor: Dictionary = stage._by_id[runner.uid]
+			check(is_same(cached,stage._state) and b.reads == reads+1,"skip intermediate snapshot")
+			check(actor.feet.x > before.x and actor.feet.distance_to(before) < 5 and
+				actor.bar == actor.feet+actor.bar_offset,"smooth substep carries bar")
+			var pos := stage.world_to_screen(actor.display_pos)-Vector2(0,actor.height*0.46)
+			check(stage.unit_at_screen(pos).get("id") == runner.uid,"pick follows glide")
+			before = actor.feet
+	reference.free()
+	var feet: Vector2 = stage._by_id[runner.uid].feet
+	stage.tick_visual(1,true)
+	var last := b.reads
+	stage.tick_visual(1,true)
+	check(b.reads == last and stage._by_id[runner.uid].feet == feet,"paused cache freezes positions")
+	b.set_lane_command(0,Battle.RETREAT)
+	stage.tick_visual(0,true)
+	check(b.reads == last+1 and stage._state.lanes[0].command == Battle.RETREAT,"same-tick order")
+	b.d.units.erase(runner)
+	var replacement := _friendly(b,"wolf",0,501,0)
+	stage.tick_visual(0,true)
+	check(stage._by_id.has(replacement.uid) and not stage._by_id.has(runner.uid) and
+		not stage._smooth_feet.has(runner.uid),"same-count replacement invalidates cached feet")
+	stage.sync_state()
+	last = b.reads
+	stage.set_overlay({"hover_world":stage._by_id[replacement.uid].display_pos})
+	stage.tick_visual(0,true)
+	check(b.reads == last+1 and stage._actors.hovered == replacement.uid,"paused hover after refresh")
+	stage.set_overlay({})
+	stage.bind(null)
+
+
+func _regions(render: bool) -> void:
+	var api: Script = ArmyTheme
+	var regional := ArmyTheme.CELLS.has("landmarks_wc")
+	var texture := Image.new()
+	var atlas: Dictionary = ArmyTheme.CELLS.get("landmarks_wc",ArmyTheme.CELLS.camps_residents_wc)
+	var sheet := "landmarks_wc" if regional else "camps_residents_wc"
+	check(api.has_method("draw_landmark_wc" if regional else "draw_camp_wc"),"late-bound atlas API")
+	check(texture.load_png_from_buffer(FileAccess.get_file_as_bytes(ArmyTheme.DIR+sheet+".png")) == OK,
+		"regional source pixels")
+	var b := _fixture()
+	stage.set_camera_x(0)
+	stage.bind(b)
+	var west := PackedByteArray()
+	var wall := Rect2i(0,0,floori(viewport.size.x*0.5)-1,720)
+	if render:
+		stage.set_camera_x(-C.MAP_WIDTH/2)
+		west = (await _frame()).get_region(wall).get_data()
+		stage.set_camera_x(0)
+	for pair in [["wolf_gorge","wolf_valley","wolf"],["spider_nest","silk_forest","silk"],
+			["iron_fortress","iron_fortress","iron"],["bone_crypt","bone_tomb","tomb"],
+			["monarch_tomb","blood_moon","king"]]:
+		var theme: String = pair[0]
+		var kind: String = pair[2]
+		b.d.wave.camp_invulnerable = kind == "tomb"
+		b.d.camp_hp = b.d.wave.camp_hp/2.0
+		for key in [theme,pair[1]]:
+			b.d.wave.theme = key
+			stage.sync_state()
+			check(stage._camp_kind() == kind,"regional key "+key)
+		var rect := stage._camp_rect(kind)
+		var width := rect.size.x*1280/viewport.size.x
+		check(width >= 270 and width <= 295,"regional silhouette size "+kind)
+		var src: Rect2 = atlas[kind if regional else stage._fallback_camp()][0]
+		for lane in 2:
+			var hit := stage._map(Effects.siege_anchor("camp",lane))
+			check(rect.has_point(hit) and _source_pixel(texture,src,rect,hit).a > 0.95,
+				"opaque "+kind+" contact "+str(lane))
+		check(Landscape.air_weight(-1) == 0 and Landscape.valley_clip(Rect2(-500,0,480,150)).size.x == 0,
+			"wall stops "+theme)
+		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if render:
+			await _capture("v113-"+kind)
+			await _measure("v113-"+kind)
+			stage.set_camera_x(-C.MAP_WIDTH/2)
+			check((await _frame()).get_region(wall).get_data() == west,"no theme pixels west of wall "+kind)
+			stage.set_camera_x(0)
+		else:
+			await process_frame
+			await process_frame
+		b.d.camp_hp = 0
+		stage.sync_state()
+		check(stage._camp_kind() == "keep_ruin_stone","broken "+kind)
+	stage.bind(null)
+
+
+func _living_street(render: bool) -> void:
+	var town := Citadel.new()
+	var roads := Citadel.road_segments()
+	for spot in Citadel.FIXED.values()+Citadel.PLOTS:
+		var row := Vector2(spot.x,Citadel._row(spot))
+		var junction := Vector2(Citadel.CROSS,row.y)
+		check([spot,row] in roads and [junction,Vector2(0,383)] in roads and
+			roads.any(func(edge): return edge[1] == junction and edge[0].x <= row.x),
+			"door joins gate street "+str(spot))
+	town.update(0.1,false,1)
+	check(town.plot_light == [0.0,0.5,0.0] and Citadel.EMPTY.v < 0.7,"only selected plot brightens")
+	town.update(0.2,false)
+	check(town.plot_light == [0.0,0.0,0.0],"release dims plot")
+	town.busy(Citadel.PLOTS[0])
+	for i in 28:
+		town.update(0.1,false)
+	check(town.residents.all(func(a): return a.mood == "busy" and a.p.distance_to(Citadel.PLOTS[0]) < 60),
+		"whole crew reaches work site")
+	town.update(1,true)
+	var cart: Vector2 = town.residents[1].p
+	town.update(3,true)
+	check(town.residents[1].p == cart and cart.y < Citadel.ROWS[0] and town.residents[0].out
+		and town.residents[0].mood == "alert","sustained danger clears traffic")
+	var b := _city_fixture(false)
+	var place: Dictionary = Citadel._display_sites(b.d.city).filter(func(s): return s.get("kind") == "morgue")[0]
+	check(place.occupied == 2 and b.d.city.buildings[place.id].capacity == 3,"two occupied, one dark niche")
+	stage.set_camera_x(stage.min_camera_x())
+	stage.bind(b)
+	var queue := []
+	var slot: Dictionary = stage._state.city.barracks[0]
+	Citadel._rally(queue,slot,Citadel.FIXED.barrack_0,stage._city_projection())
+	check(not queue.is_empty() and queue[0][1].x > stage._map(Citadel.FIXED.barrack_0).x,
+		"production clock moves preview east")
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if render:
+		await _capture("v113-street")
+		await _measure("v113-street")
+	else:
+		await process_frame
+		await process_frame
+	var forge := _chapter_battle("n2a",3)
+	_furnaces(forge)
+	stage.bind(forge)
+	stage._citadel.flare_furnace()
+	stage.tick_visual(1,true)
+	check(stage._citadel.furnace_flare == Citadel.FLARE_SECONDS,"pause freezes flare")
+	stage.tick_visual(0.96,false)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if render:
+		await _capture("v113-distill")
+		await _measure("v113-distill")
+	else:
+		await process_frame
+		await process_frame
+	stage.tick_visual(2,false)
+	check(stage._citadel.furnace_flare == 0,"flare settles without another event")
+	stage.set_camera_x(0)
+	stage.bind(null)
+
+
 func _run() -> void:
 	# The dummy renderer cannot read pixels or measure draw calls. Run the actual
 	# projection, picking and simulation-isolation checks on both drivers.
 	var renders := DisplayServer.get_name() != "headless"
 	var combat_only := renders and "combat" in OS.get_cmdline_user_args()
-	if OS.get_cmdline_user_args().size():
+	if renders and OS.get_cmdline_user_args().size():
 		folder = OS.get_cmdline_user_args()[0]
 	var render_log := RenderLog.new()
 	OS.add_logger(render_log)
@@ -1978,6 +2315,8 @@ func _run() -> void:
 	await _audio()
 	_roster()
 	_boss_clocks()
+	if not renders:
+		await _growth_headless()
 	if renders and not combat_only:
 		var screen := Sprite2D.new()
 		screen.centered = false
@@ -2000,6 +2339,10 @@ func _run() -> void:
 		print("WINDOW ",root.size," stage=",viewport.size," driver=",DisplayServer.get_name())
 		check(root.size == viewport.size,"window size")
 		stage.set_viewport_size(viewport.size)
+		_tick_cache()
+		await _panels()
+		await _living_street(renders)
+		await _regions(renders)
 		_ranks_and_orders()
 		_crossing()
 		_boss_clearance()

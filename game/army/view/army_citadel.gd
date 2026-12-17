@@ -13,13 +13,21 @@ const PLOTS := [Vector2(-391,250),Vector2(-505,438),Vector2(-349,437)]
 const GOLD := Color("ffda91")
 const ICE := Color("a1e0eb")
 const NIGHT := Color("0f192b")
-const PATHS := [[Vector2(-621,343),Vector2(-92,350)],
-	[Vector2(-517,498),Vector2(-122,491)],[Vector2(-410,325),Vector2(-291,490)]]
+const SLATE := Color("505766")
+const RIM := Color("ab9e89")
+const EMPTY := Color("8593a8a8")
+const ROWS := [282.0,484.0]
+const ALLEY := -427.0
+const CROSS := -82.0
+const PATHS := [[Vector2(-621,ROWS[0]),Vector2(-105,ROWS[0])],
+	[Vector2(-590,ROWS[1]),Vector2(-122,ROWS[1])],
+	[Vector2(ALLEY,ROWS[0]),Vector2(ALLEY,ROWS[1])]]
+const FLARE_SECONDS := 1.52
+var furnace_flare := 0.0
+var plot_light := [0.0,0.0,0.0]
 var residents := []
 var work_site := Vector2.INF
 var work_left := 0.0
-var alert_left := 0.0
-var threatened := false
 
 
 func _init() -> void:
@@ -35,28 +43,58 @@ func busy(point: Vector2) -> void:
 		work_left = 3.2
 
 
-func update(delta: float, danger: bool) -> void:
-	if danger and not threatened:
-		alert_left = 2.7
-	threatened = danger
-	alert_left = maxf(0,alert_left-delta)
+func flare_furnace() -> void:
+	furnace_flare = FLARE_SECONDS
+
+
+static func _row(spot: Vector2) -> float:
+	return ROWS[0] if spot.y < 350 else ROWS[1]
+
+
+static func _walk(p: Vector2, target: Vector2, stride: float) -> Vector2:
+	# Turn through the nearest cross street, never diagonally through a house.
+	if p.y > ROWS[1]:
+		p = p.move_toward(Vector2(p.x,ROWS[1]),stride)
+		return p
+	if p.y != target.y:
+		if p.y in ROWS:
+			var junction := ALLEY
+			for x in [-626.0,CROSS]:
+				if absf(p.x-x)+absf(target.x-x) < absf(p.x-junction)+absf(target.x-junction):
+					junction = x
+			if p.x != junction:
+				return p.move_toward(Vector2(junction,p.y),stride)
+		return p.move_toward(Vector2(p.x,target.y),stride)
+	return p.move_toward(target,stride)
+
+
+func update(delta: float, danger: bool, selected := -1) -> void:
+	furnace_flare = maxf(0,furnace_flare-delta)
+	for i in plot_light.size():
+		plot_light[i] = move_toward(plot_light[i],float(i == selected),delta*5)
 	work_left = maxf(0,work_left-delta)
 	for i in residents.size():
 		var actor: Dictionary = residents[i]
 		actor.clock += delta
-		if alert_left > 0:
+		if danger:
 			actor.mood = "alert"
 			actor.out = true
+			if actor.kind == "cart_skeleton":
+				var edge: float = ROWS[0]-24 if actor.p.y <= ROWS[0] else ROWS[1]+38
+				actor.p.y = move_toward(actor.p.y,edge,delta*164)
 			continue
 		var target: Vector2 = PATHS[i][int(actor.out)]
 		actor.mood = "idle"
 		var speed := 30.0+i*3
 		if work_left > 0:
 			actor.mood = "busy"
-			target = work_site+Vector2((i-1)*40,25+i*19)
-			speed = 117
-			actor.out = target.x >= actor.p.x
-		actor.p = actor.p.move_toward(target,speed*delta)
+			target = Vector2(work_site.x+(i-1)*42,_row(work_site))
+			speed = 253
+			actor.out = (work_site.x if actor.p == target else target.x) >= actor.p.x
+		if actor.p.y < ROWS[0]:
+			actor.p.y = move_toward(actor.p.y,ROWS[0],speed*delta)
+		else:
+			actor.p = _walk(actor.p,target,speed*delta)
 		if actor.p == target and work_left == 0:
 			actor.out = not actor.out
 
@@ -84,6 +122,19 @@ static func slots(city: Dictionary) -> Array:
 	return places
 
 
+static func _display_sites(city: Dictionary) -> Array:
+	# Allocation follows plot order, independent of painter's order or clipping.
+	var count: int = city.get("morgue",[]).size()
+	var places := slots(city)
+	for place in places:
+		place.spot = anchor(key_of(place),city)
+		if place.get("kind") == "morgue":
+			place.occupied = mini(count,city.buildings[place.id].capacity)
+			count -= place.occupied
+	places.sort_custom(func(a,b): return a.spot.y < b.spot.y)
+	return places
+
+
 static func _building(city: Dictionary, id: String) -> Dictionary:
 	var b: Dictionary = city.buildings[id]
 	var slot := -1
@@ -107,13 +158,76 @@ static func footprint(kind: String) -> Rect2:
 		_: return Rect2(-73,-127,146,147)
 
 
-static func facade(c: CanvasItem, p: Vector2, kind: String, level: int) -> void:
+static func road_segments() -> Array:
+	var roads := []
+	for y in ROWS:
+		roads.append([Vector2(-656,y),Vector2(CROSS,y)])
+		roads.append([Vector2(CROSS,y),Vector2(0,383)])
+	for x in [-626,ALLEY]:
+		roads.append([Vector2(x,ROWS[0]),Vector2(x,ROWS[1])])
+	for spot in FIXED.values()+PLOTS:
+		roads.append([spot,Vector2(spot.x,_row(spot))])
+	return roads
+
+
+static func street(c: Node2D, xf: Transform2D) -> void:
+	# Retained by Stage's ground layer. Broken curbs and staggered pavers
+	# share the paper underneath; no tile map or per-frame street rebuild.
+	var scale := xf.x.x*900/1280
+	for segment in road_segments():
+		var a: Vector2 = xf*segment[0]
+		var b: Vector2 = xf*segment[1]
+		var along := a.direction_to(b)
+		var n := along.orthogonal()
+		var half := scale*lerpf(21,34,absf(along.y))
+		var count := maxi(2,roundi(a.distance_to(b)/(scale*lerpf(24,13,absf(along.y)))))
+		var step := (b-a)/count
+		var fade := Color(NIGHT,0)
+		Ink.line(c,a,b,Color("1b213052"),half*2)
+		for s in [-1,1]:
+			var side: Vector2 = n*s*half
+			c.draw_primitive([a+side,b+side,b+side*1.48,a+side*1.48],
+				[Color(NIGHT,0.29),Color(NIGHT,0.29),fade,fade],[])
+			for i in range(1,count-1):
+				var q := a+step*i+side*(1+0.046*sin(i*4+s))
+				Ink.line(c,q,q+step*0.93,Color("22253487"),5*scale)
+				Ink.line(c,q,q+step*0.86,Color("b1a49265"),2*scale)
+		for row in 4:
+			var offset := n*half*(row*0.5-1)
+			for i in count:
+				var seed := sin(i*6.71+row*13.4+a.x)
+				var q := a+offset+step*(i+0.42*(row%2)+0.06*seed)
+				var d := step*0.93
+				var h := n*half*(0.44+0.033*seed)
+				var light := Color("aea595",0.09+0.05*seed)
+				var dark := Color("212738",0.19-0.1*seed)
+				c.draw_primitive([q,q+d,q+d+h,q+h-step*0.07],[light,light,dark,dark],[])
+
+
+static func _plinth(c: Node2D, p: Vector2, kind: String, level: int) -> void:
+	var width := 80 if kind in ["hall","workshop"] else 68
+	var a := p+Vector2(-width,-11)
+	var b := p+Vector2(width,-11)
+	var left := p+Vector2(-width*0.54,7)
+	var right := p+Vector2(width*0.54,7)
+	Ink.polyline(c,[a,left,right,b],Color("161e2ce0"),9,true)
+	if level >= 3:
+		for span in [[a,left],[left,right],[right,b]]:
+			for i in 4:
+				var start: Vector2 = span[0].lerp(span[1],i*0.25)
+				var end: Vector2 = span[0].lerp(span[1],i*0.25+0.23)
+				Ink.line(c,start,end,SLATE,6,true)
+				Ink.line(c,start+Vector2.UP*2,end+Vector2.UP*2,RIM,1.3,true)
+
+
+static func facade(c: CanvasItem, p: Vector2, kind: String, level: int, light := 0.0) -> void:
 	var id := kind if kind != "" else "empty"
 	var aspect: float = ArmyTheme.CELLS.buildings_wc[id][0].size.aspect()
 	var h := {"hall":170.0,"workshop":126.0,"barrack":125.0,"empty":83.0}.get(id,123.0) as float
 	h *= 0.94+level*0.045
 	var w := h*aspect
-	ArmyTheme.draw_building_wc(c,id,Rect2(p-Vector2(w*0.5,h),Vector2(w,h)))
+	var tint := EMPTY.lerp(Color.WHITE,smoothstep(0,1,light)) if kind == "" else Color.WHITE
+	ArmyTheme._cell(c,"buildings_wc",id,Rect2(p-Vector2(w*0.5,h),Vector2(w,h)),tint)
 
 
 static func draw_building_icon(canvas: CanvasItem, kind: String, level: int, rect: Rect2) -> void:
@@ -160,13 +274,24 @@ static func _portraits(c: Node2D, p: Vector2, b: Dictionary) -> void:
 		point += Vector2(5,-39)
 
 
-static func _rally(queue: Array, b: Dictionary, p: Vector2, xf: Transform2D) -> void:
-	var exit := xf*Vector2(0,383)
-	var start := p+Vector2(31,4)
+static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D) -> void:
+	var row := _row(spot)
+	var path := PackedVector2Array([xf*spot+Vector2(-20,-13),xf*Vector2(spot.x,row),
+		xf*Vector2(CROSS,row),xf*Vector2(0,383)+Vector2(0,8 if b.lane else -8)])
+	var distance := 0.0
+	for j in range(1,path.size()):
+		distance += path[j-1].distance_to(path[j])
 	for i in mini(3,b.card.batch):
-		var length: float = (b.progress-0.62)/0.38*start.distance_to(exit)-i*34
-		if length >= 0:
-			queue.append([b.card,start.move_toward(exit,length),length])
+		var length: float = (b.progress-0.62)/0.38*distance-i*34
+		if length < 0:
+			break
+		var left := length
+		for j in range(1,path.size()):
+			var span := path[j-1].distance_to(path[j])
+			if left <= span or j == path.size()-1:
+				queue.append([b.card,path[j-1].move_toward(path[j],left),length])
+				break
+			left -= span
 
 
 static func march(c: Node2D, queue: Array, time: float, visible: Rect2) -> void:
@@ -179,26 +304,137 @@ static func march(c: Node2D, queue: Array, time: float, visible: Rect2) -> void:
 		Actors.draw_live_preview(c,card.kind,card.organs,Rect2(q-Vector2(26,41),Vector2(52,45)),time+entry[2]*0.01)
 
 
-static func _growth(c: Node2D, p: Vector2, level: int, kind: String, time: float) -> void:
-	var tall := kind == "hall"
-	var heat := kind in ["furnace","workshop","mine"]
-	var lamp := p+Vector2(-19,-35)
-	c.draw_texture_rect(Actors.HALO,Rect2(lamp-Vector2(34,37),Vector2(68,74)),false,
-		Color("ffaf51",0.2+level*0.09+0.08*sin(time*7+p.x)))
+# Local offsets follow the doors, windows and chimneys of buildings_wc.
+const WINDOWS := {"hall":Vector2(27,-108),"workshop":Vector2(18,-47),"barrack":Vector2(22,-44),
+	"mine":Vector2(37,-62),"altar":Vector2(0,-79),"morgue":Vector2(28,-54),"furnace":Vector2(12,-38)}
+const ROOFS := {"hall":Vector2(-19,-176),"workshop":Vector2(-33,-132),"barrack":Vector2(30,-120),
+	"mine":Vector2(-12,-118),"altar":Vector2(-22,-123),"morgue":Vector2(17,-123),"furnace":Vector2(0,-126)}
+
+
+static func _pennant(c: Node2D, top: Vector2, tint: Color, time: float) -> void:
+	var tip := top+Vector2(-30,5*sin(time*3+top.x))
+	Ink.line(c,top+Vector2.DOWN*48,top+Vector2.UP*6,NIGHT,4,true)
+	Ink.line(c,top+Vector2.DOWN*47,top+Vector2.UP*5,RIM,1,true)
+	Ink.circle(c,top-Vector2(0,5),2.3,GOLD)
+	Ink.fill(c,[top,tip,tip+Vector2(8,10),tip+Vector2(1,21),top+Vector2(0,17)],tint.darkened(0.45))
+	Ink.line(c,top,tip,tint,1.7,true)
+	Ink.line(c,top+Vector2(-3,3),top+Vector2(-3,15),GOLD,1.5,true)
+
+
+static func _addition(c: Node2D, p: Vector2, kind: String, lane: int, time: float) -> void:
+	match kind:
+		"hall":
+			_pennant(c,p+Vector2(-42,-171),Color("b6987e"),time)
+			var bowl := p+Vector2(60,-34)
+			Ink.line(c,bowl,bowl+Vector2.DOWN*27,NIGHT,6,true)
+			Ink.fill(c,[bowl+Vector2(-11,0),bowl+Vector2(11,0),bowl+Vector2(5,9),bowl+Vector2(-5,9)],SLATE)
+			Ink.line(c,bowl-Vector2(10,0),bowl+Vector2(10,0),RIM,2,true)
+			_fire(c,bowl,24,time)
+		"barrack":
+			_pennant(c,p+Vector2(-48,-114),GOLD if lane else ICE,time)
+			for i in 3:
+				var foot := p+Vector2(-53+i*8,-9)
+				var tip := foot+Vector2(-7,-40+absf(i-1)*6)
+				Ink.line(c,foot,tip,Color("43302a"),3,true)
+				Ink.fill(c,[tip-Vector2(2,11),tip+Vector2(-4,2),tip+Vector2(4,0)],Color("bcc4cb"))
+			Ink.line(c,p+Vector2(-59,-25),p+Vector2(-35,-22),Color("553c32"),5,true)
+		"mine":
+			var rail := p+Vector2(-10,-34)
+			for i in 6:
+				var q := rail+Vector2(i*12,i*6)
+				Ink.line(c,q+Vector2(-7,7),q+Vector2(7,-7),Color("372a29"),4,true)
+			for side in [-1,1]:
+				var q := rail+Vector2(5,-5)*float(side)
+				Ink.line(c,q,q+Vector2(74,37),NIGHT,4,true)
+				Ink.line(c,q,q+Vector2(74,37),RIM,1,true)
+			var cart := p+Vector2(43,-12)
+			for i in 4:
+				Ink.circle(c,cart+Vector2(i*7-10,-19-5*(i%2)),6,SLATE.lightened(0.09*i))
+			Ink.fill(c,[cart+Vector2(-19,-20),cart+Vector2(19,-18),cart+Vector2(14,-1),cart+Vector2(-12,-3)],NIGHT)
+			Ink.line(c,cart+Vector2(-19,-20),cart+Vector2(19,-18),RIM,3,true)
+			for side in [-1,1]:
+				Ink.circle(c,cart+Vector2(10*side,0),6,SLATE)
+				Ink.circle(c,cart+Vector2(10*side,0),2,RIM)
+		"altar":
+			for side in [-1,1]:
+				var q := p+Vector2(61*side,-21)
+				Ink.line(c,q,q+Vector2.UP*81,NIGHT,13,true)
+				Ink.line(c,q,q+Vector2.UP*81,SLATE,8,true)
+				Ink.fill(c,[q+Vector2(-8,-80),q+Vector2(0,-98),q+Vector2(8,-80)],NIGHT)
+				for i in 3:
+					var rune := q-Vector2(0,27+17*i)
+					Ink.polyline(c,[rune+Vector2(-4,-5),rune,rune+Vector2(4,-5)],ICE,2,true)
+					Ink.line(c,rune,rune+Vector2.DOWN*6,ICE,1.6,true)
+		"morgue":
+			var apex := p+Vector2(-22,-76)
+			for side in [-1,1]:
+				var base := apex+Vector2(26*side,63)
+				var path := [base,base+Vector2(0,-41),apex+Vector2(14*side,8),apex]
+				Ink.polyline(c,path,NIGHT,13,true)
+				Ink.polyline(c,path,SLATE,10,true)
+				Ink.polyline(c,path,RIM,2,true)
+				for i in 3:
+					Ink.line(c,base+Vector2(-7,-i*19),base+Vector2(7,-i*19),RIM,2,true)
+		"furnace":
+			var top := p+Vector2(-28,-147)
+			Ink.line(c,top,top+Vector2.DOWN*72,NIGHT,18,true)
+			Ink.line(c,top+Vector2.LEFT*3,top+Vector2(-3,72),SLATE,6,true)
+			for i in 4:
+				var q := top+Vector2(0,i*19)
+				Ink.line(c,q-Vector2(12,0),q+Vector2(12,0),SLATE,6,true)
+				for side in [-1,1]:
+					Ink.circle(c,q+Vector2(7*side,0),1.5,RIM)
+		"workshop":
+			var post := p+Vector2(63,-86)
+			Ink.line(c,post,post+Vector2.DOWN*79,NIGHT,5,true)
+			Ink.line(c,post,post+Vector2.LEFT*30,NIGHT,5,true)
+			var spool := post+Vector2(-17,19)
+			Ink.line(c,spool,spool+Vector2.UP*19,NIGHT,2)
+			Ink.line(c,spool+Vector2.UP*9,spool+Vector2.DOWN*9,SLATE,16)
+			for i in 4:
+				Ink.line(c,spool+Vector2(-8,-5+4*i),spool+Vector2(8,-8+4*i),ICE,2,true)
+			Ink.line(c,spool+Vector2(-6,15),spool+Vector2(11,-14),Color.WHITE,1.5,true)
+			c.draw_texture_rect(Actors.HALO,Rect2(spool-Vector2.ONE*29,Vector2.ONE*58),false,Color(ICE,0.65))
+
+
+static func _crest(c: Node2D, p: Vector2, kind: String) -> void:
+	var roof: Vector2 = p+ROOFS[kind]
+	for i in range(-1,2):
+		var base := roof+Vector2(12*i,19)
+		var tip := roof+Vector2(12*i,-29+absf(i)*16)
+		Ink.fill(c,[base-Vector2(4,0),tip,base+Vector2(4,0)],NIGHT)
+		Ink.line(c,base,tip,RIM,1.2,true)
+		Ink.circle(c,tip+Vector2(0,8),2.7,RIM)
+	Ink.polyline(c,[roof+Vector2(-18,-1),roof+Vector2(0,-8),roof+Vector2(18,-1)],NIGHT,4,true)
+	var lamps := [p+Vector2(-55,-51),p+Vector2(55,-103 if kind == "barrack" else -51)]
+	for lamp: Vector2 in lamps:
+		var side := signf(lamp.x-p.x)
+		Ink.line(c,lamp,lamp+Vector2(-12*side,-17),NIGHT,3,true)
+		Ink.line(c,lamp-Vector2(0,6),lamp+Vector2(0,8),NIGHT,11,true)
+		Ink.line(c,lamp-Vector2(0,4),lamp+Vector2(0,5),GOLD,6,true)
+	for lamp: Vector2 in lamps:
+		c.draw_texture_rect(Actors.HALO,Rect2(lamp-Vector2.ONE*23,Vector2.ONE*46),false,Color("ffab53a8"))
+
+
+static func _growth(c: Node2D, p: Vector2, level: int, kind: String, time: float, lane := 0) -> void:
 	if level >= 2:
-		var flag := p+Vector2(-38,-142 if tall else -99)
-		Ink.line(c,flag+Vector2(0,32),flag,NIGHT,3,true)
-		var tip := flag+Vector2(-23,sin(time*4+p.x)*4)
-		Ink.fill(c,[flag,tip,tip+Vector2(6,7),tip+Vector2(2,16),flag+Vector2(0,12)],Color("415777"))
-		Ink.line(c,flag,tip,GOLD,1.5,true)
-	if heat or level == 3:
+		_addition(c,p,kind,lane,time)
+	if level >= 3:
+		_crest(c,p,kind)
+	var lamp: Vector2 = p+WINDOWS[kind]*(0.94+level*0.045)
+	var warmth := ICE if kind == "altar" else Color("ffaf51")
+	c.draw_texture_rect(Actors.HALO,Rect2(lamp-Vector2(34,37),Vector2(68,74)),false,
+		Color(warmth,0.23+level*0.13+0.07*sin(time*7+p.x)))
+	if kind in ["workshop","furnace"] or level >= 3:
+		var source: Vector2 = p+ROOFS[kind]
+		if kind == "furnace" and level >= 2:
+			source = p+Vector2(-28,-147)
 		for i in 5:
 			var t := fposmod(time*0.38+i*0.2+p.y,1)
-			var q := p+Vector2(24+sin(t*5+p.x)*8+25*t,(-135 if tall else -96)-t*56)
-			var size := Vector2(33,51)*(0.7+t)
-			c.draw_texture_rect(Actors.HALO,Rect2(q-size*0.5,size),false,Color("babbbd",0.24*(1-t)))
-	if level == 3:
-		_ring(c,p-Vector2(0,6),64,Color(GOLD,0.44),time*0.07)
+			var q := source+Vector2(sin(t*5+p.x)*6+23*t,-t*54)
+			var size := Vector2(31,41)*(0.7+t)
+			var mist := ICE if kind in ["altar","morgue"] else Color("babbbd")
+			c.draw_texture_rect(Actors.HALO,Rect2(q-size*0.5,size),false,Color(mist,0.32*(1-t)))
 	_rank(c,p+Vector2(0,6),level)
 
 
@@ -218,42 +454,75 @@ static func _scaffold(c: Node2D, p: Vector2, progress: float, time: float) -> vo
 	Ink.arc(c,p-Vector2(0,42),25,-PI/2,TAU*progress-PI/2,38,Color(GOLD,fade),2.5,true)
 
 
+static func _niches(c: Node2D, p: Vector2, capacity: int, occupied: int, time: float) -> void:
+	for i in capacity:
+		var q := p+Vector2(18+(i-(capacity-1)*0.5)*22,-8)
+		var rim := [q+Vector2(-8,0),q+Vector2(-9,-20),q+Vector2(-5,-27),
+			q+Vector2(5,-27),q+Vector2(9,-20),q+Vector2(8,0),q+Vector2(-8,0)]
+		Ink.fill(c,rim.slice(0,6),NIGHT)
+		Ink.polyline(c,rim,SLATE,3,true)
+		if i < occupied:
+			Ink.line(c,q-Vector2(7,2),q+Vector2(7,-2),RIM,5,true)
+			Ink.circle(c,q+Vector2.UP*10,5,Color("538797"))
+			Ink.line(c,q+Vector2(-5,-15),q+Vector2(5,-15),ICE,2,true)
+			Ink.fill(c,[q+Vector2(-4,-18),q+Vector2(1,-29+sin(time*7+i)*2),q+Vector2(4,-18)],ICE)
+	for i in occupied:
+		var q := p+Vector2(18+(i-(capacity-1)*0.5)*22,-28)
+		c.draw_texture_rect(Actors.HALO,Rect2(q-Vector2.ONE*22,Vector2.ONE*44),false,Color("76effcdb"))
+
+
+func _hearth(c: Node2D, p: Vector2, level: int, time: float) -> void:
+	var q := p+Vector2(12,-31)
+	# The soul in Effects._distill lands 0.87 * 1.1 seconds after the event.
+	var age := FLARE_SECONDS-furnace_flare
+	var heat := smoothstep(0.0,0.956,age)*smoothstep(0,0.45,furnace_flare)
+	_fire(c,q,15+level*3+heat*25,time)
+	if level >= 2:
+		for i in range(-1,2):
+			var bar := q+Vector2(6*i,0)
+			Ink.line(c,bar,bar+Vector2.UP*15,NIGHT,2,true)
+	if heat > 0:
+		for i in 11:
+			var t := fposmod(age*1.75+i*0.31,1)
+			var spark := q+Vector2(sin(i*57.5)*t*43,-t*(46+i*3))
+			Ink.circle(c,spark,2.1-t,Color(ICE if i%2 else GOLD,(1-t)*heat))
+		c.draw_texture_rect(Actors.HALO,Rect2(q-Vector2(66,80),Vector2(132,137)),false,Color("ff8a24",heat))
+		c.draw_texture_rect(Actors.HALO,Rect2(q-Vector2(31,49),Vector2(62,64)),false,Color(ICE,heat))
+
+
 func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
 		time: float, visible: Rect2) -> Array:
 	var city: Dictionary = state.city
 	var marches := []
-	var count: int = city.get("morgue",[]).size()
-	var sites := slots(city)
-	sites.sort_custom(func(a,b): return anchor(key_of(a),city).y < anchor(key_of(b),city).y)
-	for place in sites:
+	for place in _display_sites(city):
+		if place.get("slot",-1) >= 0:
+			var camp: Dictionary = city.barracks[place.slot]
+			if state.window_open and not camp.card.is_empty() and camp.progress >= 0.62 \
+					and camp.next_tick > 0 and camp.next_tick < state.wave.time_limit_ticks:
+				_rally(marches,camp,place.spot,xf)
 		var key := key_of(place)
 		var kind: String = place.get("kind","")
-		var spot := anchor(key,city)
+		var spot: Vector2 = place.spot
 		var p := xf*spot
 		var building: Dictionary = city.buildings.get(key,{})
 		var level: int = building.get("level",1)
-		var occupied := mini(count,building.get("capacity",0))
-		count -= occupied
-		if not visible.intersects(Rect2(p-Vector2(108,196),Vector2(216,242))):
+		if not visible.intersects(Rect2(p-Vector2(108,258),Vector2(216,304))):
 			continue
-		c.draw_texture_rect(Actors.SHADOW,Rect2(p-Vector2(87,36),Vector2(174,52)),false,Color(0.34,0.33,0.4,0.44))
-		facade(c,p,kind,level)
 		if kind != "":
-			_growth(c,p,level,kind,time)
+			c.draw_texture_rect(Actors.SHADOW,Rect2(p-Vector2(92,30),Vector2(184,56)),false,Color("242232c0"))
+			_plinth(c,p,kind,level)
+		facade(c,p,kind,level,plot_light[place.plot] if kind == "" else 0.0)
+		if kind != "":
+			var lane: int = city.barracks[place.slot].lane if place.slot >= 0 else 0
+			_growth(c,p,level,kind,time,lane)
 		if place.get("slot",-1) >= 0:
 			var b: Dictionary = city.barracks[place.slot]
 			if not b.get("card",{}).is_empty():
 				_portraits(c,p,b)
-				if state.window_open and b.progress >= 0.62 and b.next_tick > 0 and b.next_tick < state.wave.time_limit_ticks:
-					_rally(marches,b,p,xf)
 		if kind == "morgue":
-			for i in building.capacity:
-				var q := p+Vector2(-18+18*i,-17)
-				Ink.line(c,q,q+Vector2(0,-11),NIGHT,9,true)
-				if i < occupied:
-					_fire(c,q,15,time+i)
-		if kind in ["furnace","altar"]:
-			_fire(c,p-Vector2(0,27),15+level*3,time)
+			_niches(c,p,building.capacity,place.occupied,time)
+		if kind == "furnace":
+			_hearth(c,p,level,time)
 		if (place.type == "plot" and place.plot == overlay.get("selected_city_plot",-1)) or key == overlay.get("selected_city_id",""):
 			_ring(c,p,79,ICE,time*0.23)
 		if work_left > 2 and work_site == spot and kind != "workshop":
@@ -266,12 +535,17 @@ func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
 		var alert: bool = resident.mood == "alert"
 		var t: float = resident.clock
 		var size := Vector2(51,51) if ghost else Vector2(51,68)
-		if alert:
-			size.y *= 0.84
 		c.draw_texture_rect(Actors.SHADOW,Rect2(p-Vector2(23,6),Vector2(46,13)),false)
-		p.y -= 8+sin(t*3)*4 if ghost else absf(sin(t*7))*2
-		var lamp := p+Vector2(15 if resident.out else -15,-31 if alert else -20)
-		c.draw_texture_rect(Actors.HALO,Rect2(lamp-Vector2(37,37),Vector2(74,74)),false,
-			Color("ffd384",0.83 if alert else 0.53))
-		ArmyTheme.draw_resident_wc(c,resident.kind,Rect2(p-size*Vector2(0.5,1),size),not resident.out)
+		p.y -= 8+sin(t*3)*4 if ghost else (0.0 if alert else absf(sin(t*7))*2)
+		if ghost:
+			var lamp := p+Vector2(19 if resident.out else -19,-16 if not alert else -27)
+			c.draw_texture_rect(Actors.HALO,Rect2(lamp-Vector2(37,37),Vector2(74,74)),false,
+				Color("ffd384",0.88 if alert else 0.53))
+			if alert:
+				c.draw_set_transform(p+Vector2(14,0),-0.52)
+				ArmyTheme.draw_resident_wc(c,resident.kind,Rect2(-size*Vector2(0.5,1),size))
+				c.draw_set_transform(Vector2.ZERO)
+				continue
+		var flip: bool = not resident.out if ghost else resident.out
+		ArmyTheme.draw_resident_wc(c,resident.kind,Rect2(p-size*Vector2(0.5,1),size),flip)
 	return marches

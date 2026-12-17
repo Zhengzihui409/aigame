@@ -109,32 +109,43 @@ func draw(u) -> void:
 	var s: Dictionary = u.prep
 	var x: float = u.width/2
 	if modal=="build":
+		u.stage.set_overlay({"show_world_bars":false,"tray_height":0,"selected_city_plot":plot})
 		_picker(u,x)
 	elif modal=="confirm":
 		RewardUI.confirm(u,target,choice)
 	elif modal=="site" and selected in s.buildings:
 		var b: Dictionary = s.buildings[selected]
-		var stored: bool = b.kind=="morgue" and s.morgue
-		var h := 438 if stored else 332
-		var y := 360-h*.5
-		u.dialog(886 if stored else 558,h)
-		_building(u,x,y+12,494,selected)
-		u.button("close",Rect2(x-241,y+249,124,53),"返回")
+		var stored: bool = b.kind == "morgue" and not s.morgue.is_empty()
+		var quote := City.preview_upgrade(s,selected)
+		var separate: bool = quote.has("cost") and (stored or b.kind in ["hall","barrack"])
+		var h := 208 + (64 if separate else 0) + (110 if stored else 0)
+		var y := 360-h*0.5
+		var row := y+140+(64 if separate else 0)
+		u.dialog(780 if stored else 496,h)
+		_building(u,x,y,b,quote)
+		var paired: bool = stored or b.kind in ["workshop","hall","barrack"] or quote.has("cost")
+		u.button("close",Rect2(x-228 if paired else x-110,row,122 if paired else 220,52),"返回")
+		if quote.has("cost"):
+			var balance := "余%d金"%quote.gold_after if quote.ok else "差%d金"%(quote.cost-s.gold)
+			var rect := Rect2(x-162,y+140,324,52) if separate else Rect2(x-94,row,322,52)
+			u.button("upgrade/"+selected,rect,"升级 %s   %s"%[u.RogueUI.price(quote,"金"),balance],"" if quote.ok else "off",19)
 		if b.kind=="hall":
 			var repair := City.preview_repair(s)
 			var label := "修门 +%d  ·  %d金"%[repair.repair,repair.cost] if repair.has("repair") else "城门完好"
-			u.button("repair",Rect2(x-92,y+249,325,53),label,"ice" if repair.ok else "off",20)
+			u.button("repair",Rect2(x-94,row,322,52),label,"ice" if repair.ok else "off",20)
+		elif b.kind=="workshop":
+			u.button("workshop",Rect2(x-94,row,322,52),"缝魂","ice",20)
 		elif b.kind=="barrack":
-			var slot: int = s.barracks.find_custom(func(row): return row.instance_id==selected)
+			var slot: int = s.barracks.find_custom(func(entry): return entry.instance_id==selected)
 			var camp: Dictionary = s.barracks[slot]
-			u.button("camp/%d"%slot,Rect2(x-90,y+249,221,53),"换产" if camp.card_id else "空营 · 编入","ice",20)
-			u.button("lane/%d"%slot,Rect2(x+144,y+249,96,53),u.LANES[camp.lane])
+			u.button("camp/%d"%slot,Rect2(x-94,row,212,52),"换产" if camp.card_id else "空营 · 编入","ice",20)
+			u.button("lane/%d"%slot,Rect2(x+130,row,98,52),u.LANES[camp.lane])
 		elif stored:
 			page = mini(page,s.morgue.size()-1)
-			RewardUI.remains(u,s.morgue[page],Rect2(x-365,y+315,730,99),true)
-			u.label("寄存  %d / %d"%[s.morgue.size(),s.morgue_capacity],x+32,y+275,19,u.MUTED)
+			RewardUI.remains(u,s.morgue[page],Rect2(x-365,row+63,730,99),true)
+			u.label("寄存  %d / %d"%[s.morgue.size(),s.morgue_capacity],x+14,row+26,19,u.MUTED)
 			if s.morgue.size()>1:
-				u.button("shelf/%d"%((page+1)%s.morgue.size()),Rect2(x+167,y+249,80,53),">")
+				u.button("shelf/%d"%((page+1)%s.morgue.size()),Rect2(x+148,row,80,52),">")
 
 
 func _effect(b: Dictionary,next := {}) -> String:
@@ -156,61 +167,55 @@ func _effect(b: Dictionary,next := {}) -> String:
 	return text
 
 
-func _building(u,x: float,y: float,w: float,id: String) -> void:
+func _building(u,x: float,y: float,b: Dictionary,p: Dictionary) -> void:
 	var s: Dictionary = u.prep
-	var b: Dictionary = s.buildings[id]
-	var p := City.preview_upgrade(s,id)
 	var c := {}
 	var title: String = b.name
 	for i in s.barracks.size():
 		var slot: Dictionary = s.barracks[i]
-		if id == slot.instance_id:
+		if selected == slot.instance_id:
 			title = "%d号营"%(i+1)
 			if slot.card_id:
 				c = City.resolve_card(s,s.cards[slot.card_id],b.interval_pct)
 
 	if c:
-		u.face(c,x-89,y+54,72)
+		u.face(c,x-115,y+54,72)
 	else:
-		_crest(u,b.kind,Vector2(x-88,y+54),b.level)
+		_crest(u,b.kind,Vector2(x-115,y+54),b.level)
 	u.label(title,x+34,y+38,23,u.GOLD,true)
 	var period := "   "+("%.2f"%c.interval_sec).trim_suffix("0")+"s" if c else ""
 	if b.kind=="furnace" and p.has("cost"):
 		period = "  ·  地契不减免"
+	elif b.kind != "workshop" and not p.has("cost"):
+		period += "  ·  已满级"
 	u.label("Lv%d"%b.level+period,x+34,y+74,18,u.MUTED)
-	u.label(_effect(b,p.get("after",{})),x,y+115,19,u.ICE)
-	if b.kind == "workshop":
-		u.button("workshop",Rect2(x-128,y+145,256,52),"缝魂","ice")
-	elif p.has("cost"):
-		var balance := "余%d金"%p.gold_after if p.ok else "差%d金"%(p.cost-s.gold)
-		u.button("upgrade/"+id,Rect2(x-128,y+145,256,52),"升级 %s   %s"%[u.RogueUI.price(p,"金"),balance],"" if p.ok else "off")
-	else:
-		u.label("已满级",x,y+166,19,u.GOLD)
+	u.label(_effect(b,p.get("after",{})),x,y+113,19,u.ICE)
 
 
 func _picker(u,x: float) -> void:
-	u.dialog(1224,448)
-	u.label("空地 %d   ·   %d 金"%[plot+1,u.prep.gold],x,188,28,u.GOLD,true)
+	u.dialog(1040,372)
+	u.label("空地 %d   ·   %d 金"%[plot+1,u.prep.gold],x,205,25,u.GOLD,true)
 	for i in OPTIONS.size():
 		var k: String = OPTIONS[i]
 		var p := City.preview_build(u.prep,plot,k)
-		var cx := x+(i-2)*235
+		var cx := x+(i-2)*202
 		var locked := not p.has("after")
 		var special := k in Buildings.SPECIAL and not locked
-		u.hud._plate(u,Rect2(cx-113,231,226,247),Color("172638") if special else u.INK,
-			u.ICE if special else (u.EDGE))
-		_crest(u,k,Vector2(cx,283))
+		u.hud._plate(u,Rect2(cx-97,234,194,231),Color("172638") if special else u.INK,
+			u.ICE if special else u.EDGE)
+		_crest(u,k,Vector2(cx,282))
 		if locked:
-			u.draw_rect(Rect2(cx-106,240,212,90),Color("070f1ac7"))
+			u.draw_rect(Rect2(cx-91,240,182,86),Color("070f1ac7"))
 			u.hub._lock(u,Vector2(cx,281))
 		u.label(Buildings.NAMES[k],cx,339,22,u.MUTED if locked else (u.GOLD if special else u.CREAM),true)
+		var effect := _effect(Buildings.grade(k,1) if locked else p.after) if k!="barrack" else "+1 兵营"
+		u.label(effect,cx,375,18,u.MUTED if locked else u.ICE)
 		if locked:
-			u.label(p.reason,cx,410,19,u.MUTED)
+			u.label(p.reason,cx,427,19,u.MUTED)
 			continue
-		u.label(_effect(p.after) if k!="barrack" else "+1 兵营",cx,376,18,u.ICE)
 		var balance := "余%d金"%p.gold_after if p.ok else "差%d金"%(p.cost-u.prep.gold)
-		u.button("build/"+k,Rect2(cx-98,405,196,51),"%d金    "%p.cost+balance,"thin" if p.ok else "off",19)
-	u.button("close",Rect2(x-120,503,240,51),"取消")
+		u.button("build/"+k,Rect2(cx-87,402,174,51),"%d金   "%p.cost+balance,"thin" if p.ok else "off",19)
+	u.button("close",Rect2(x-110,479,220,51),"取消")
 
 
 func _crest(u,kind: String,p: Vector2,_level := 1) -> void:

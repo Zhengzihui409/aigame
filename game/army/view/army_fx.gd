@@ -18,6 +18,13 @@ const HOME := Vector2(C.GATE_X-34,300)
 var pool: Array[Dictionary] = []
 var cursor := 0
 var clock := 0.0
+const GRAFT_TRIGGERS := {
+	"web_root":["web_silk",.42], "thorn_reflect":["thorn_shell",.38],
+	"plate_block":["iron_plate",.36], "poison_apply":["venom_sac",.42],
+	"siphon_heal":["soul_siphon",.48], "leech_heal":["leech_fang",.42],
+	"frost_apply":["frost_touch",.38],
+}
+var graft_pulse := {}
 var attack := {}
 var slam := {}
 var boss_summon_cast := {}
@@ -37,6 +44,10 @@ func _init() -> void:
 
 func advance(delta: float) -> void:
 	clock += delta
+	if not graft_pulse.is_empty():
+		for uid in graft_pulse.keys():
+			if graft_pulse[uid].until <= clock:
+				graft_pulse.erase(uid)
 	for i in range(exits.size()-1,-1,-1):
 		if clock >= exits[i].start+exits[i].duration:
 			exits.remove_at(i)
@@ -116,6 +127,9 @@ func consume(events: Array, city := {}) -> void:
 	for e in events:
 		var id: int = e.get("uid",-1)
 		var lane: int = e.get("lane",0)
+		if id >= 0 and GRAFT_TRIGGERS.has(e.type):
+			var trigger: Array = GRAFT_TRIGGERS[e.type]
+			graft_pulse[id] = {"organ":trigger[0],"until":clock+trigger[1],"span":trigger[1]}
 		match e.type:
 			"spawn":
 				if e.get("is_boss",false):
@@ -201,7 +215,7 @@ func consume(events: Array, city := {}) -> void:
 					hurt[target] = clock+0.2
 			"poison_apply","poison_tick":
 				if last_seen.has(e.target):
-					_add(e.type,_at(e.target),0.65,Vector2.ZERO,Color("98fa29"),e.target)
+					_add(e.type,_at(e.target),0.65,Vector2.ZERO,Color("98fa29"),e.target,id if e.type == "poison_apply" else -1)
 			"leech_heal":
 				var source: int = victims.get(Vector2i(id,e.tick),-1)
 				if last_seen.has(id) and last_seen.has(source):
@@ -258,8 +272,10 @@ func consume(events: Array, city := {}) -> void:
 				exits.append({"pose":actor.pose.duplicate(),"mode":mode,"kind":actor.kind,
 					"reason":e.type,"part":actor.part,"start":clock,"duration":duration})
 			last_seen.erase(e.uid)
+			graft_pulse.erase(e.uid)
 		elif e.type == "wave_end":
 			last_seen.clear()
+			graft_pulse.clear()
 
 
 func _curve(a: Vector2, b: Vector2, t: float, height: float) -> Vector2:
@@ -585,6 +601,23 @@ func _blast(c: Node2D, project: Callable, origin: Vector2, radius: float, t: flo
 
 
 
+# Actor sockets already include project(), facing and animation. Only the
+# fallback uses a projected world point when a source has left the scene.
+func _socket(uid: int, key: String, fallback: Vector2) -> Vector2:
+	if last_seen.has(uid):
+		var actor: Dictionary = last_seen[uid]
+		if key == "soul_siphon" and actor.has("pose") and actor.pose.has("lamp_point"):
+			return actor.pose.lamp_point
+		if actor.has("graft_points"):
+			return actor.graft_points.get(key,fallback)
+	return fallback
+
+
+func _torso(uid: int, feet: Vector2) -> Vector2:
+	var h: float = last_seen[uid].get("height",58.) if last_seen.has(uid) else 58.
+	return _socket(uid,"chest",feet-Vector2(0,.5*h))
+
+
 func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true) -> void:
 	var lights := []
 	var webs := []
@@ -629,7 +662,8 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 				if last_seen.has(f.source):
 					p = project.call(_at(f.source))
 				var dest: Vector2 = _at(f.seed_id) if last_seen.has(f.seed_id) else f.q
-				_siphon(c,p-Vector2(0,48),project.call(dest)-Vector2(0,32),t,lights)
+				var lamp := _socket(f.source,"soul_siphon",p-Vector2(0,48))
+				_siphon(c,lamp,_torso(f.seed_id,project.call(dest)),t,lights)
 			"frost_apply":
 				_frost_shards(c,p-Vector2(0,28),t,f.seed_id,lights)
 			"volatile_blast":
@@ -645,16 +679,24 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 				lights.append([Rect2(p-Vector2(83,67),Vector2(166,134)),Color(f.tint,fade*0.55)])
 			"poison_apply","poison_tick":
 				lights.append([Rect2(p-Vector2(44,77+t*30),Vector2(88,87)),Color(f.tint,fade*0.8)])
+				if f.type == "poison_apply" and t < .56 and last_seen.has(f.source):
+					var gland := _socket(f.source,"venom_sac",Vector2.INF)
+					if gland.is_finite():
+						var force := 1.-t/.56
+						lights.append([Rect2(gland-Vector2.ONE*19.,Vector2.ONE*38.),Color(f.tint,.56*force)])
+						for i in 4:
+							var v := Vector2.from_angle(-2.45+.64*i)
+							Ink.line(c,gland+v*t*24.,gland+v*(7.+26.*t),Color(f.tint,force),1.8,true)
 				_poison(c,p,t,f.seed_id)
 			"leech_heal":
 				if last_seen.has(f.source):
 					p = project.call(_at(f.source))
 				var dest: Vector2 = _at(f.seed_id) if last_seen.has(f.seed_id) else f.q
-				var end: Vector2 = project.call(dest)-Vector2(0,31)
+				var end := _socket(f.seed_id,"jaw",project.call(dest)-Vector2(0,31))
 				lights.append([Rect2(end-Vector2(29,29),Vector2(58,58)),Color("ff174a",fade)])
 				_leech(c,p-Vector2(0,22),end,t)
 			"thorn_reflect":
-				p.y -= 29
+				p = _socket(f.seed_id,"thorn_shell",p-Vector2(0,29))
 				for i in 10:
 					var v := Vector2.from_angle(i*TAU/10+f.seed_id)
 					var a := p+v*(13+25*t)
@@ -662,8 +704,11 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 					Ink.fill(c,[a-v.orthogonal()*5,b,a+v.orthogonal()*5],Color("ae4eff",fade))
 					Ink.line(c,a,b,Color("e7bcff",fade),2,true)
 			"plate_block":
-				p += Vector2(20,-34)
-				Ink.arc(c,p,19+t*16,-1.45,1.45,22,col,5*fade,true)
+				p = _socket(f.seed_id,"iron_plate",p+Vector2(20,-34))
+				var face := .0
+				if last_seen.has(f.seed_id) and last_seen[f.seed_id].has("pose"):
+					face = PI if last_seen[f.seed_id].pose.get("facing",1.) < 0. else .0
+				Ink.arc(c,p,14+t*16,face-1.45,face+1.45,22,col,5*fade,true)
 				for i in 6:
 					var v := Vector2.from_angle(i*TAU/6+0.4)
 					Ink.line(c,p+v*9,p+v*(21+13*t),Color(Color.WHITE,fade),2,true)
@@ -671,8 +716,8 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 				if last_seen.has(f.source):
 					p = project.call(_at(f.source))
 				var dest: Vector2 = _at(f.seed_id) if last_seen.has(f.seed_id) else f.q
-				var b: Vector2 = project.call(dest)-Vector2(0,26)
-				var a := p+Vector2(signf(b.x-p.x)*17,-41)
+				var b := _torso(f.seed_id,project.call(dest))
+				var a := _socket(f.source,"web_silk",p-Vector2(signf(b.x-p.x)*13,32))
 				var tip := a.lerp(b,minf(1,t*5))
 				Ink.line(c,a,tip,Color("1a3245",fade),3.4,true)
 				Ink.line(c,a,tip,Color("e4eff2",1-t*t),1.7,true)
