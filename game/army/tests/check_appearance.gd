@@ -2,6 +2,7 @@ extends "res://army/tests/check_army_ui.gd"
 
 
 func run() -> void:
+	_render_caches()
 	out = OS.get_environment("ARMY_UI_OUT")
 	if renders:
 		DirAccess.make_dir_recursive_absolute(out)
@@ -17,6 +18,35 @@ func run() -> void:
 			await _silhouettes()
 	print("APPEARANCE checks=",checks," failures=",failures)
 	quit(int(failures > 0))
+
+
+func _render_caches() -> void:
+	var fx := Main.Stage.Effects.new()
+	for i in fx.LIMIT+12:
+		fx._add("slash",Vector2.ZERO,.5 if i%2 else .2)
+	check(fx._active.size()==fx.LIMIT,"overflow replaces in place")
+	fx.advance(.3)
+	for i in fx.LIMIT/2:
+		check(fx._active[i]==2*i+1,"ring order after expiry")
+	fx.advance(.3)
+	check(fx._active.is_empty(),"no inactive effects submitted")
+	var slot_info := {"instance_id":"barrack_0","lane":0,"next_tick":40,"remaining_ticks":2,
+		"interval_ticks":100,"card":{"speed":60,"batch":2}}
+	var cache := {}
+	var spot := Vector2(-243,253)
+	var xf := Transform2D.IDENTITY
+	for i in 6:
+		match i:
+			1: slot_info.lane = 1
+			2: slot_info.cycle_ticks = 35
+			3: slot_info.card.speed = 490
+			4: spot.x -= 75
+			5: xf = xf.scaled(Vector2(1.25,1.25))
+		var cached := []
+		var fresh := []
+		Main.Stage.Citadel._rally(cached,slot_info,spot,xf,.01,cache)
+		Main.Stage.Citadel._rally(fresh,slot_info,spot,xf,.01)
+		check(cached==fresh and cached.size()==2 and cache.size()==1,"invalidate route %d"%i)
 
 
 func _heart() -> void:
