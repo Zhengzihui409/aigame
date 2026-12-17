@@ -11,7 +11,7 @@ const Lords = preload("res://army/data/lords.gd")
 const GREY := Color("92979d")
 const BOARDS := {
 	"units-bosses": Vector2i(3072, 2496),
-	"buildings-organs-relics": Vector2i(2688, 2030),
+	"buildings-organs-relics": Vector2i(2688, 2368),
 	"scenes": Vector2i(3200, 2950),
 	"rig-pose": Vector2i(2500, 1710),
 	"theme-ui": Vector2i(1920, 1080),
@@ -93,9 +93,41 @@ func _region(img: Image, box: Rect2i, tag: String, pad: int) -> void:
 	check(navy < maxi(6, ceili(.062*solid)), tag + " residual navy %d/%d" % [navy, solid])
 
 
+func _structures(img: Image) -> void:
+	var config := ConfigFile.new()
+	check(config.load(T.DIR+"structures_wc.png.import") == OK and
+		config.get_value("params","mipmaps/generate",false),"structures mipmap import")
+	var ids := ["gatehouse_intact","camp_ruin_wood","keep_ruin_stone","gatehouse_breached"]
+	check(T.CELLS.structures_wc.keys() == ids,"architectural grid order")
+	for i in ids.size():
+		var box := Rect2i(T.CELLS.structures_wc[ids[i]][0])
+		var tile := Rect2i(i%2*512,floori(i/2.0)*512,512,512)
+		check(tile.encloses(box.grow(8)),ids[i]+" padded cell")
+		var navy := 0
+		var rim := 0
+		var bleed := 0
+		# Check the exterior contour, leaving blue stone and arch shadows alone.
+		for x in range(box.position.x,box.end.x):
+			var first := true
+			for y in range(box.position.y,box.end.y):
+				var col := img.get_pixel(x,y)
+				if col.a8 == 0:
+					continue
+				if first:
+					first = false
+					var edge := img.get_pixel(x,y-6)
+					bleed += int(edge.a8 == 0 and edge.r8+edge.g8+edge.b8 > 0)
+				if col.a > 0.75 and img.get_pixel(x,y-1).a8 == 0:
+					rim += 1
+					navy += int(absi(col.r8-16) <= 6 and absi(col.g8-29) <= 6 and absi(col.b8-42) <= 6)
+		check(bleed >= box.size.x*0.98,ids[i]+" six texels of RGB padding")
+		check(rim > 0 and navy == 0,ids[i]+" clean navy matte")
+
+
 func _art() -> void:
 	var sizes := {"units_ally": 1536, "units_foe": 1536, "units_boss": 1536, "buildings_wc": 1536,
-		"camps_residents_wc": 1024, "organs_wc": 1024, "relics_wc": 768, "wings_wc": 1024}
+		"camps_residents_wc": 1024, "structures_wc": 1024, "organs_wc": 1024,
+		"relics_wc": 768, "wings_wc": 1024}
 	for key in sizes:
 		var img := _texture(key, Vector2i.ONE*sizes[key], true)
 		var tile := 256 if key in ["organs_wc", "relics_wc"] else 512
@@ -118,6 +150,8 @@ func _art() -> void:
 			check(sole.x > 0 and sole.x < box.size.x and sole.y <= box.size.y and
 				sole.y > .94*box.size.y, id + " local foot")
 		check(used*tile*height == sizes[key]*sizes[key], key + " all cells")
+		if key == "structures_wc":
+			_structures(img)
 		if key == "organs_wc":
 			var web := img.get_region(Rect2i(T.CELLS.organs_wc.web_silk[0]))
 			var threads := 0
@@ -142,8 +176,16 @@ func _art() -> void:
 		for box in prior:
 			check(not cut[0].grow(8).intersects(box.grow(8)), id + " independent piece")
 		prior.append(cut[0])
+	var plates := {}
 	for key in T.SCENES:
-		_texture(key, Vector2i(1800, 772) if key == "hub_20x9" else Vector2i(1600, 900), false)
+		var scene := _texture(key, Vector2i(1800, 772) if key == "hub_20x9" else Vector2i(1600, 900), false)
+		if key in ["citadel_courtyard","battle_valley"]:
+			plates[key] = scene
+	var seam := 0.0
+	for y in 900:
+		seam += absf(plates.citadel_courtyard.get_pixel(1599,y).get_luminance()-
+			plates.battle_valley.get_pixel(0,y).get_luminance())
+	check(seam/900 < .04,"source gate seam %.5f" % (seam/900))
 	for key in T.DESTINATIONS.values():
 		_texture("migrate_"+key, Vector2i(1280, 720), false)
 		_texture("migrate_"+key+"_wide", Vector2i(1600, 720), false)
@@ -151,7 +193,7 @@ func _art() -> void:
 		_texture("lord_"+key, Vector2i(640, 360), false)
 	for key in T.BOSSES.values():
 		_texture("boss_"+key, Vector2i(640, 360), false)
-	check(DirAccess.get_files_at(T.DIR).size() == 72, "36 textures with 36 import records")
+	check(DirAccess.get_files_at(T.DIR).size() == 74, "37 textures with 37 import records")
 
 
 func _contracts() -> void:
@@ -289,7 +331,7 @@ func _units() -> void:
 
 
 func _objects() -> void:
-	for i in 42:
+	for i in 46:
 		var box := Rect2(i%7*384, floori(i/7.0)*338, 382, 300)
 		c.draw_rect(box, GREY)
 		var rect := box.grow(-10)
@@ -319,10 +361,13 @@ func _objects() -> void:
 			id = ["bat_wing", "web_silk"][i-39]
 			T.draw_graft_wc(c, id, rect)
 			id += " / graft"
-		else:
+		elif i == 41:
 			id = "web_silk / dark"
 			c.draw_rect(box, T.SLATE_SOFT)
 			T.draw_organ_wc(c, "web_silk", rect)
+		else:
+			id = T.CELLS.structures_wc.keys()[i-42]
+			T.draw_structure_wc(c,id,rect)
 		_label(id, box.position.x+14, box.end.y+26, T.CREAM, 20)
 
 

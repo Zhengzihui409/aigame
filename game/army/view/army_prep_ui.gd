@@ -8,6 +8,7 @@ const City = preload("res://army/sim/army_city.gd")
 const Lords = preload("res://army/data/lords.gd")
 const Relics = preload("res://army/data/relics.gd")
 const C = preload("res://army/data/config.gd")
+const STAT_NAMES := {"hp":"生命","damage":"攻击","speed":"移速","cooldown":"攻间","reach":"射程","stable_ticks":"稳定"}
 const EFFECT := {
 	"bone_marrow":"战死裂生 2 名短命骨卒", "web_silk":"首击定身 2秒，再半速 3秒",
 	"wolf_fang":"目标余血不高于40%时伤害×1.5", "bat_wing":"移速 +25%",
@@ -260,6 +261,25 @@ func _scout(u,x: float) -> void:
 			u.label("%ds"%arrival if boss else "× %d"%counts[k],r.get_center().x,y+82,19,u.RED if boss else u.CREAM)
 
 
+static func preview_ability_text(p: Dictionary) -> String:
+	if not p.ok:
+		return ""
+	var gained: Array = p.after.organs.filter(func(id): return id not in p.before.organs)
+	if gained.size()==1:
+		var id: String = gained[0]
+		return "新增能力："+EFFECT.get(id,Organs.DEFS[id].effect)
+	# Three full names fit the narrow workbench. The product detail lists every effect.
+	var names := PackedStringArray()
+	for id in gained.slice(0,3):
+		names.append(Organs.DEFS[id].name)
+	return "新增 %d 项："%gained.size()+" · ".join(names)+("等" if gained.size()>3 else "")
+
+
+static func _fusion_cost(p: Dictionary,material: String) -> String:
+	var empty := "  ·  %d号营将空"%(p.empty_slot+1) if p.empty_slot>=0 else ""
+	return "消耗 "+material+"  ·  本次 0 灵"+empty
+
+
 func _forge(u,x: float) -> void:
 	var s: Dictionary = u.prep
 	ArmyTheme.draw_scene(u,"forge_room",Rect2(0,0,u.width,720))
@@ -269,63 +289,70 @@ func _forge(u,x: float) -> void:
 	u.icon("soul",Vector2(367,41),42)
 	u.label(str(s.mana),410,41,22,u.ICE)
 	var p := Forge.preview_fusion(s,base,mat)
-	var c := _resolved(s,base) if base else {}
-	var before := c
-	if p.ok:
-		c = p.after
+	var before: Dictionary = p.before if p.ok else (_resolved(s,base) if base else {})
+	var c: Dictionary = p.after if p.ok else before
 	var left := maxf(22,x-718)
-	_hosts(u,left,before,c)
+	_hosts(u,left,before,p)
 	_inventory(u,u.width-left-337)
-	if p.ok and (s.materials.size() if pool else s.cards.size())<=4:
-		var inherited: Array = p.after.organs.filter(func(k): return k not in p.before.organs)
-		var gained: String = inherited[0]
-		var caption: String = Organs.DEFS[gained].effect if inherited.size()==1 else "移植 %d 个器官"%inherited.size()
-		var note_x: float = u.width-left-168
-		u.panel(Rect2(note_x-164,574,328,52))
-		u.label(caption,note_x,600,18,u.ICE)
+	if base and mat in s.cards:
+		u.button("swap",Rect2(x-48,16,96,50),"⇄","ice",25)
 	# The idle figure suggests the first host. It never changes the selection.
 	if not c and s.cards:
 		c = _resolved(s,s.cards.keys()[0])
-	var frame := Rect2(x-178,115,356,282)
+	var frame := Rect2(x-178,80,356,282)
 	if c:
-		u.draw_circle(Vector2(x,258),149,Color("0b1724bf"),true,-1,true)
+		u.draw_circle(frame.get_center(),141,Color("0b1724bf"),true,-1,true)
 		u.portrait(c,frame,true)
-		u.label(c.name,x,423,27,u.CREAM,true)
+		var half_name: float = u.SERIF.get_string_size(c.name,HORIZONTAL_ALIGNMENT_LEFT,-1,27).x*.5
+		var baseline: float = 390+(u.SERIF.get_ascent(27)-u.SERIF.get_descent(27))*.5
+		u.draw_string_outline(u.SERIF,Vector2(x-half_name,baseline).round(),c.name,HORIZONTAL_ALIGNMENT_LEFT,-1,27,4,u.INK)
+		u.label(c.name,x,390,27,u.CREAM,true)
 		if base:
 			u.regions["info/face"] = frame
-			u.button("info/product",Rect2(x+142,399,48,48),"i")
-			var step := minf(56,520.0/c.organs.size())
+			u.button("info/product",Rect2(x+half_name+12,366,48,48),"i")
+			if p.ok:
+				u.panel(Rect2(x-236,421,472,43),Color("10232aee"),u.ICE)
+				u.label(preview_ability_text(p),x,443,20,u.ICE)
+			var step := minf(56,floorf(520.0/c.organs.size()))
 			for i in c.organs.size():
 				var id: String = c.organs[i]
-				var r := Rect2(x+(i-c.organs.size()*.5)*step,454,step,50)
+				var r := Rect2(x+(i-c.organs.size()*.5)*step,473,step,50)
 				var remove: bool = id in s.cards[base].grafts
 				u.regions[("remove/" if remove else "part/")+id] = r
 				ArmyTheme.thin_plate(u,r.grow(-1),ArmyTheme.SLATE_GLASS,u.ICE if p.ok and id not in p.before.organs else u.EDGE)
 				u._draw_organ_badge(u,id,r.grow(-4))
-			if c.organs.size()>10:
-				u.label("全部器官见详情",x,524,18,u.MUTED)
-	if base and mat in s.cards:
-		u.button("swap",Rect2(x-48,65,96,50),"⇄","ice",25)
 	if not base:
 		u.button("fill/0",Rect2(x-104,463,208,54),"选择主体","ice",21)
 	if not mat:
 		u.button("fill/1",Rect2(x-96,536,192,54),"选择副材")
 	else:
-		var name: String = _resolved(s,mat).name if mat in s.cards else Organs.DEFS[s.materials[mat].organ].name
-		var cost := "消耗 "+name
-		if p.ok and p.empty_slot>=0:
-			cost += "   ·   %d号营将空"%(p.empty_slot+1)
-		u.panel(Rect2(x-247,535,494,53),Color("211720e8"),u.EDGE)
-		u.label(cost if p.ok or not base else p.reason,x,561,20,u.RED,true)
-		if p.ok and p.conflicts:
-			u.label("丢弃重复器官 × %d"%p.conflicts.size(),x,606,18,u.RED)
+		var cost: String = p.reason
+		if p.ok:
+			cost = _fusion_cost(p,p.lost.name if p.lost else Organs.DEFS[s.materials[mat].organ].name)
+		elif not base:
+			cost = "消耗 "+(_resolved(s,mat).name if mat in s.cards else Organs.DEFS[s.materials[mat].organ].name)
+		var conflict: bool = p.ok and not p.conflicts.is_empty()
+		u.panel(Rect2(x-252,536,504,82 if conflict else 53),Color("211720ee"),u.EDGE)
+		u.label(cost,x,562,20,u.RED,true)
+		if conflict:
+			u.label("丢弃重复器官 × %d"%p.conflicts.size(),x,596,18,u.RED)
 	u.button("cancel",Rect2(x-193,635,133,57),"取消","" if base or mat else "off",20)
 	u.button("fuse",Rect2(x-48,635,241,57),"确认缝魂","primary" if p.ok else "off",23)
 
 
-func _hosts(u,left: float,before: Dictionary,after: Dictionary) -> void:
+func _hosts(u,left: float,before: Dictionary,p: Dictionary) -> void:
 	var s: Dictionary = u.prep
-	ArmyTheme.wood_plate(u,Rect2(left,106,337,573))
+	var after: Dictionary = p.after if p.ok else before
+	var changes := STAT_NAMES.keys().filter(func(k): return p.ok and before[k]!=after[k])
+	var warnings := []
+	if after and after.overload:
+		warnings.append(burden(after))
+	if after and after.over_mana_cap:
+		warnings.append("召援费超过灵力上限")
+	var production_y := 347+changes.size()*29
+	var footer_y := production_y+102
+	var bottom := footer_y+31*warnings.size()+(9 if p.ok else 40)
+	ArmyTheme.wood_plate(u,Rect2(left,106,337,(bottom if before else 560)-106))
 	u.label("主体",left+61,142,22,u.CREAM,true)
 	var ids: Array = s.cards.keys()
 	var offset_host := host_page*4
@@ -344,37 +371,38 @@ func _hosts(u,left: float,before: Dictionary,after: Dictionary) -> void:
 		u.label("选择一名宿主",left+168,512,21,u.MUTED,true)
 		return
 	u.label(before.name,left+169,297,23,u.CREAM,true)
-	var y := 335
-	var names := {"hp":"生命","damage":"攻击","speed":"移速","interval_sec":"出兵","cost":"召援","load":"负荷",
-		"cooldown":"攻间","reach":"射程","stable_ticks":"稳定"}
-	for key in names:
-		var a = before[key]
-		var b = after[key]
-		if a==b and key in ["cooldown","reach","stable_ticks"]:
-			continue
-		if key in ["cooldown","stable_ticks"]:
-			a *= C.STEP
-			b *= C.STEP
-		var unit := "s" if key in ["cooldown","stable_ticks","interval_sec"] else (" 灵" if key=="cost" else "")
-		if key=="load":
-			unit = " / %d"%after.capacity
-		var good: bool = (b>a)!=(key in ["interval_sec","cost","load","cooldown"])
-		var txt := str(b).trim_suffix(".0")+unit
-		if a!=b:
-			txt = str(a).trim_suffix(".0")+" → "+txt
+	var y := 332
+	for key in changes:
 		if key in ["hp","damage"]:
 			u.hud._mark(u,Vector2(left+38,y),"HOLD" if key=="hp" else "ATTACK",u.MUTED,.52)
-		elif key in ["cost","interval_sec"]:
-			u.icon("soul" if key=="cost" else "hourglass",Vector2(left+38,y),27)
-		u.label(names[key],left+87,y,18,u.MUTED)
-		var length: float = u.SANS.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,19).x
-		u.label(txt,left+309-length*.5,y,19,u.CREAM if a==b else (Color("91dbad") if good else u.RED))
-		y += 31
-	var warning := burden(after)
-	if warning:
-		u.label(warning,left+168,625,19,u.RED,true)
-	if after.over_mana_cap:
-		u.label("召援费超过灵力上限",left+168,653,18,u.RED)
+		var timed: bool = key in ["cooldown","stable_ticks"]
+		var scale := C.STEP if timed else 1.0
+		_host_row(u,left,y,STAT_NAMES[key],before[key]*scale,after[key]*scale,"s" if timed else "",key=="cooldown")
+		y += 29
+	y = production_y
+	u.draw_line(Vector2(left+25,y-23),Vector2(left+312,y-23),ArmyTheme.WOOD_EDGE)
+	u.icon("hourglass",Vector2(left+38,y),27)
+	u.icon("soul",Vector2(left+38,y+32),27)
+	var interval := "出兵间隔" if p.ok else "每批 %d · 间隔"%before.batch
+	_host_row(u,left,y,interval,before.interval_sec,after.interval_sec,"s",true)
+	_host_row(u,left,y+32,"每批增援" if p.ok else "增援",before.cost,after.cost," 灵",true)
+	_host_row(u,left,y+64,"负荷",before.load,after.load," / %d"%after.capacity,true)
+	for warning in warnings:
+		u.label(warning,left+168,footer_y,19,u.RED,true)
+		footer_y += 31
+	if not p.ok:
+		u.label("点 i 查看详情",left+168,footer_y,18,u.MUTED)
+
+
+func _host_row(u,left: float,y: float,title: String,a: float,b: float,unit: String,lower_better: bool) -> void:
+	var value := str(b).trim_suffix(".0")+unit
+	var color: Color = u.CREAM
+	if a!=b:
+		value = str(a).trim_suffix(".0")+" → "+value
+		color = Color("91dbad") if (b<a)==lower_better else u.RED
+	u.label(title,left+61,y,18,u.MUTED,false,true)
+	var length: float = u.SANS.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,19).x
+	u.label(value,left+309-length*.5,y,19,color)
 
 
 static func burden(card: Dictionary) -> String:
@@ -423,16 +451,16 @@ func _inventory(u,left: float) -> void:
 		var r := Rect2(cx-73,y-64,146,125)
 		var tint: Color = u.ICE if id==base or id==mat else u.EDGE
 		ArmyTheme.thin_plate(u,r,Color("101821a9"),tint)
-		_item(u,id,cx-13,y-15,74)
+		_item(u,id,cx-22,y-15,74)
 		var name: String = Units.DEFS[s.cards[id].kind].name if not pool else Organs.DEFS[s.materials[id].organ].name
 		var slot := Forge.slot_of(s,id)
 		if slot>=0:
-			u.label("%d营"%(slot+1),cx-53,y-47,18,u.GOLD)
+			u.label("%d营"%(slot+1),cx+46,y+6,18,u.GOLD)
 		if not pool and s.cards[id].grafts:
 			name += "+%d"%s.cards[id].grafts.size()
 		u.label(name,cx,y+38,18,u.CREAM,true)
 		u.button("info/"+id,Rect2(cx+22,y-60,48,48),"i")
-		u.regions["select/"+id] = r
+		u.regions["select/"+id] = Rect2(r.position,Vector2(95,r.size.y))
 	if ids.size()>6:
 		u.button("more/%d"%(offset-6),Rect2(left+20,602,80,50),"<","" if offset else "off")
 		u.label("%d / %d"%[1+floori(offset/6.0),ceili(ids.size()/6.0)],left+168,627)
@@ -509,7 +537,7 @@ func _dialog(u,x: float) -> void:
 		u.label("丢弃重复器官",x,227,29,u.RED,true)
 		for i in p.conflicts.size():
 			u.label(Organs.DEFS[p.conflicts[i]].name,x+(i%4-1.5)*145,291+floori(i/4.0)*43,20,u.GOLD)
-		u.label("消耗 "+p.lost.name+("   %d号营将空"%(p.empty_slot+1) if p.empty_slot>=0 else ""),x,404,21,u.RED)
+		u.label(_fusion_cost(p,p.lost.name),x,414,21,u.RED)
 		u.button("discard",Rect2(x+15,458,260,57),"丢弃并缝魂","danger",22)
 	elif modal == "enemy":
 		var c := Units.stats(detail)

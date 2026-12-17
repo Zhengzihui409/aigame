@@ -56,7 +56,8 @@ func _at(id: int) -> Vector2:
 	return u.get("display_pos",Vector2(u.x,u.y))
 
 
-func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE, seed_id := 0, source := -1) -> void:
+func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE, seed_id := 0,
+		source := -1, siege := "") -> void:
 	var f := pool[cursor]
 	f.type = kind
 	f.p = p
@@ -66,6 +67,7 @@ func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE,
 	f.end = clock+span
 	f.seed_id = seed_id
 	f.source = source
+	f.siege = siege
 	cursor = (cursor+1)%LIMIT
 
 
@@ -74,6 +76,19 @@ func _home(city: Dictionary, kind := "altar") -> Vector2:
 		if city.buildings.get(id,{}).get("kind") == kind:
 			return Citadel.anchor(id,city)
 	return HOME
+
+
+static func siege_anchor(key: String, lane: int) -> Vector2:
+	# Paint-space contacts expressed in world units. They project with the
+	# same lane, zoom and pan as the sprite, independent of attack type.
+	match key:
+		"gate":
+			return Vector2(C.GATE_X+15,C.LANE_Y[lane]-(32 if lane == 0 else 53))
+		"post":
+			return Vector2(C.BARRACKS_X-15,C.LANE_Y[lane]-30)
+		"camp":
+			return Vector2(C.CAMP_X-12,C.LANE_Y[lane]-(33 if lane == 0 else 39))
+	return Vector2(C.CAMP_X-6,361) # Stone breach between approaches.
 
 
 func consume(events: Array, city := {}) -> void:
@@ -109,6 +124,7 @@ func consume(events: Array, city := {}) -> void:
 			"hit","gate_hit","post_hit","camp_hit":
 				attack[id] = clock+0.28
 				var impact: Vector2
+				var siege := ""
 				if e.type == "hit":
 					hurt[e.target] = clock+0.20
 					if not last_seen.has(e.target):
@@ -116,22 +132,22 @@ func consume(events: Array, city := {}) -> void:
 					impact = _at(e.target)
 				else:
 					var key: String = e.type.trim_suffix("_hit")
-					var x := C.GATE_X if key == "gate" else (C.CAMP_X if key == "camp" else C.BARRACKS_X)
-					impact = Vector2(x,C.LANE_Y[lane])
-					shakes[key+str(lane) if key == "post" else key] = clock+0.24
-				_add("spark",impact,0.31,Vector2.ZERO,RED,id)
+					impact = siege_anchor(key,lane)
+					siege = key+str(lane) if key == "post" else key
+					shakes[siege] = clock+0.24
+				_add("spark",impact,0.31,Vector2.ZERO,RED,id,-1,siege)
 				if last_seen.has(id):
 					var actor: Dictionary = last_seen[id]
 					var tint := RED if actor.enemy else ICE
 					match actor.kind:
 						"archer":
-							_add("arrow",_at(id),0.21,impact,Color("e4d7bc"),id)
+							_add("arrow",_at(id),0.21,impact,Color("e4d7bc"),id,-1,siege)
 						"spider","enemy_spider","boss_broodmother":
-							_add("shot",_at(id),0.21,impact,Color("b2d575"),id)
+							_add("shot",_at(id),0.21,impact,Color("b2d575"),id,-1,siege)
 						"necromancer","enemy_mage","boss_crypt_lich":
-							_add("shot",_at(id),0.21,impact,FROST,id)
+							_add("shot",_at(id),0.21,impact,FROST,id,-1,siege)
 						_:
-							_add("slash",_at(id),0.18,impact,tint,id)
+							_add("slash",_at(id),0.18,impact,tint,id,-1,siege)
 			"furnace_distill":
 				_add(e.type,Vector2(e.x,e.y),1.1,_home(city,"furnace"),FROST)
 			"boss_enrage":
@@ -207,7 +223,7 @@ func consume(events: Array, city := {}) -> void:
 						_add("mist",_at(id),1.15)
 			"wave_end":
 				if e.result in ["VICTORY_BREACH","VICTORY_SIEGE"]:
-					_add("breach",Vector2(C.CAMP_X,350),1.3,Vector2.ZERO,RED)
+					_add("breach",siege_anchor("breach",0),1.3,Vector2.ZERO,RED,0,-1,"camp")
 	for e in events:
 		if e.type in ["kill","despawn","recycle"]:
 			var actor: Dictionary = last_seen.get(e.uid,{})
@@ -489,7 +505,7 @@ func _blast(c: Node2D, project: Callable, origin: Vector2, radius: float, t: flo
 
 
 
-func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
+func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true) -> void:
 	var lights := []
 	var webs := []
 	for f in pool:
@@ -497,6 +513,9 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 			continue
 		var t: float = (clock-f.start)/(f.end-f.start)
 		var p: Vector2 = project.call(f.p)
+		var shift := Vector2.ZERO
+		if shake_structures and f.siege != "" and f.siege != "gate":
+			shift = shake(f.siege)
 		if f.type in ["plate_block","thorn_reflect","poison_apply","poison_tick"] and last_seen.has(f.seed_id):
 			p = project.call(_at(f.seed_id))
 		if f.type == "construction" and p.x < visible.position.x-96:
@@ -566,7 +585,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 				var b: Vector2 = project.call(f.q)-Vector2(0,26)
 				Ink.line(c,a,a.lerp(b,minf(1,t*5)),Color("e4eff2",fade),1.7,true)
 			"slash":
-				var contact: Vector2 = project.call(f.q)-Vector2(0,32)
+				var contact: Vector2 = project.call(f.q)+(shift if f.siege != "" else Vector2(0,-32))
 				var dir := p.direction_to(contact)
 				var prev := contact+dir.rotated(-1.22+t)*24
 				for i in range(1,13):
@@ -579,7 +598,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 				var lift := 46.0+float(f.seed_id%5)*13 if home else 20.0
 				var trail := 0.26 if home else 0.46
 				p.y -= 55 if f.type == "arrow" else 29
-				target.y -= 28
+				target += shift if f.siege != "" else Vector2(0,-28)
 				for i in 18:
 					var a := maxf(0,t-trail*i/18)
 					var b := maxf(0,t-trail*(i+1)/18)
@@ -626,7 +645,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2) -> void:
 						var bone := dust-Vector2(0,sin(t*PI)*(12+j*4))
 						Ink.line(c,bone,bone+Vector2.from_angle(t*12+j)*7,col,3,true)
 				var size := 23.0 if f.type == "spark" else (120.0 if f.type == "breach" else 59.0)
-				p.y -= 24
+				p += shift if f.siege != "" else Vector2(0,-24)
 				lights.append([Rect2(p-Vector2.ONE*size,Vector2.ONE*size*2),col])
 				for i in (5 if size < 32 else 12):
 					var dir := Vector2.from_angle(i*2.4+f.seed_id)*size*(0.65+0.17*(i%4))

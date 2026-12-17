@@ -6,6 +6,7 @@ const Ink = preload("res://army/view/army_ink.gd")
 const GLOW := preload("res://art/halo.svg")
 const C = preload("res://army/data/config.gd")
 const CITY_LEFT := -820.0
+const BLEED := 0.22
 const AIR := {
 	"fog_crossing":[Color("292f4f12"),Color("98c2d342")],
 	"wolf_valley":[Color("122e4c2a"),Color("9be7fa52")],
@@ -23,47 +24,92 @@ static func plate(width: float) -> Rect2:
 	return Rect2(0,minf(0,(720-height)*0.66),width,height)
 
 
-static func paint(c: Node2D, _projection: Transform2D, width: float) -> void:
+static func plates(width: float) -> Array[Rect2]:
 	var right := plate(width)
-	var left := Rect2(right.position-Vector2(width,0),right.size)
-	var courtyard := ArmyTheme.scene_texture("citadel_courtyard")
-	var valley := ArmyTheme.scene_texture("battle_valley")
-	# Reflected, shaded bleed is only visible at the extreme zoom-out bounds.
-	# Each image remains 16:9 even in a 20:9 window.
-	for data in [[left,courtyard,-1],[right,valley,1]]:
-		var r: Rect2 = data[0]
-		var texture: Texture2D = data[1]
-		for x in [0,data[2]]:
-			for y in [-1,0,1]:
-				var pos := r.position+r.size*Vector2(x,y)
-				var size := r.size*Vector2(1 if x == 0 else -1,1 if y == 0 else -1)
-				c.draw_texture_rect(texture,Rect2(pos,size),false)
-	# Feather adjacent slivers of masonry across the join, without blurring
-	# the faces of the gates or moving their lit thresholds.
-	var feather := width*0.028
-	for side in [-1,1]:
-		var x: float = feather*side
-		var a := Vector2(0,right.position.y)
-		var b := Vector2(0,right.end.y)
-		var uv := Vector2(0 if side < 0 else 1,0)
-		var du := Vector2(x/width,0)
-		c.draw_primitive([a,b,b+Vector2(x,0),a+Vector2(x,0)],
-			[Color(Color.WHITE,0.5),Color(Color.WHITE,0.5),Color.TRANSPARENT,Color.TRANSPARENT],
-			[uv,uv+Vector2.DOWN,uv+Vector2.DOWN-du,uv-du],valley if side < 0 else courtyard)
-		var dark := Color("101a2c66")
-		c.draw_primitive([a,b,b+Vector2(x*1.8,0),a+Vector2(x*1.8,0)],
-			[dark,dark,Color(dark,0),Color(dark,0)],[])
-	# The seam is local x = 0 on both plates. Offset the two soft washes so
-	# the wall keeps its irregular stone edge even under magnification.
-	for side in [-1,1]:
-		var center := right.position+Vector2(feather*0.28*side,right.size.y*(0.5+0.19*side))
-		var size := Vector2(feather*4.2,right.size.y*1.08)
-		c.draw_texture_rect(GLOW,Rect2(center-size*0.5,size),false,Color("7992b22b"))
-	for edge in [left.position.x,right.end.x]:
-		var end: float = edge*1.4
-		var cold := Color("101a2b")
-		c.draw_primitive([Vector2(edge,-720),Vector2(edge,1440),Vector2(end,1440),Vector2(end,-720)],
-			[Color(cold,0.06),Color(cold,0.06),cold,cold],[])
+	return [Rect2(right.position-Vector2(width,0),right.size),right]
+
+
+static func _quad(c: Node2D, r: Rect2, colors: Array, tex: Texture2D = null,
+		uv := Rect2(0,0,1,1)) -> void:
+	c.draw_primitive([r.position,Vector2(r.end.x,r.position.y),r.end,Vector2(r.position.x,r.end.y)],
+		colors,[uv.position,Vector2(uv.end.x,uv.position.y),uv.end,Vector2(uv.position.x,uv.end.y)],tex)
+
+
+static func _strip(c: Node2D, tex: Texture2D, r: Rect2, u: float, span: float,
+		left: Color, right: Color, lip: float) -> void:
+	# Keep the top and bottom washes registered to the same source columns.
+	var clear := Color(Color.WHITE,0)
+	_quad(c,r,[left,right,right,left],tex,Rect2(u,0,span,1))
+	_quad(c,Rect2(r.position-Vector2(0,lip),Vector2(r.size.x,lip)),
+		[clear,clear,right,left],tex,Rect2(u,0.5/900,span,0))
+	_quad(c,Rect2(r.position.x,r.end.y,r.size.x,lip),
+		[left,right,clear,clear],tex,Rect2(u,899.5/900,span,0))
+
+
+static func _outskirts(c: Node2D, plate_rect: Rect2, tex: Texture2D, west: bool, extra: float) -> void:
+	var depth := plate_rect.size.x*BLEED
+	var r := plate_rect.grow_side(SIDE_LEFT if west else SIDE_RIGHT,extra)
+	var lip := depth*0.08
+	var wash := r.grow_side(SIDE_LEFT if west else SIDE_RIGHT,lip)
+	var night := Color("0e1726")
+	var sky := Color("263950")
+	var moss := Color("24343c")
+	var top := Rect2(wash.position-Vector2(0,depth),Vector2(wash.size.x,depth))
+	var bottom := Rect2(Vector2(wash.position.x,wash.end.y),top.size)
+	_quad(c,top,[night,night,sky,sky])
+	_quad(c,bottom,[moss,moss,night,night])
+	var clear := Color(Color.WHITE,0)
+	# Overlap irregular, feathered washes of the moss below the bridge.
+	# Each sample runs forward and fades out before the next one ends.
+	for i in 10:
+		var y := depth*(0.23+0.10*sin(i*3.8))
+		var pos := Vector2(r.position.x+r.size.x*(i+0.5)*0.1,r.end.y+y)
+		var span := Vector2(r.size.x*0.125,y)
+		var pigment := Color("a6b8acbc")
+		var uv := Vector2(0.49+0.014*cos(i*2.3),0.959)
+		for j in 8:
+			var a := Vector2.from_angle(TAU*j/8)
+			var b := Vector2.from_angle(TAU*(j+1)/8)
+			var area := Vector2(0.062,0.037)
+			c.draw_primitive([pos,pos+span*a,pos+span*b],[pigment,clear,clear],
+				[uv,uv+area*a,uv+area*b],tex)
+	# A short guard for screen shake sits beyond the normal pan limits.
+	var width := plate_rect.size.x
+	var shade := Color.WHITE.lerp(Color("92a7c2"),clampf(extra/(0.09*width),0,1))
+	var edge := r.position.x if west else r.end.x
+	var guard := Rect2(edge-lip if west else edge,r.position.y,lip,r.size.y)
+	_strip(c,tex,guard,(0.5 if west else 1599.5)/1600,0,shade,shade,lip)
+	if extra <= 0:
+		_strip(c,tex,r,0,1,Color.WHITE,Color.WHITE,lip)
+		return
+	# At 0.85x the outer margin is 8.82% of a plate. Ease only the last
+	# 16% outwards, always sampling forwards, with zero offset at the join.
+	# The wall, bridge and crescent keep their exact world positions.
+	const BAND := 0.16
+	const STEPS := 8
+	var inner := plate_rect.grow_side(SIDE_LEFT if west else SIDE_RIGHT,-width*BAND)
+	_strip(c,tex,inner,BAND if west else 0.0,1.0-BAND,Color.WHITE,Color.WHITE,lip)
+	var origin := inner.position.x if west else inner.end.x
+	var last := origin
+	var tint := Color.WHITE
+	for i in range(1,STEPS+1):
+		var t := float(i)/STEPS
+		var delta := width*BAND*t+extra*t*t
+		var x := origin-delta if west else origin+delta
+		var next := Color.WHITE.lerp(shade,t*t)
+		var u := BAND*(1.0-t) if west else 1.0-BAND+BAND*(i-1)/STEPS
+		var dst := Rect2(minf(last,x),r.position.y,absf(x-last),r.size.y)
+		_strip(c,tex,dst,u,BAND/STEPS,next if west else tint,tint if west else next,lip)
+		tint = next
+		last = x
+
+
+static func paint(c: Node2D, _projection: Transform2D, width: float, zoom := 1.0) -> void:
+	var frames := plates(width)
+	var extra := width*maxf(0.0,1.0/zoom-1.0)*0.5
+	for i in 2:
+		var tex := ArmyTheme.scene_texture("citadel_courtyard" if i == 0 else "battle_valley")
+		_outskirts(c,frames[i],tex,i == 0,extra)
 
 
 # Legacy baking command asks for just the last 3/4 of each courtyard.
@@ -77,8 +123,71 @@ func district(c: Node2D, xf: Transform2D, origin: Vector2, _road: Texture2D) -> 
 		Rect2(origin-Vector2(span,0),Vector2(span,720)),src)
 
 
+const MOON_UV := Vector2(0.6928,0.0722)
+const MOON_BOTTOM := 116.0/900.0
+const AIR_EDGE := 64.0
+
+
+static func moon_layout(visible: Rect2, width: float) -> Dictionary:
+	var scene := plate(width)
+	var moon := scene.position+scene.size*MOON_UV
+	# Compare both edges at Rect2 precision, including the exact boundary.
+	var bottom := Vector2(0,scene.position.y+scene.size.y*MOON_BOTTOM).y
+	# The translucent HUD is part of the visible sky. Even a sliver of the
+	# painted lower tip excludes the substitute, including at exact equality.
+	var lifted := bottom < visible.position.y
+	if lifted:
+		# Keep the crescent among the distant peaks. Panning down past the
+		# skyline crops the sky naturally instead of pinning a moon to the road.
+		moon.y = minf(visible.position.y+width*0.06,scene.position.y+scene.size.y*0.285)
+	return {"center":moon,"lifted":lifted}
+
+
+static func _crescent(c: Node2D, moon: Vector2, size: Vector2) -> void:
+	var sky := ArmyTheme.scene_texture("battle_valley")
+	var clear := Color(Color.WHITE,0)
+	for i in 20:
+		var a := Vector2.from_angle(TAU*i/20)*size.x*0.032
+		var b := Vector2.from_angle(TAU*(i+1)/20)*size.x*0.032
+		var u := a/size
+		var v := b/size
+		# Repeat the centre so the fan batches with its feathered quads on GLES.
+		c.draw_primitive([moon,moon+a,moon+b,moon],[Color.WHITE],
+			[MOON_UV,MOON_UV+u,MOON_UV+v,MOON_UV],sky)
+		c.draw_primitive([moon+a,moon+a*1.27,moon+b*1.27,moon+b],
+			[Color.WHITE,clear,clear,Color.WHITE],
+			[MOON_UV+u,MOON_UV+u*1.27,MOON_UV+v*1.27,MOON_UV+v],sky)
+
+
+static func air_weight(x: float) -> float:
+	return smoothstep(0.0,AIR_EDGE,x)
+
+
+static func valley_clip(r: Rect2) -> Rect2:
+	var start := maxf(0,r.position.x)
+	return Rect2(start,r.position.y,maxf(0,r.end.x-start),r.size.y)
+
+
+static func _valley_air(c: Node2D, r: Rect2, top: Color, base: Color, tex: Texture2D = null) -> void:
+	# Clip the actual quad, not just its centre. Keep its original UVs so a
+	# passing wisp is occluded by the wall without shrinking as it crosses.
+	var clip := valley_clip(r)
+	var start := clip.position.x
+	while start < clip.end.x:
+		var end := clip.end.x
+		if start < AIR_EDGE:
+			end = minf(end,minf(start+16,AIR_EDGE))
+		var a := air_weight(start)
+		var b := air_weight(end)
+		var part := Rect2(start,r.position.y,end-start,r.size.y)
+		var uv := Rect2((start-r.position.x)/r.size.x,0,part.size.x/r.size.x,1)
+		_quad(c,part,[Color(top,top.a*a),Color(top,top.a*b),
+			Color(base,base.a*b),Color(base,base.a*a)],tex,uv)
+		start = end
+
+
 static func atmosphere(c: Node2D, visible: Rect2, width: float, theme: String, time: float,
-		pressure: float, horizon: float) -> void:
+		pressure: float) -> void:
 	theme = THEMES.get(theme,theme)
 	var palette: Array = AIR.get(theme,AIR.fog_crossing)
 	var tint: Color = palette[0]
@@ -86,41 +195,32 @@ static func atmosphere(c: Node2D, visible: Rect2, width: float, theme: String, t
 	var scene := plate(width)
 	var sky := minf(visible.position.y,scene.position.y)
 	var ground := scene.position.y+scene.size.y*0.46
+	if visible.position.x < 0:
+		var dusk := Color("29365416")
+		var warm := Color("f7c6900b")
+		var span := width*(1.0+BLEED)
+		_quad(c,Rect2(-span,sky,span,ground-sky),
+			[dusk,Color(dusk,0),Color(warm,0),warm])
+	if visible.end.x <= 0:
+		return
 	var dark := tint.lerp(Color("180f2090"),pressure)
-	c.draw_primitive([Vector2(visible.position.x,sky),Vector2(visible.end.x,sky),
-		Vector2(visible.end.x,ground),Vector2(visible.position.x,ground)],
-		[dark,dark,Color(tint,0.035),Color(tint,0.035)],[])
+	_valley_air(c,Rect2(0,sky,visible.end.x,ground-sky),dark,Color(tint,0.035))
+	var moon := moon_layout(visible,width)
+	var center: Vector2 = moon.center
+	if moon.lifted and visible.grow(width*0.042).has_point(center):
+		_crescent(c,center,scene.size)
 	var lunar := 0.24*pressure+(0.65 if theme == "blood_moon" else 0.0)
-	var moon := scene.position+scene.size*Vector2(0.692,0.073)
-	# With an expanded window or a command tray the common crop can put
-	# the crescent above the viewport. Reuse a feathered patch of the actual
-	# painted sky. Never stretch the roads or the wall to fit the moon.
-	if moon.y < horizon+width*0.032 and visible.position.y > moon.y and visible.position.x < moon.x and visible.end.x > moon.x:
-		var lift := horizon+width*0.054-moon.y
-		var sky_tex := ArmyTheme.scene_texture("battle_valley")
-		var alpha := smoothstep(0.03,0.065,lift/width)
-		moon.y += lift
-		var white := Color(Color.WHITE,alpha)
-		var clear := Color(Color.WHITE,0)
-		for i in 16:
-			var u := Vector2.from_angle(TAU*i/16)
-			var v := Vector2.from_angle(TAU*(i+1)/16)
-			var uv := Vector2(0.692,0.073)
-			var a := u*width*0.032
-			var b := v*width*0.032
-			c.draw_primitive([moon,moon+a,moon+b,moon],[white],
-				[uv,uv+a/scene.size,uv+b/scene.size,uv],sky_tex)
-			c.draw_primitive([moon+a,moon+a*1.28,moon+b*1.28,moon+b],[white,clear,clear,white],
-				[uv+a/scene.size,uv+a*1.28/scene.size,uv+b*1.28/scene.size,uv+b/scene.size],sky_tex)
 	if lunar > 0.01:
 		var size := Vector2(0.31,0.29)*width
-		c.draw_texture_rect(GLOW,Rect2(moon-size*0.5,size),false,
-			Color("e84944",lunar))
-	for i in 8:
-		var p := Vector2(visible.position.x+visible.size.x*(i+0.4)/8+sin(time*0.24+i*6)*45,
+		c.draw_texture_rect(GLOW,Rect2(center-size*0.5,size),false,Color("e84944",lunar))
+	# Anchor the wind to the valley, not to the viewport or the courtyard.
+	for i in 9:
+		var p := Vector2(width*(i+0.4)/8+sin(time*0.24+i*6)*45,
 			ground-53+sin(time*0.51+i*3)*16)
 		var span := Vector2(width*0.52,87+pressure*39)
-		c.draw_texture_rect(GLOW,Rect2(p-span*0.5,span),false,mist)
+		var puff := Rect2(p-span*0.5,span)
+		if puff.intersects(visible):
+			_valley_air(c,puff,mist,mist,GLOW)
 
 
 static func motes(c: Node2D, visible: Rect2, clock: float) -> void:

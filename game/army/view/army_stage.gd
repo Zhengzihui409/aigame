@@ -13,7 +13,6 @@ const City = preload("res://army/sim/army_city.gd")
 # Both crops now come from the same watercolor plate.
 const ROAD := preload("res://army/art/v11/battle_valley.webp")
 const WIDE_ROAD := ROAD
-const EMBER := preload("res://art/ember.svg")
 const LIGHT := preload("res://art/halo.svg")
 const WATCH_SANS := preload("res://art/type/watch-sans.otf")
 const ICE := Color("a7ecff")
@@ -118,7 +117,8 @@ func max_camera_x() -> float:
 
 
 func _camera_extra() -> float:
-	return C.MAP_WIDTH*absf(1.0-1.0/_view)*0.5
+	# Only a magnified view needs extra travel to reach the ends of a plate.
+	return C.MAP_WIDTH*maxf(0.0,1.0-1.0/_view)*0.5
 
 
 func camera_x() -> float:
@@ -158,8 +158,9 @@ func set_view_zoom(zoom: float, focus_screen := Vector2(-1,-1)) -> void:
 	if focus_screen.x < 0 or focus_screen.y < 0:
 		focus = center
 	var old := _view
-	focus.y -= _tray_shift()
 	_view = clampf(zoom,0.85,1.85)
+	if minf(old,1.0) != minf(_view,1.0):
+		_ground.queue_redraw()
 	var shift := (focus-center)*(1/old-1/_view)
 	_cam_y += shift.y
 	set_camera_x(_cam_x+shift.x/_projection.x.x)
@@ -170,9 +171,8 @@ func view_zoom() -> float:
 
 
 func reset_view_zoom() -> void:
-	_view = 1.0
 	_cam_y = 0
-	set_camera_x(_cam_x)
+	set_view_zoom(1.0)
 
 
 func set_hp_bar_mode(mode: String) -> void:
@@ -200,20 +200,17 @@ func show_world_bars(enabled := true) -> void:
 
 
 func _tray_shift() -> float:
-	# The original HUD occupies y=580..720. Keep the river centered
-	# in its clear play area when it owns the building meters.
-	var tray: float = _overlay.get("tray_height",140.0 if not _overlay.get("show_world_bars",true)
-		and _overlay.has("selected_city_id") else 0.0)
-	return 420-tray*0.5-_map(Vector2(500,350)).y if tray > 0 else 0.0
+	# Portraits and temporary orders overlay the painting. Neither changes
+	# the shared camera used by scouting, battle, pause and recovery.
+	return 0.0
 
 
 func _position_layers() -> void:
-	var y_limit := (360+absf(_tray_shift()))*absf(1-1/_view)
+	var y_limit := 360*absf(1-1/_view)
 	_cam_y = clampf(_cam_y,-y_limit,y_limit)
 	var drift := Vector2.ZERO
 	if _shake and not _actors.paused and not _overlay.get("hold_flag_mode",false) and _overlay.get("summon_card_id","") == "":
 		drift = _fx.shake("screen")
-	drift.y += _tray_shift()
 	_field.scale = Vector2.ONE*_view*_zoom
 	_field.position = (Vector2(_width,720)*0.5*(1-_view)-Vector2(_cam_x*_projection.x.x,_cam_y)*_view+drift)*_zoom
 	_ground.position = _field.position
@@ -543,23 +540,27 @@ func _gem(canvas: Node2D, p: Vector2, r: float, color: Color) -> void:
 
 
 func _terrain() -> void:
-	Landscape.paint(_ground,_projection,_width)
+	Landscape.paint(_ground,_projection,_width,_view)
+
+
+func _visible_area() -> Rect2:
+	return Rect2(-_field.position/_field.scale,Vector2(_width,720)/_view)
 
 
 func _paint() -> void:
 	var c := _field
 	var time := _fx.clock
-	var visible_area := Rect2(-_field.position/_field.scale,Vector2(_width,720)/_view)
+	var visible_area := _visible_area()
 	var theme: String = _state.get("wave",{}).get("theme","fog_crossing")
-	Landscape.atmosphere(c,visible_area,_width,theme,time,_pressure,-_tray_shift())
+	Landscape.atmosphere(c,visible_area,_width,theme,time,_pressure)
 	if _state.is_empty():
 		return
 	if visible_area.position.x < -60:
 		var queue := _citadel.paint(c,_city_projection(),_state,_overlay,time,visible_area)
 		Citadel.march(c,queue,time,visible_area)
-	if visible_area.position.x < 233 and visible_area.end.x > -240:
+	if visible_area.position.x < _width*0.22 and visible_area.end.x > -_width*0.21:
 		_castle()
-	if visible_area.end.x >= _map(Vector2(C.CAMP_X,350)).x-155:
+	if visible_area.end.x >= _width*0.77:
 		_camp()
 	for lane in 2:
 		if visible_area.end.x >= _map(Vector2(C.BARRACKS_X,C.LANE_Y[lane])).x-110:
@@ -589,34 +590,13 @@ func _paint() -> void:
 	for u in units:
 		if u.frost_until > _state.tick:
 			_fx.frost_ring(c,u.feet,u.uid)
-	_fx.draw(c,_map,visible_area)
+	_fx.draw(c,_map,visible_area,_shake)
 	for lane in 2:
 		var line: Dictionary = _state.lanes[lane]
 		if line.command == Battle.HOLD:
 			_flag_top(_map(Vector2(line.hold_x,C.LANE_Y[lane])),SEA)
 	_hover()
 	Landscape.motes(c,visible_area,time)
-
-
-func _flames(points: Array, size: float) -> void:
-	# Bridge torches do not overlap. Draw all of their halos, then all of
-	# their flames and finally the sparks, keeping texture changes constant.
-	var waves := []
-	for p: Vector2 in points:
-		var wave := sin(_fx.clock*9+p.x)+0.45*sin(_fx.clock*17+p.y)
-		waves.append(wave)
-		_glow(_field,p-Vector2(0,size*0.55),Vector2.ONE*size*3.6,Color(1,0.41,0.07,0.65+wave*0.14))
-	for i in points.size():
-		var wave: float = waves[i]
-		_field.draw_set_transform(points[i],wave*0.075)
-		var h := size*(1.25+wave*0.14)
-		_field.draw_texture_rect(EMBER,Rect2(-size*0.5,-h,size,h),false)
-	_field.draw_set_transform(Vector2.ZERO)
-	for p: Vector2 in points:
-		for j in 6:
-			var t := fposmod(_fx.clock*0.65+j/6.0,1)
-			var a := p+Vector2(sin(j*9+t*6)*size*0.36,-size*(0.7+t*1.7))
-			Ink.circle(_field, a,1.8*(1-t),Color(GOLD,1-t),true,-1,true)
 
 
 func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
@@ -633,63 +613,154 @@ func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
 		_gem(_field,p+Vector2(side*(width*0.5+3),0),4.2,ArmyTheme.GOLD)
 
 
+# All building dimensions below are for the 1280-wide painting. Use the
+# trimmed sprite's aspect and baseline, including the shorter breached crown.
+func _footprint(kind: String, foot: Vector2, width: float) -> Rect2:
+	var atlas: Dictionary = ArmyTheme.CELLS.structures_wc if ArmyTheme.CELLS.structures_wc.has(kind) \
+		else ArmyTheme.CELLS.camps_residents_wc
+	var src: Rect2 = atlas[kind][0]
+	var size := Vector2(width,width/src.size.aspect())*(_width/1280.0)
+	return Rect2(foot-Vector2(size.x*0.5,size.y),size)
+
+
+func _contact(foot: Vector2, width: float) -> void:
+	var span := Vector2(width*1.38,width*0.29)
+	_glow(_field,foot,span,Color("101728c4"))
+	_glow(_field,foot,span*Vector2(0.77,0.54),Color("0c1020ed"))
+
+
+func _gate_kind(health: float) -> String:
+	return "gatehouse_breached" if health < 0.35 else "gatehouse_intact"
+
+
+func _gate_rect(kind: String) -> Rect2:
+	var foot := _map(Vector2(C.GATE_X,C.LANE_Y[1]))+Vector2(22,6.4)*(_width/1280.0)
+	return _footprint(kind,foot,380)
+
+
 func _castle() -> void:
-	var r := Landscape.plate(_width)
-	var scale := _width/1600
-	var lamp := r.position+Vector2(80,354)*scale
+	var s := _width/1280.0
 	var health := clampf(float(_state.city.gate_hp)/_state.get("gate_max_hp",C.GATE_HP),0,1)
-	_flames([lamp,r.position+Vector2(-164,445)*scale],14)
-	_damage(r.position+Vector2(65,334)*scale,health,scale)
-	_damage(r.position+Vector2(-61,425)*scale,health,scale)
+	var kind := _gate_kind(health)
+	var r := _gate_rect(kind)
+	_contact(r.get_center()+Vector2(0,r.size.y*0.41),r.size.x)
+	ArmyTheme.draw_structure_wc(_field,kind,r,Color("d5d8e4"))
+	if kind == "gatehouse_intact":
+		var lamp := r.position+r.size*Vector2(0.61,0.61)
+		_glow(_field,lamp,Vector2(104,118)*s,Color("ffb156",0.58+0.08*sin(_fx.clock*7)))
+		_glow(_field,lamp,Vector2(28,34)*s,Color("ffe2a2bd"))
+	# Both cuts share the same threshold and only the battlements collapse.
+	var sill := r.end-Vector2(157,83)*s
+	_damage(sill,health,1.4*s)
 	if _repaired:
 		for side in [-1,1]:
-			var p := r.position+Vector2(56*side,301)*scale
-			for i in 4:
-				var point := p+Vector2(-3*(i%2),6*i)
-				Ink.line(_field,point,point+Vector2(11,-1),Color("cebe9d9a"),3,true)
-	_meter(Vector2(86,122),108,health,Color("7bc9c5"))
+			var p := sill+Vector2(64*side,-96)*s
+			for i in 3:
+				var point := p+Vector2(-3*(i%2),7*i)*s
+				var edge := point+Vector2(23,-3*side)*s
+				Ink.line(_field,point,edge,Color("382a27"),7*s,true)
+				Ink.line(_field,point,edge,Color("af8863"),4*s,true)
+				Ink.circle(_field,point+Vector2.RIGHT*3*s,s,INK)
+	_meter(Vector2(74,r.position.y-12*s),108,health,Color("7bc9c5"))
 
 
-func _ruin(p: Vector2, size: float) -> void:
-	var src: Rect2 = ArmyTheme.CELLS.camps_residents_wc.barrack[0]
-	src.position.y += src.size.y*0.75
-	src.size.y *= 0.25
-	_field.draw_texture_rect_region(ArmyTheme.atlas("camps_residents_wc"),
-		Rect2(p-Vector2(size*0.5,size*0.22),Vector2(size,size*0.24)),src,Color("796966"))
-	_damage(p+Vector2(0,25),0.44,size/221)
+func _ruin(kind: String, r: Rect2) -> void:
+	var s := r.size.x/180.0
+	_contact(r.get_center()+Vector2(0,r.size.y*0.32),r.size.x)
+	ArmyTheme.draw_structure_wc(_field,kind,r,Color("d3ccca"))
+	# Residual heat and ash are tied to the rubble, even after loading a save.
+	for i in 2:
+		var root := r.position+r.size*Vector2(0.31+0.35*i,0.68-0.11*i)
+		var pulse := 0.33+0.1*sin(_fx.clock*3+i*7)
+		_glow(_field,root,Vector2(32,19)*s,Color("e97043",pulse))
+		for j in 4:
+			var t := fposmod(_fx.clock*0.33+j*0.25+i*0.47,1)
+			var drift := Vector2(6*sin(t*5+i)+t*12,-t*79)*s
+			_glow(_field,root+drift,Vector2(29,35)*(0.8+t)*s,Color("564e50",0.42*(1-t)))
+			Ink.circle(_field,root+drift*0.48,1.6*s*(1-t),Color("ffb16a",1-t))
+
+
+func _camp_kind() -> String:
+	if _state.camp_hp <= 0:
+		return "keep_ruin_stone"
+	return "bastion" if _state.wave.wave_type == "timed_siege" else "keep"
+
+
+func _camp_rect(kind: String) -> Rect2:
+	var s := _width/1280.0
+	var p := _map(Vector2(C.CAMP_X,C.LANE_Y[0]))+Vector2(6,66)*s
+	if _shake:
+		p += _fx.shake("camp")
+	if kind == "keep_ruin_stone":
+		return _footprint(kind,p+Vector2(0,86)*s,248)
+	return _footprint(kind,p,256 if kind == "bastion" else 244)
+
+
+# Follow the parapet and the stepped stone sill of the keep's near wall.
+# Its portcullis is the lower approach, extending down from the raised apron.
+static var _wing_points := PackedVector2Array([
+	Vector2(138,256),Vector2(153,262),Vector2(153,274),Vector2(162,278),
+	Vector2(162,266),Vector2(176,272),Vector2(176,284),Vector2(186,288),
+	Vector2(186,274),Vector2(201,281),Vector2(201,295),Vector2(210,299),
+	Vector2(210,284),Vector2(224,290),Vector2(224,305),Vector2(234,310),
+	Vector2(234,294),Vector2(244,297),Vector2(238,274),Vector2(238,237),
+	Vector2(251,232),Vector2(259,235),Vector2(260,229),Vector2(278,223),
+	Vector2(285,225),Vector2(293,214),Vector2(306,220),Vector2(320,223),
+	Vector2(327,230),Vector2(344,235),Vector2(349,266),Vector2(344,303),
+	Vector2(355,299),Vector2(355,291),Vector2(365,287),Vector2(365,295),
+	Vector2(376,289),Vector2(376,278),Vector2(388,275),Vector2(388,286),
+	Vector2(396,282),Vector2(396,272),Vector2(409,268),Vector2(409,276),
+	Vector2(420,270),Vector2(420,260),Vector2(428,266),Vector2(434,360),
+	Vector2(482,384),Vector2(482,495),Vector2(138,495)])
+static var _wing_uv := PackedVector2Array()
+
+
+func _wing_origin() -> Vector2:
+	var p := _map(Effects.siege_anchor("camp",1))-Vector2(190,384)*0.60*(_width/1280.0)
+	return p+_fx.shake("camp") if _shake else p
+
+
+func _wing() -> void:
+	var s := _width/1280.0
+	var origin := _wing_origin()
+	if _wing_uv.is_empty():
+		for point in _wing_points:
+			_wing_uv.append((point+Vector2(512,0))/1024.0)
+	_contact(origin+Vector2(168,270)*s,174*s)
+	_field.draw_set_transform(origin,0,Vector2.ONE*0.60*s)
+	_field.draw_polygon(_wing_points,[Color("d9d6d2")],_wing_uv,ArmyTheme.atlas("camps_residents_wc"))
+	_field.draw_set_transform(Vector2.ZERO)
 
 
 func _camp() -> void:
-	var p := _map(Vector2(C.CAMP_X,350))+Vector2(0,41)
-	if _shake:
-		p += _fx.shake("camp")
-	var health := float(_state.camp_hp)/maxf(_state.wave.camp_hp,1)
-	var protected_camp: bool = _state.wave.get("camp_invulnerable",false)
-	if health <= 0:
-		_ruin(p,172)
+	var s := _width/1280.0
+	var kind := _camp_kind()
+	var r := _camp_rect(kind)
+	var p := r.get_center()+Vector2(0,r.size.y*0.5)
+	if kind == "keep_ruin_stone":
+		_ruin(kind,r)
 		return
-	var kind := "bastion" if _state.wave.wave_type == "timed_siege" else "keep"
-	var size := 190 if kind == "bastion" else 175
-	_glow(_field,p-Vector2(0,9),Vector2(size*1.68,68),Color("181829db"))
-	_glow(_field,p-Vector2(0,6),Vector2(size*1.23,32),Color("0a0e1cf2"))
-	ArmyTheme.draw_camp_wc(_field,kind,Rect2(p-Vector2(size*0.5,size),Vector2.ONE*size))
-	_damage(p,health,1.0)
-	if protected_camp:
-		_barrier(p)
+	var health := float(_state.camp_hp)/maxf(_state.wave.camp_hp,1)
+	_contact(p-Vector2(0,18)*s,r.size.x)
+	ArmyTheme.draw_camp_wc(_field,kind,r)
+	_damage(p,health,1.16*s)
+	_wing()
+	if _state.wave.get("camp_invulnerable",false):
+		_barrier(p,s)
 	else:
-		_meter(Vector2(p.x,122),124,health,Color("cc6154"))
+		_meter(Vector2(p.x-12*s,r.position.y-13*s),124,health,Color("cc6154"))
 
 
-func _barrier(p: Vector2) -> void:
+func _barrier(p: Vector2, s: float) -> void:
 	var c := _field
-	var center := p-Vector2(0,86)
-	_glow(c,center,Vector2(246,267),Color("a184dc8e"))
+	var center := p-Vector2(0,52)*s
+	_glow(c,center,Vector2(325,415)*s,Color("a184dc8e"))
 	var cold := Color("a8d4f6")
 	for i in 9:
 		var angle := TAU*i/9+_fx.clock*0.15
-		Ink.arc(c,center,105,angle,angle+0.59,18,Color(cold,0.78),1.8,true)
-		_gem(c,center+Vector2.from_angle(angle)*105,3.6,cold)
-	ArmyTheme.draw_resource_wc(c,"shield",Rect2(center-Vector2(18,122),Vector2(36,36)))
+		Ink.arc(c,center,158*s,angle,angle+0.59,18,Color(cold,0.78),1.8,true)
+		_gem(c,center+Vector2.from_angle(angle)*158*s,3.6*s,cold)
+	ArmyTheme.draw_resource_wc(c,"shield",Rect2(center-Vector2(19,177)*s,Vector2(38,38)*s))
 
 
 func _damage(p: Vector2, health: float, scale: float) -> void:
@@ -726,23 +797,35 @@ func _label(p: Vector2, text: String, color: Color, size := 18) -> void:
 	_field.draw_string(_font,pos,text,HORIZONTAL_ALIGNMENT_CENTER,200,size,color)
 
 
+func _post_kind(lane: int) -> String:
+	return "camp_ruin_wood" if _state.lanes[lane].post_hp <= 0 else "barrack"
+
+
+func _post_rect(lane: int, kind: String) -> Rect2:
+	var p := _map(Vector2(C.BARRACKS_X,C.LANE_Y[lane]))+Vector2(0,11)*(_width/1280.0)
+	if _shake:
+		p += _fx.shake("post"+str(lane))
+	return _footprint(kind,p,112)
+
+
 func _post(lane: int) -> void:
 	var line: Dictionary = _state.lanes[lane]
 	var c := _field
-	var p := _map(Vector2(C.BARRACKS_X,C.LANE_Y[lane]))
-	if _shake:
-		p += _fx.shake("post"+str(lane))
-	if line.post_hp <= 0:
-		_ruin(p,102)
+	var s := _width/1280.0
+	var kind := _post_kind(lane)
+	var r := _post_rect(lane,kind)
+	if kind == "camp_ruin_wood":
+		_ruin(kind,r)
 		return
+	var p := r.get_center()+Vector2(0,r.size.y*0.5-11*s)
 	var health := float(line.post_hp)/C.POST_HP
-	_glow(c,p,Vector2(143,42),Color("0f1425e3"))
-	ArmyTheme.draw_camp_wc(c,"barrack",Rect2(p-Vector2(49,99),Vector2(98,104)))
-	_damage(p,health,0.51)
-	_meter(p-Vector2(0,108),67,health,Color("c9685e"))
+	_contact(p,r.size.x)
+	ArmyTheme.draw_camp_wc(c,kind,r)
+	_damage(p,health,0.54*s)
+	_meter(p-Vector2(0,116)*s,67,health,Color("c9685e"))
 	if _preview:
 		if line.get("scout","") != "":
-			var scout := p-Vector2(65,34)
+			var scout := p-Vector2(69,34)*s
 			Actors.draw_portrait(c,line.scout,[],Rect2(scout-Vector2(26,26),Vector2(52,52)),true)
 		return
 	var locked: bool = _fx.suppressed[lane] == _state.tick-1 and _state.tick > 0
@@ -752,22 +835,22 @@ func _post(lane: int) -> void:
 		var seconds := maxf(0,batch.due_tick-_state.tick)*C.STEP
 		var progress := clampf(seconds/12.0,0,1)
 		if locked or (seconds <= 12 and progress > 0.01):
-			var dial := p+Vector2(49,-108)
+			var dial := p+Vector2(49,-116)*s
 			var tone := ICE if locked else ArmyTheme.GOLD
 			Ink.circle(c,dial,10,Color(INK,0.36),true,-1,true)
 			Ink.circle(c,dial,10,Color(tone,0.28),false,1.5,true)
 			if progress > 0.01:
 				Ink.arc(c,dial,10,-PI/2,TAU*progress-PI/2,28,Color(tone,0.88),2,true)
 		if locked:
-			_label(p-Vector2(0,132),"封锁中 +%.1fs" % (line.delay_ticks*C.STEP),ICE,15)
+			_label(p-Vector2(0,139)*s,"封锁中 +%.1fs" % (line.delay_ticks*C.STEP),ICE,15)
 		break
 	if locked:
-		c.draw_set_transform(p,0,Vector2(1,0.36))
+		c.draw_set_transform(p,0,Vector2(1,0.36)*s)
 		for i in 3:
 			var angle := i*TAU/3+_fx.clock*1.2
 			Ink.arc(c,Vector2.ZERO,61,angle,angle+1.81,28,ICE,3,true)
 		c.draw_set_transform(Vector2.ZERO)
-		_glow(c,p-Vector2(0,39),Vector2(128,132),Color("94e4ff77"))
+		_glow(c,p-Vector2(0,39)*s,Vector2(128,132)*s,Color("94e4ff77"))
 
 
 func _lane_marks(lane: int) -> void:

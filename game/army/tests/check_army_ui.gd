@@ -9,6 +9,7 @@ const Scene = preload("res://army.tscn")
 const B = preload("res://army/sim/army_battle.gd")
 const C = preload("res://army/data/config.gd")
 const Store = preload("res://army/sim/army_store.gd")
+const Organs = preload("res://army/data/organs.gd")
 var u: Main
 var checks := 0
 var failures := 0
@@ -16,6 +17,27 @@ var slot := ""
 var out := ""
 var screen := 0
 var renders := DisplayServer.get_name() != "headless"
+
+
+# Record actual draw calls, including non-interactive text which has no hit region.
+class WorkshopProbe extends Main:
+	var labels := {}
+	var panels: Array[Rect2] = []
+
+	func _draw() -> void:
+		labels.clear()
+		panels.clear()
+		super._draw()
+
+	func label(s: String, x: float, y: float, size := 18, color := CREAM, title := false, left := false) -> void:
+		var font := SERIF if title else SANS
+		var span := font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size)
+		labels[s] = Rect2(x if left else x-span.x*.5,y-span.y*.5,span.x,span.y)
+		super.label(s,x,y,size,color,title,left)
+
+	func panel(r: Rect2, fill := PANEL, border := EDGE, stitched := false) -> void:
+		panels.append(r)
+		super.panel(r,fill,border,stitched)
 
 
 func _initialize() -> void:
@@ -34,8 +56,8 @@ func frame() -> void:
 	await process_frame
 
 
-func mount() -> void:
-	u = Scene.instantiate()
+func mount(probe := false) -> void:
+	u = WorkshopProbe.new() if probe else Scene.instantiate()
 	u.slot = slot
 	u.profile_slot = slot
 	root.add_child(u)
@@ -107,7 +129,11 @@ func run() -> void:
 		root.size = Vector2i(width, 720)
 		await frame()
 		var legacy_slot := slot
-		slot += "_v10"
+		slot += "_forge"
+		await workshop_previews()
+		u.free()
+		cleanup(slot)
+		slot = legacy_slot+"_v10"
 		await _v10()
 		u.free()
 		cleanup(slot)
@@ -139,6 +165,200 @@ func cleanup(test_slot: String) -> void:
 			var path: String = prefix + test_slot + ".save" + suffix
 			if FileAccess.file_exists(path):
 				DirAccess.remove_absolute(path)
+
+
+func _workshop_layout(caption: String,product: String,cost: String,conflicts: int) -> void:
+	var title: Rect2 = u.labels.get(product,Rect2())
+	var ability: Rect2 = u.labels.get(caption,Rect2())
+	var price: Rect2 = u.labels.get(cost,Rect2())
+	check(title.has_area() and ability.has_area() and price.has_area(),"draw product, "+caption+" and "+cost)
+	check(u.panels.size()==2,"ability and immediate cost panels")
+	if u.panels.size()!=2:
+		return
+	var pill: Rect2 = u.panels[0]
+	var banner: Rect2 = u.panels[1]
+	check(pill.encloses(ability) and title.end.y<pill.position.y and pill.position.y-title.end.y<25 and
+		title.get_center().x==screen*.5 and ability.get_center().x==screen*.5,"centered ability below product")
+	check(banner.encloses(price) and pill.end.y<banner.position.y,"immediate cost fits")
+	if conflicts:
+		var warning: Rect2 = u.labels.get("丢弃重复器官 × %d"%conflicts,Rect2())
+		check(warning.has_area() and banner.encloses(warning) and price.end.y<warning.position.y,"separate conflict line")
+	var areas := u.regions.duplicate()
+	areas.merge({"name":title,"ability":pill,"cost":banner})
+	var edge := maxf(22,screen*.5-718)+337
+	var center := Rect2(edge,0,screen-2*edge,720)
+	var seen := {}
+	for key: String in areas:
+		var r: Rect2 = areas[key]
+		if key.get_slice("/",0) in ["name","ability","cost","swap","part","remove","fuse","cancel"] or key in ["info/product","info/face"]:
+			check(center.encloses(r),"between wood panels "+key)
+		if key.begins_with("part/") or key.begins_with("remove/"):
+			check(pill.end.y<r.position.y and r.end.y<banner.position.y,"organ between caption and cost")
+		for other in seen:
+			if r.intersects(seen[other]):
+				check(false,"workshop overlap "+key+" / "+other)
+		seen[key] = r
+
+
+func _check_preview(expected := "") -> void:
+	var w := u.workshop
+	var p := Forge.preview_fusion(u.prep,w.base,w.mat)
+	check(p.ok and u.regions.has_all(["info/product","info/face","cancel","fuse"]),"active fusion "+w.mat)
+	if not p.ok:
+		return
+	if not expected:
+		var id: String = u.prep.materials[w.mat].organ if w.mat in u.prep.materials else p.lost.native
+		expected = "新增能力："+Main.PrepUI.EFFECT.get(id,Organs.DEFS[id].effect)
+	check(w.preview_ability_text(p)==expected,"inherited ability "+expected)
+	var material: String = p.lost.name if p.lost else Organs.DEFS[u.prep.materials[w.mat].organ].name
+	var cost := "消耗 "+material+"  ·  本次 0 灵"
+	if p.empty_slot>=0:
+		cost += "  ·  %d号营将空"%(p.empty_slot+1)
+	_workshop_layout(expected,p.after.name,cost,p.conflicts.size())
+	for key in Main.PrepUI.STAT_NAMES:
+		check(u.labels.has(Main.PrepUI.STAT_NAMES[key])==(p.before[key]!=p.after[key]),"delta only "+key)
+	check(u.labels.has_all(["出兵间隔","每批增援","负荷"]),"ongoing production costs")
+	if p.after.overload:
+		check(u.labels.has(w.burden(p.after)),"overload and decay")
+	check(u.labels.has("召援费超过灵力上限")==p.after.over_mana_cap,"mana cap warning")
+
+
+func _workshop_stock(count: int) -> Campaign:
+	var c := Campaign.new(1217,"default","fog_valley")
+	var s: Dictionary = c.d.city
+	if count==1:
+		Forge.assign(s,1,"")
+		s.cards.erase("p2")
+	for i in range(2,count):
+		var id := "c%d"%s.next_id
+		s.cards[id] = Units.card(id,Units.PLAYABLE[i])
+		s.next_id += 1
+	for i in count:
+		s.materials["m%d"%s.next_id] = {"organ":Organs.DEFS.keys()[i+1],"source":"fixture"}
+		s.next_id += 1
+	return c
+
+
+func _workshop_pool(pool: int,count: int) -> void:
+	await _show_run(_workshop_stock(count))
+	await page("forge")
+	var s := u.prep
+	var untouched := u.run.snapshot()
+	check(u.labels.has_all(["每批 2 · 间隔","6s","增援","10 灵","负荷","1 / 1","点 i 查看详情"]),"idle host summary")
+	# A one-card unit tab contains the host itself. Carry a valid organ preview back to it.
+	var from_organs := pool==1 or count==1
+	var ids: Array = s.materials.keys() if from_organs else s.cards.keys()
+	await click("pool/%d"%int(from_organs))
+	await click("select/"+ids[mini(5,count-1)],true)
+	if count==1 and pool==0:
+		await click("pool/0")
+	check(u.workshop.pool==pool and u.workshop.mat==ids[mini(5,count-1)],"selected material in pool %d size %d"%[pool,count])
+	_check_preview()
+	check(u.labels.has_all(["6 → 7.5s","10 → 13 灵","1 → 2 / 1"]),"future batch cost, interval and load")
+	if count==7:
+		await click("more/6")
+		_check_preview()
+		await click("select/"+ids.back())
+		check(u.workshop.offset==6 and u.workshop.mat==ids.back(),"selected seventh item on page two")
+		_check_preview()
+		await click("more/0")
+		_check_preview()
+		await click("more/6")
+	if count>4:
+		await click("hosts/1")
+		_check_preview()
+		await click("hosts/0")
+	if renders:
+		await shot("v11-forge-pool%d-%d"%[pool,count])
+	if not from_organs:
+		await click("swap")
+		check(u.workshop.base==ids.back() and u.workshop.mat=="s1","swap host and donor")
+		_check_preview()
+		await click("swap")
+		_check_preview()
+	await click("cancel")
+	check(u.run.snapshot()==untouched and not u.workshop.base and not u.workshop.mat and
+		u.panels.is_empty() and "fuse" not in u.regions and u.regions.has_all(["fill/0","fill/1"]),"lossless cancel")
+	await click("host/s1")
+	if count==1 and pool==0:
+		await click("pool/1")
+	await click("select/"+ids.back())
+	_check_preview()
+	var before_id: int = s.next_id
+	var mana: int = s.mana
+	var plan := Forge.preview_fusion(s,"s1",ids.back())
+	var again: Vector2 = u.regions.fuse.get_center()
+	await click("fuse",true)
+	await skip_reveal()
+	check(u.labels.has_all(["点 i 查看详情",u.workshop.burden(plan.after)]),"idle overload matches preview")
+	check(s.mana==mana and s.next_id==before_id+1 and u.run.d.meta_log.created.size()==1 and
+		s.barracks[0].card_id==plan.product.id and s.cards.get(plan.product.id)==plan.product and
+		s.barracks[1].card_id==("" if count==1 else "p2") and
+		ids.back() not in s.cards and ids.back() not in s.materials,"commit only previewed loss")
+	var committed := u.run.snapshot()
+	await tap(again,true)
+	check("fuse" not in u.regions and u.run.snapshot()==committed,"second tap cannot repeat fusion")
+
+
+func _workshop_effects() -> void:
+	var c := _workshop_stock(2)
+	var s: Dictionary = c.d.city
+	s.cards.p2 = Units.card("p2","iron_guard")
+	await _show_run(c)
+	await page("forge")
+	await click("pool/1")
+	await click("host/p2")
+	s.materials.m3.organ = "bone_marrow"
+	await click("select/m3")
+	_check_preview()
+	check(u.labels.has_all(["6s","10 灵","1 → 2 / 2"]),"within capacity, unchanged batch cost and interval")
+	await click("host/s1")
+	check("重复器官" in u.labels and "fuse" not in u.regions,"duplicate-only material clears preview")
+	for id in Organs.DEFS:
+		if id!="bone_marrow":
+			s.materials.m3.organ = id
+			u.refresh()
+			await frame()
+			_check_preview()
+	await click("pool/0")
+	s.cards.p2.grafts.web_silk = "fixture"
+	await click("select/p2")
+	_check_preview("新增 2 项：织网蛛丝 · 重铁甲片")
+	for id in Organs.DEFS:
+		if id!="iron_plate":
+			s.cards.p2.grafts[id] = "fixture"
+	s.mana_cap = s.mana
+	u.refresh()
+	await frame()
+	_check_preview("新增 12 项：织网蛛丝 · 裂喉狼牙 · 暗夜蝠翼等")
+	check("召援费超过灵力上限" in u.labels,"all organs over cap")
+	if renders:
+		await shot("v11-forge-all")
+	var organs: Array = Forge.preview_fusion(s,"s1","p2").after.organs
+	await click("info/product")
+	for i in organs.size():
+		if i==10:
+			await click("organs/1")
+		var id: String = organs[i]
+		check(u.labels.has_all([Organs.DEFS[id].name,Main.PrepUI.EFFECT.get(id,Organs.DEFS[id].effect)]),"detail "+id)
+	await click("close")
+	s.mana_cap = C.MANA_CAP
+	var untouched := u.run.snapshot()
+	await click("fuse")
+	check(u.run.snapshot()==untouched and "discard" in u.regions,"duplicate needs explicit discard")
+	await click("discard")
+	await skip_reveal()
+	check(s.barracks[1].card_id=="" and s.mana==C.START_MANA and u.run.d.meta_log.created.size()==1,"empty only donor camp once")
+
+
+func workshop_previews() -> void:
+	var start := checks
+	await mount(true)
+	for pool in [0,1]:
+		for count in [1,4,5,6,7]:
+			await _workshop_pool(pool,count)
+	await _workshop_effects()
+	print("V11.1 WORKSHOP ",screen," checks=",checks-start)
 
 
 func exercise() -> void:

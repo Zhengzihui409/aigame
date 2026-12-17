@@ -25,6 +25,7 @@ GRIDS = {
     "units_boss": "boss_alpha_wolf boss_broodmother boss_iron_colossus boss_crypt_lich boss_monarch boss_monarch_rage pup hatchling shade",
     "buildings_wc": "hall workshop barrack mine altar morgue furnace empty gate",
     "camps_residents_wc": "barrack keep residents bastion",
+    "structures_wc": "gatehouse_intact camp_ruin_wood keep_ruin_stone gatehouse_breached",
     "organs_wc": "bone_marrow web_silk wolf_fang bat_wing iron_plate keen_eye giant_heart venom_sac leech_fang thorn_shell soul_siphon frost_touch volatile_core gold soul blueprint",
     "relics_wc": "empty_coffin_drum stitch_needle soul_bell lantern_path blank_deed vigil_candle shield map hourglass",
     "wings_wc": "bat_wing web_silk",
@@ -90,6 +91,9 @@ PASSAGES = {
     "boss_alpha_wolf": [(275, 542)], "boss_iron_colossus": [(445, 341)],
     "boss_broodmother": [(270, 340), (224, 344)], "hatchling": [(262, 367)],
     "workshop": [(523, 417), (550, 435)], "furnace": [(299, 214)],
+    # Open sky inside the broken timber braces and between the split palings.
+    "camp_ruin_wood": [(267, 248), (282, 252), (287, 276), (295, 268),
+                       (317, 261), (337, 249), (352, 280), (341, 290), (116, 301)],
     "residents": [(398, 309)], "soul_siphon": [(248, 97)],
     "giant_heart": [(177,161), (312,162), (352,196), (144,196), (122,259),
                     (370,261), (160,324), (335,321), (291,366), (195,366)],
@@ -118,6 +122,10 @@ def glow_mask(size, name):
     elif name == "vigil_candle":
         draw.ellipse((167, 17, 465, 342), 1)
         draw.polygon([269,253, 295,230, 355,217, 379,220, 375,344, 269,356], 0)
+    elif name == "keep_ruin_stone":
+        # The two wisps are translucent. Stop at the broken wall and rafters.
+        draw.polygon([174, 86, 231, 86, 209, 181, 190, 179], 1)
+        draw.polygon([358, 71, 448, 71, 448, 182, 374, 205, 355, 194], 1)
     elif name == "soul_siphon":
         draw.ellipse((44, 118, 462, 495), 1)
         draw.polygon([174,204, 321,204, 351,319, 340,366, 312,398, 326,420,
@@ -175,6 +183,10 @@ def matte(cell, name, png=False):
             margin.polygon([70,342, 96,348, 99,357, 80,369], 1)
             margin.polygon([117,151, 155,152, 155,162, 127,162], 1)
             tolerance = np.where(np.asarray(shadows), 18, tolerance)
+        if name in GRIDS["structures_wc"].split():
+            # Suppress JPEG chroma ringing along the ink, keeping the deep
+            # shadows of the arch, windows and rubble behind the contour.
+            lo, hi, tolerance = 12, 24, 15
         flood = connected((distance <= tolerance) | gate | light)
         outside = dilate(flood & (distance <= tolerance))
         ramp = np.clip((distance-lo)/(hi-lo), 0, 1)
@@ -235,6 +247,102 @@ def fit_rgba(img, size):
     return Image.fromarray(a)
 
 
+def wall_plates(courtyard, valley):
+    """One continuous ridge and road under the moving gate and siege sprites.
+
+    The studies include *three* permanent intact gates. Keep the inner curtain
+    wall, but clear the doorways and the eastern towers from the backing art
+    so they cannot show through a breach. Coordinates are in 1600x900 paint.
+    """
+    city = np.array(courtyard, dtype=np.float32)
+    city *= np.linspace([1., 1., 1.], [.96, .96, 1.04], 1600)
+    field = np.array(valley, dtype=np.float32)
+    joined = np.hstack([city, field])
+    y, x = np.ogrid[:900, -1600:1600]
+
+    def fade(t):
+        t = np.clip(t, 0, 1)
+        return t*t*(3-2*t)
+
+    def wash(start, end, source, coverage):
+        area = joined[:, 1600+start:1600+end]
+        area += (source-area)*coverage[..., None]
+
+    # One forward-running strip, with a lower, broader summit behind the
+    # wall. Blend into the original mist before the unmodified bridge.
+    dx = x[:, 1240:1980]
+    ridge = field[:, 462:988]
+    ridge = Image.fromarray(ridge.astype('uint8')).resize((740, 946), LANCZOS)
+    ridge = np.asarray(ridge, dtype=np.float32)[:900]
+    # Do not stamp the central cloud formation a second time over the wall.
+    sky = Image.fromarray(field[:56, 703:1009].astype('uint8')).resize((470, 114), LANCZOS)
+    cloud = ridge[:114, 239:709]
+    cy, cx = np.ogrid[:114, :470]
+    opacity = fade(cx/69)*fade((470-cx)/36)*fade((114-cy)/26)
+    cloud += (np.asarray(sky)-cloud)*opacity[..., None]
+    road = field[:, 220:720]
+    paving = np.asarray(Image.fromarray(road.astype('uint8')).resize((740, 900), LANCZOS))
+    ridge += (paving-ridge)*fade((y-320)/64)[..., None]
+    # Below the threshold, use an uninterrupted stretch of the second lane
+    # and moss from the eastern bank. No reversed columns or reflected rocks.
+    foreground = field[:, 342:1082]
+    ridge += (foreground-ridge)*fade((y-604)/42)[..., None]
+    span = 380-124*fade((y-300)/113)-114*fade((y-592)/84)
+    coverage = fade((dx+360)/70)*fade((span-dx)/(35+46*fade((y-100)/100)))
+    wash(-360, 380, ridge, coverage)
+
+    # Retain the courtyard's original far turret, sharp mortar and banner.
+    # Complete just its curtain with a second run of the same rising wall.
+    mask = Image.new("L", (1600, 900))
+    pen = ImageDraw.Draw(mask)
+    pen.polygon([1200,154, 1242,154, 1242,142, 1310,142, 1310,188, 1315,187,
+                 1315,559, 1288,560, 1200,530], 255)
+    pen.rectangle((1199,235,1251,505), 255)
+    city_mask = np.asarray(mask.filter(ImageFilter.GaussianBlur(0.7)))/255.
+    wash(-360, -285, city[:, 1240:1315], city_mask[:, 1240:1315])
+    wall = Image.fromarray(city[:, 1147:1243].astype('uint8')).resize((178, 1260), LANCZOS)
+    wall = np.asarray(wall, dtype=np.float32)[88:988]
+    battlements = Image.new("L", (96, 900))
+    ImageDraw.Draw(battlements).polygon([0,273, 5,272, 5,284, 14,281, 14,269, 20,267,
+        20,278, 29,275, 29,264, 37,262, 37,274, 47,270, 47,258, 54,258, 54,268,
+        66,264, 66,252, 74,251, 74,262, 87,258, 87,245, 96,246, 96,494, 0,460], 255)
+    mask = battlements.resize((178, 1260), LANCZOS).crop((0,88,178,988))
+    wash(-285, -107, wall, np.asarray(mask)/255.)
+
+    # Reconnect the paved yard at the foot of the gate to the lower road.
+    wash(-360, -126, city[:, 1240:1474], fade((y-551)/26)*fade((-x[:, 1240:1474]-158)/119))
+    # The main keep and both wings must disappear when the camp falls.
+    dx = x[:, 2920:]
+    east = field[:, 325:605].copy()
+    # Carry the far side of the ridge off the eastern frame without
+    # importing the moon, flag or another copy of the cloud bank.
+    east_sky = Image.fromarray(field[:204, 875:1051].astype('uint8')).resize((280, 204), LANCZOS)
+    east[:204] += (np.asarray(east_sky)-east[:204])*fade((204-y[:204])/95)[..., None]
+    wash(1320, 1600, east, fade((dx-1320-65*fade((y-246)/100))/58)*fade((549-y)/32))
+
+    # The stone apron survives a siege. Reuse the courtyard's actual paving
+    # and low retaining wall, with the creek ending against its rocky foot.
+    paving = Image.fromarray(city[541:688, 851:1180].astype('uint8'))
+    paving = np.asarray(paving.resize((256, 246), LANCZOS), dtype=np.float32)
+    dx = x[:, 2944:]-1344
+    dy = y[402:648]-402
+    lip = 116-.34*dx
+    opacity = fade((dx-30)/48)*fade(dy/52)*fade((lip+58-dy)/21)
+    yard = joined[402:648, 2944:]
+    yard += (paving*[.76,.79,.91]-yard)*opacity[..., None]
+    wall = Image.fromarray(city[404:580, 172:408].astype('uint8'))
+    mask = Image.new("L", wall.size)
+    ImageDraw.Draw(mask).polygon([2,81, 39,74, 70,65, 92,55, 109,54, 124,45, 142,43,
+        171,34, 187,27, 200,21, 224,21, 231,70, 223,95, 228,124, 188,118, 168,122,
+        155,142, 126,151, 100,157, 42,169, 7,164], 255)
+    stones = np.asarray(wall.resize((277, 163), LANCZOS), dtype=np.float32)[:, :256]
+    opacity = np.asarray(mask.resize((277, 163), LANCZOS).filter(ImageFilter.GaussianBlur(1.2)))[:, :256]/255.
+    face = joined[449:612, 2944:]
+    face += (stones*[.90,.94,1.05]-face)*opacity[..., None]
+    panorama = Image.fromarray(joined.clip(0, 255).astype('uint8'))
+    return panorama.crop((0, 0, 1600, 900)), panorama.crop((1600, 0, 3200, 900))
+
+
 def scene_plates(root, bridge, studio, gen):
     hub = root / "home-design-v11"
     expedition = root / "expedition-design-v11"
@@ -251,34 +359,27 @@ def scene_plates(root, bridge, studio, gen):
         plates["boss_"+key] = studio/(key+".jpg")
     for key, src in zip(("warden", "stitcher", "harbinger"), ("warden", "stitch", "vanguard")):
         plates["lord_"+key] = studio/(src+".jpg")
+    city, valley = wall_plates(*(ImageOps.fit(Image.open(plates[key]).convert("RGB"),
+        (1600, 900), LANCZOS) for key in ("citadel_courtyard", "battle_valley")))
     for key, src in plates.items():
         size = (1800, 772) if key == "hub_20x9" else (1600, 900)
         if key.startswith("migrate_"):
             size = (1600 if key.endswith("_wide") else 1280, 720)
         elif key.startswith(("lord_", "boss_")):
             size = (640, 360)
-        im = ImageOps.fit(Image.open(src).convert("RGB"), size, LANCZOS)
-        if key == "battle_valley":
-            valley = im
-        if key == "citadel_courtyard":
-            # Both road horizons sit at y ~ 405/900. Bring the wall's cold
-            # shadow across the join, feathering the last stones into the gate.
-            colors = np.array(im, dtype=np.float32)
-            colors *= np.linspace([1., 1., 1.], [.96, .96, 1.04], size[0])
-            n = 38
-            ramp = np.linspace(0, 1, n)[None, :, None]
-            seam = np.asarray(valley)[:, :n][:, ::-1]
-            colors[:, -n:] += (seam-colors[:, -n:]) * ramp**2
-            im = Image.fromarray(colors.clip(0, 255).astype('uint8'))
+        im = {"battle_valley": valley, "citadel_courtyard": city}.get(key)
+        if im is None:
+            im = ImageOps.fit(Image.open(src).convert("RGB"), size, LANCZOS)
         im.save(OUT/(key+".webp"), quality=89, method=6)
     return list(plates)
 
 
-def grid_plates(bridge, studio, gen):
+def grid_plates(root, bridge, studio, gen):
     sources = {
         "units_ally": bridge/"balanced.png", "units_foe": studio/"foes.jpg",
         "units_boss": bridge/"bossgrid.jpg", "buildings_wc": studio/"sites.jpg",
         "camps_residents_wc": gen/"enemy_camps_residents.jpg",
+        "structures_wc": root/"v11-refinement-raw"/"nightwatch_architectural_spritesheet_1797474221571.jpg",
         "organs_wc": studio/"organs.jpg", "relics_wc": studio/"relics.jpg",
     }
     round_plate = Image.open(bridge/"round.png").convert("RGB")
@@ -350,6 +451,15 @@ def save_grid(dest, key, cell, names):
             for who, start, end in (("ghost", 0, split), ("cart_skeleton", split, cell)):
                 l, t, r, b = tight(tile.crop((start, 0, end, cell)))
                 rows.append((who, x+start+l, y+t, r-l, b-t))
+    if key == "structures_wc":
+        # Unmixing and Lanczos can clip translucent ink to black. Recover its
+        # pigment from nearby opaque paint *before* the six-texel RGB bleed.
+        pixels = np.array(dest)
+        rgb, alpha = pixels[:, :, :3], pixels[:, :, 3]
+        clipped = (alpha > 0) & (alpha < 220) & (rgb.max(2) < 18)
+        pigment = np.asarray(dest.convert("RGBa").filter(ImageFilter.BoxBlur(1)).convert("RGBA"))
+        rgb[clipped] = np.maximum(pigment[:, :, :3][clipped], [8, 9, 12])
+        dest = Image.fromarray(pixels)
     dest = bleed(dest)
     dest.save(OUT/(key+".png"), compress_level=7)
     # Godot pixel coordinates, anchor relative to the tight region's top left.
@@ -424,7 +534,8 @@ def update_const(file, name, lines):
     body = f"const {name} := {{\n" + "\n".join(lines) + "\n}"
     text, count = re.subn(rf"const {name} := {{\n.*?\n}}", lambda _: body, text, flags=re.S)
     assert count == 1, name
-    path.write_text(text, encoding="utf-8", newline="\n")
+    if text != path.read_text(encoding="utf-8"):
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def main():
@@ -436,7 +547,7 @@ def main():
     gen = root/"v11-gen-art"
     OUT.mkdir(exist_ok=True, parents=True)
     CELLS.clear()
-    plates = grid_plates(bridge, studio, gen)
+    plates = grid_plates(root, bridge, studio, gen)
     update_const("army_wc_rig.gd", "CUTS", rig_sheet(plates))
     update_const("army_theme.gd", "CELLS", CELLS)
     scenes = scene_plates(root, bridge, studio, gen)

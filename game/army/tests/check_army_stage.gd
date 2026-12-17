@@ -2,6 +2,9 @@ extends SceneTree
 ## Windows graphical regression. Fixtures isolate several states that cannot coexist
 ## in the two-card starting inventory. Wave-end and event streams use Battle.step().
 const Stage = preload("res://army/view/army_stage.gd")
+const Landscape = preload("res://army/view/army_landscape.gd")
+const Effects = preload("res://army/view/army_fx.gd")
+const Hud = preload("res://army/view/army_hud.gd")
 const ArmyTheme = preload("res://army/view/army_theme.gd")
 const Sound = preload("res://army/view/army_sound.gd")
 const Rig = preload("res://army/view/army_wc_rig.gd")
@@ -286,9 +289,9 @@ func _recycle() -> void:
 			stage.set_overlay({"show_world_bars":false})
 			var hidden := await _frame()
 			for x in [0,viewport.size.x-220]:
-				var area := Rect2i(x,100,220,50)
+				var area := Rect2i(x,45,220,137)
 				check(live.get_region(area).get_data() != hidden.get_region(area).get_data(),"hide fort bar")
-			var road := Rect2i(0,150,viewport.size.x-362,370)
+			var road := Rect2i(0,182,viewport.size.x-362,370)
 			check(live.get_region(road).get_data() == hidden.get_region(road).get_data(),"preserve tactical bars")
 			stage.set_overlay({"show_world_bars":true})
 			var shown := await _frame()
@@ -1188,11 +1191,32 @@ func _chapter_hold(render: bool) -> void:
 		check(frame.get_region(camp).get_data() != unshielded.get_region(camp).get_data(),"hold barrier only")
 
 
-func _capture(name: String) -> void:
+func _capture(name: String) -> Image:
 	var frame := await _frame()
 	var path := folder.path_join("%s-%d.png" % [name,viewport.size.x])
 	check(frame.get_size() == viewport.size and frame.save_png(path) == OK,"evidence "+path)
 	print("V11 PNG ",path)
+	return frame
+
+
+func _check_outer_edge(frame: Image, west: bool) -> void:
+	# In the outer 1/30 of the screen the old flat wash had almost no
+	# horizontal detail. Sample above the bottom fade and allow quiet sky.
+	var span := floori(frame.get_width()/30.0)
+	var start := 0 if west else frame.get_width()-span
+	var rows := 0
+	var textured := 0
+	for y in range(36,600,6):
+		var low := 1.0
+		var high := 0.0
+		for x in range(start,start+span):
+			var value := frame.get_pixel(x,y).get_luminance()
+			low = minf(low,value)
+			high = maxf(high,value)
+		rows += 1
+		textured += int(high-low > 0.035)
+	print("EDGE ",viewport.size.x," west=",west," textured=",textured,"/",rows)
+	check(textured*2 > rows,"paint continues through the outer zoom margin")
 
 
 func _audio() -> void:
@@ -1240,7 +1264,7 @@ func _preview_world(render: bool) -> void:
 	for id in ["hall","hall","plot_0","barrack_1","barrack_1"]:
 		check(b.confirm_upgrade(id).ok,"preview level "+id)
 	var before := b.state_hash()
-	var snap := {"city":b.d.city.duplicate(true),"gate_hp":780,"gate_max_hp":800,
+	var snap := {"city":b.d.city.duplicate(true),"gate_hp":800,"gate_max_hp":800,
 		"wave_spec":{"wave_type":"timed_siege","camp_hp":1900},"theme":"fog_crossing",
 		"enemy_preview":{"post_hp":120}}
 	var original := snap.duplicate(true)
@@ -1258,6 +1282,10 @@ func _preview_world(render: bool) -> void:
 	check(snap == original and before == b.state_hash(),"preview never edits campaign")
 	if render:
 		await _capture("citadel-prep")
+		stage.set_view_zoom(0.85,Vector2(viewport.size.x*0.5,0))
+		stage.set_camera_x(stage.min_camera_x())
+		_check_outer_edge(await _capture("v111-zoom-city"),true)
+		stage.reset_view_zoom()
 	var anchor := stage.city_slot_screen_rect("hall").get_center()
 	stage.set_view_zoom(1.55,anchor)
 	check(stage.city_slot_screen_rect("hall").get_center().distance_to(anchor)<0.002,"city focal point")
@@ -1269,10 +1297,6 @@ func _preview_world(render: bool) -> void:
 	stage.set_preview_state(snap)
 	stage.tick_visual(0.25,false)
 	check(guest.mood == "busy" and stage._citadel.work_site == Citadel.PLOTS[0],"upgrade bustle")
-	snap.gate_hp = 194
-	stage.set_preview_state(snap)
-	stage.tick_visual(0.08,false)
-	check(guest.mood == "alert" and guest.out,"residents turn to gate")
 	stage.set_camera_x(-470)
 	check(absf(stage.city_camera_ratio()-0.47)<0.001,"partial landscape ratio")
 	var left := stage.world_to_screen(Vector2(C.GATE_X-0.001,350))
@@ -1280,8 +1304,14 @@ func _preview_world(render: bool) -> void:
 	check(left.distance_to(right)<0.008,"continuous wall projection")
 	check(is_equal_approx(stage._map(Vector2(-820,350)).x,-viewport.size.x) and
 		is_equal_approx(stage._map(Vector2(C.MAP_WIDTH,350)).x,viewport.size.x),"two plate extents")
-	if render and viewport.size.x == 1280:
+	check(stage._state.city.gate_hp == 800 and stage._state.gate_max_hp == 800 and
+		stage._gate_kind(1.0) == "gatehouse_intact" and not stage._repaired,"full gate at the seam")
+	if render:
 		await _capture("seam-wall")
+	snap.gate_hp = 194
+	stage.set_preview_state(snap)
+	stage.tick_visual(0.08,false)
+	check(guest.mood == "alert" and guest.out,"residents turn to gate")
 	stage.set_camera_x(0)
 	check(stage.city_camera_ratio() == 0 and stage._state.wave.wave_type == "timed_siege","manual scout")
 	if render and viewport.size.x == 1600:
@@ -1342,6 +1372,12 @@ func _inspection(render: bool) -> void:
 	check(shot,"arrow released on strike")
 	if render:
 		await _capture("bridge-clash")
+		# Exercise the outermost right and lower bleed on the same frozen clash.
+		stage.set_view_zoom(0.85,Vector2(viewport.size.x*0.5,0))
+		stage.set_camera_x(stage.max_camera_x())
+		_check_outer_edge(await _capture("v111-zoom-out"),false)
+		stage.reset_view_zoom()
+		stage.set_camera_x(0)
 	stage.tick_visual(0.26,false)
 	check(is_zero_approx(stage._actors.motion[lead.uid].weight),"settle at stop")
 	lead.hp = 39
@@ -1388,8 +1424,278 @@ func _inspection(render: bool) -> void:
 	stage.set_camera_x(0)
 	check(stage.view_zoom() == 1 and hash_before == b.state_hash(),"inspection read only")
 	stage.set_overlay({"show_world_bars":false,"selected_city_id":"","summon_card_id":"s1"})
-	check(stage.pick_lane(Vector2(viewport.size.x*0.75,350)) == -1,"legacy tray leaves river clear")
+	check(stage.pick_lane(stage.world_to_screen(Vector2(730,350))) == -1,"river between projected roads")
 	stage.set_overlay({})
+
+
+class HudHost:
+	var stage: Stage
+	var pointer := Vector2.ZERO
+	var city := {"id":"","plot":-1}
+
+	func _local(pos: Vector2) -> Vector2:
+		return pos
+
+	func hit(_pos: Vector2) -> String:
+		return ""
+
+
+func _camera_contract() -> void:
+	var w := float(viewport.size.x)
+	var b := _fixture()
+	var scout := {"city":b.d.city,"wave_spec":b.d.wave}
+	stage.reset_view_zoom()
+	stage.set_camera_x(0)
+	stage.set_preview_state(scout)
+	var road := Vector2(500,C.LANE_Y[1])
+	var origin := stage.world_to_screen(road)
+	check(absf(origin.y-(532.0 if w == 1280 else 546.2)) < 0.001 and origin.y+60 < Hud.TRAY_Y,
+		"lower road clear of portraits and flags")
+	var host := HudHost.new()
+	host.stage = stage
+	var hud := Hud.new()
+	stage.bind(b)
+	for lane in [-1,0,1,-1]:
+		hud.lane = lane
+		var overlay := hud.overlay(host)
+		check(overlay.tray_height == 0,"HUD does not move world")
+		stage.set_overlay(overlay)
+		for paused in [false,true]:
+			stage.tick_visual(0,paused)
+			check(stage._tray_shift() == 0 and stage.world_to_screen(road) == origin,
+				"scout, battle, flag and pause share baseline")
+	stage.set_overlay({"tray_height":140,"selected_city_id":"","show_world_bars":false})
+	check(stage.world_to_screen(road) == origin,"ignore legacy tray")
+	var frames := Landscape.plates(w)
+	check(frames.size() == 2 and frames[0].has_area() and frames[1].has_area() and
+		frames[0].end.x == 0 and frames[1].position.x == 0 and frames[0].size == frames[1].size,
+		"one forward-facing plate per district, no mirrored tiles")
+	var sky := frames[1]
+	var bottom := sky.position.y+116.0*w/1600.0
+	for dy in [-0.01,0.0,0.01]:
+		var crop := Rect2(0,bottom+dy,w,720)
+		check(Landscape.moon_layout(crop,w).lifted == (dy > 0),"strict lower crescent boundary")
+	check(Landscape.air_weight(-1) == 0 and Landscape.air_weight(0) == 0 and
+		is_equal_approx(Landscape.air_weight(32),0.5) and Landscape.air_weight(64) == 1,
+		"smooth 64 px valley fade")
+	for x in [-380,-200,-1,0,8,76]:
+		var puff := Rect2(x,200,340,80)
+		var clipped := Landscape.valley_clip(puff)
+		check(clipped.position.x >= 0 and clipped.size.x == maxf(0,puff.end.x-maxf(0,x)),
+			"mist never crosses the courtyard")
+	var soldier := _friendly(b,"skeleton",0,470,0)
+	_friendly(b,"spider",1,480,0)
+	var boss := _place(b,"boss_iron_colossus",1,601,0)
+	boss.slam_tick = b.d.tick+2
+	boss.warned_radius = C.SLAM_RADIUS
+	b._update_lines()
+	check(b.set_lane_command(0,Battle.HOLD) and b.set_lane_hold_x(0,298) and
+		b.issue_summon("s1",1,318).ok,"live hold and summon coordinates")
+	stage.bind(b)
+	var warning: Dictionary = stage._fx.warnings[boss.uid]
+	var center := Vector2(warning.x,warning.y)
+	var positions := [Vector2(stage._state.lanes[0].hold_x,C.LANE_Y[0]),
+		Vector2(stage._state.orders.back().x,C.LANE_Y[1]),center]
+	for lane in 2:
+		for x in [C.DROP_MIN,C.NEAR_END,C.MID_END,C.DROP_MAX,stage._state.lanes[lane].control_x]:
+			positions.append(Vector2(x,C.LANE_Y[lane]))
+	var state_hash := b.state_hash()
+	var actor: Dictionary = stage._fx.last_seen[soldier.uid]
+	for z in [0.85,1.0,1.85]:
+		stage.reset_view_zoom()
+		stage.set_camera_x(0)
+		stage.set_view_zoom(z)
+		if z <= 1.0:
+			check(stage.min_camera_x() == -C.MAP_WIDTH and stage.max_camera_x() == 0,
+				"zoom out keeps the camera between the two plate centres")
+		else:
+			check(stage.min_camera_x() < -C.MAP_WIDTH and stage.max_camera_x() > 0,
+				"zoom in reaches both outer edges")
+		var moon := Landscape.moon_layout(stage._visible_area(),w)
+		check(moon.lifted == (z > 1 or (w == 1600 and z == 1)),"one moon at centered zoom")
+		for pan in [0.0,1.0,-1.0]:
+			if z < 1:
+				stage.reset_view_zoom()
+				stage.set_view_zoom(z,Vector2(w*0.5,360-360*pan))
+			else:
+				stage.pan_view(Vector2(0,pan*10000))
+			for camera in [stage.min_camera_x(),-500.0,0.0,stage.max_camera_x()]:
+				stage.set_camera_x(camera)
+				var view := stage._visible_area()
+				check(frames[0].merge(sky).grow(Landscape.BLEED*w).encloses(view),"full pan bleed")
+				moon = Landscape.moon_layout(view,w)
+				var painted := bottom >= view.position.y
+				check(int(painted)+int(moon.lifted) == 1 and
+					is_equal_approx(moon.center.x,0.6928*w),"one painted or lifted lunar source")
+				if painted:
+					check(moon.center.is_equal_approx(sky.position+sky.size*Landscape.MOON_UV),
+						"glow locked to original crescent")
+				for pos: Vector2 in positions:
+					var screen := stage.world_to_screen(pos)
+					check(stage.screen_to_world(screen).distance_to(pos) < 0.001 and
+						stage.pick_lane(screen) == (0 if pos.y == C.LANE_Y[0] else 1),
+						"flag, seal and summon zone align")
+				for direction in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
+					var rim: Vector2 = center+direction*warning.radius
+					var ret := stage.screen_to_world(stage.world_to_screen(rim))
+					check(absf(ret.distance_to(center)-C.SLAM_RADIUS) < 0.001,"projected slam radius")
+				var spot := stage.world_to_screen(actor.display_pos)-Vector2(0,actor.height*0.46*z)
+				if Rect2(Vector2.ZERO,viewport.size).has_point(spot):
+					check(stage.unit_at_screen(spot).get("id",-1) == actor.uid,"zoomed sprite hit")
+	stage.reset_view_zoom()
+	stage.set_camera_x(0)
+	stage.set_overlay({})
+	check(stage.world_to_screen(road) == origin and state_hash == b.state_hash(),"reset preserves state")
+
+
+func _source_pixel(img: Image, src: Rect2, r: Rect2, p: Vector2) -> Color:
+	var uv := (p-r.position)/r.size
+	return img.get_pixelv(Vector2i(src.position+uv*src.size))
+
+
+func _check_siege_contacts(render: bool) -> void:
+	var s := viewport.size.x/1280.0
+	var architecture := Image.new()
+	var camps := Image.new()
+	check(architecture.load_png_from_buffer(FileAccess.get_file_as_bytes(ArmyTheme.DIR+"structures_wc.png")) == OK
+		and camps.load_png_from_buffer(FileAccess.get_file_as_bytes(ArmyTheme.DIR+"camps_residents_wc.png")) == OK,
+		"source pixels for architectural contacts")
+	var intact := stage._gate_rect(stage._gate_kind(0.35))
+	var breached := stage._gate_rect(stage._gate_kind(0.349))
+	check(stage._gate_kind(0.35) == "gatehouse_intact" and stage._gate_kind(0.349) == "gatehouse_breached" and
+		intact.position.x < 0 and intact.end.x > 0 and is_equal_approx(intact.end.y,breached.end.y),
+		"single spanning gate; breach holds the sill")
+	check(Geometry2D.triangulate_polygon(stage._wing_points).size() > 0,"valid crenellated wall")
+	for timed in [false,true]:
+		var b := _chapter_battle("n2a",2) if timed else _fixture()
+		stage.bind(b)
+		var keep := stage._camp_rect(stage._camp_kind())
+		check(stage._camp_kind() == ("bastion" if timed else "keep") and
+			keep.size.x >= 230*s and keep.size.x <= 260*s,"fortress scale and type")
+		for lane in 2:
+			var post := stage._post_rect(lane,stage._post_kind(lane))
+			var arch := stage._map(Effects.siege_anchor("gate",lane))
+			var wood := stage._map(Effects.siege_anchor("post",lane))
+			var stone := stage._map(Effects.siege_anchor("camp",lane))
+			check(intact.has_point(arch) and breached.has_point(arch) and arch.x > 0,"gate contact")
+			var gates: Dictionary = ArmyTheme.CELLS.structures_wc
+			var buildings: Dictionary = ArmyTheme.CELLS.camps_residents_wc
+			check(_source_pixel(architecture,gates.gatehouse_intact[0],intact,arch).a > 0.95 and
+				_source_pixel(architecture,gates.gatehouse_breached[0],breached,arch).a > 0.95,
+				"gate impact lands on opaque stone before and after breach")
+			check(post.has_point(wood) and is_equal_approx(post.size.x,112*s) and
+				absf(post.end.y-stage._map(Vector2(C.BARRACKS_X,C.LANE_Y[lane])).y-11*s) < 0.001,
+				"post door and footing")
+			check(_source_pixel(camps,buildings.barrack[0],post,wood).a > 0.95,"solid barrack door")
+			var wing_pixel := (stone-stage._wing_origin())/(0.60*s)
+			var inside := keep.has_point(stone) if lane == 0 else Geometry2D.is_point_in_polygon(
+				wing_pixel,stage._wing_points)
+			var paint := _source_pixel(camps,buildings[stage._camp_kind()][0],keep,stone) if lane == 0 \
+				else camps.get_pixelv(Vector2i(wing_pixel)+Vector2i(512,0))
+			check(paint.a > 0.95,"fortress contact hits opaque wall pigment")
+			check(inside and stone.x > wood.x+110*s,"fortress lane contact distinct from wood")
+	for key in ["gate","post","camp"]:
+		for lane in 2:
+			var b := _fixture()
+			var enemy: bool = key == "gate"
+			var goal := C.GATE_X if enemy else (C.BARRACKS_X if key == "post" else C.CAMP_X)
+			if key == "camp":
+				b.d.lanes[lane].post_hp = 0
+			var expected := Effects.siege_anchor(key,lane)
+			for kind in (["bone_guard","archer","enemy_spider"] if enemy else ["skeleton","archer","spider"]):
+				var x := goal+(1 if enemy else -1)*(30 if kind in ["bone_guard","skeleton"] else 92)
+				if enemy:
+					_place(b,kind,lane,x,0)
+				else:
+					_friendly(b,kind,lane,x,0)
+			stage.bind(b)
+			stage.consume_events(b.step())
+			var sparks := _effects("spark")
+			check(sparks.size() == 3 and sparks.all(func(f): return f.p == expected),"actual "+key+" impacts")
+			for effect in ["slash","arrow","shot"]:
+				var hits := _effects(effect)
+				check(hits.size() == 1 and hits[0].q == expected and hits[0].siege.begins_with(key),
+					key+" "+effect+" contact")
+	var siege := _chapter_battle("n2a",2)
+	siege.d.lanes[0].post_hp = 1
+	siege.d.camp_hp = 1
+	_place(siege,"skeleton",0,C.BARRACKS_X-30,0)
+	stage.bind(siege)
+	stage.set_overlay({"tray_height":102})
+	var reference := stage.world_to_screen(Vector2(500,350))
+	stage.consume_events(siege.step())
+	check(stage._post_kind(0) == "camp_ruin_wood" and stage._post_kind(1) == "barrack" and
+		stage._camp_kind() == "bastion","wood breaks independently")
+	_place(siege,"skeleton",0,C.CAMP_X-30,0)
+	stage.sync_state()
+	stage.consume_events(siege.step())
+	stage.set_overlay({})
+	var flashes := _effects("breach")
+	check(siege.d.result == Battle.VICTORY_SIEGE and stage._camp_kind() == "keep_ruin_stone" and
+		flashes.size() == 1 and stage._camp_rect(stage._camp_kind()).has_point(stage._map(flashes[0].p)),
+		"stone breach sits on real rubble")
+	check(stage.world_to_screen(Vector2(500,350)) == reference and not _effects("return").is_empty(),
+		"recycle retains battlefield framing")
+	if render:
+		stage.tick_visual(0.36,false)
+		await _capture("v111-breach")
+	stage.bind(siege)
+	check(stage._camp_kind() == "keep_ruin_stone" and stage._post_kind(0) == "camp_ruin_wood" and
+		_effects("breach").is_empty(),"restored rubble without repeated breach")
+	stage.bind(null)
+
+
+func _draw_siege(render: bool) -> void:
+	# Headless still submits the canvas commands. Check their execution, never
+	# infer a rendered pixel or a GPU measurement from the dummy driver.
+	var b := _chapter_battle("n2a",2)
+	b.d.wave.theme = "blood_moon"
+	stage.bind(b)
+	var draws := [0]
+	var observe := func(): draws[0] += 1
+	stage._field.draw.connect(observe)
+	for state in ["wall","siege","ruins"]:
+		stage.set_camera_x(-405 if state == "wall" else 0)
+		if state == "wall":
+			b.d.city.gate_hp = 191
+			stage.set_view_zoom(0.85)
+		else:
+			stage.reset_view_zoom()
+			stage.set_camera_x(0)
+			b.d.city.gate_hp = 680
+		if state == "ruins":
+			b.d.camp_hp = 0
+			b.d.lanes[0].post_hp = 0
+		stage.sync_state()
+		if state == "wall":
+			var health: float = float(stage._state.city.gate_hp)/stage._state.get("gate_max_hp",C.GATE_HP)
+			check(stage._gate_kind(health) == "gatehouse_breached" and stage._state.wave.theme == "blood_moon",
+				"breached gate under blood moon")
+		var before: int = draws[0]
+		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if render:
+			await _capture("v111-"+state)
+		else:
+			await process_frame
+			await process_frame
+		check(draws[0] > before,"submitted "+state+" draw commands")
+	stage._field.draw.disconnect(observe)
+	# Show both strike targets in a single frame, using real siege events.
+	var assault := _chapter_battle("n2a",2)
+	assault.d.lanes[0].post_hp = 0
+	for lane in 2:
+		var target := C.CAMP_X if lane == 0 else C.BARRACKS_X
+		_friendly(assault,"skeleton",lane,target-30,0)
+		_friendly(assault,"archer",lane,target-110,-6)
+		_friendly(assault,"spider",lane,target-92,6)
+	stage.bind(assault)
+	stage.consume_events(assault.step())
+	stage.tick_visual(0.12,false)
+	check(stage._camp_kind() == "bastion" and _effects("spark").any(func(f): return f.siege == "camp")
+		and _effects("spark").any(func(f): return f.siege == "post1"),"timed siege hits stone and wood")
+	if render:
+		await _capture("v111-siege-hits")
+	stage.bind(null)
 
 
 func _colossus(render: bool) -> void:
@@ -1491,6 +1797,9 @@ func _run() -> void:
 		print("WINDOW ",root.size," stage=",viewport.size," driver=",DisplayServer.get_name())
 		check(root.size == viewport.size,"window size")
 		stage.set_viewport_size(viewport.size)
+		_camera_contract()
+		await _check_siege_contacts(renders)
+		await _draw_siege(renders)
 		await _preview_world(renders)
 		await _inspection(renders)
 		await _colossus(renders)

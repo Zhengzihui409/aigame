@@ -52,6 +52,12 @@ const CELLS := {
 		"cart_skeleton": [Rect2(268, 618, 224, 299), Vector2(127.7, 299)],
 		"bastion": [Rect2(534, 532, 467, 472), Vector2(233.5, 472)],
 	},
+	"structures_wc": {
+		"gatehouse_intact": [Rect2(20, 25, 472, 462), Vector2(236.0, 462)],
+		"camp_ruin_wood": [Rect2(532, 95, 472, 322), Vector2(236.0, 322)],
+		"keep_ruin_stone": [Rect2(20, 576, 472, 384), Vector2(236.0, 383)],
+		"gatehouse_breached": [Rect2(532, 551, 472, 434), Vector2(236.0, 434)],
+	},
 	"organs_wc": {
 		"bone_marrow": [Rect2(12, 17, 232, 221), Vector2(116.0, 221)],
 		"web_silk": [Rect2(268, 13, 232, 229), Vector2(116.0, 227)],
@@ -287,6 +293,10 @@ static func draw_building_wc(canvas: CanvasItem, kind: String, rect: Rect2, lock
 
 static func draw_camp_wc(canvas: CanvasItem, kind: String, rect: Rect2) -> void:
 	_cell(canvas, "camps_residents_wc", kind, rect)
+
+
+static func draw_structure_wc(canvas: CanvasItem, id: String, rect: Rect2, tint := Color.WHITE) -> void:
+	_cell(canvas, "structures_wc", id, rect, tint)
 
 
 static func draw_resident_wc(canvas: CanvasItem, kind: String, rect: Rect2, flip_x := false) -> void:

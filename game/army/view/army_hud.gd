@@ -38,7 +38,7 @@ func cancel() -> void:
 
 
 func overlay(u) -> Dictionary:
-	var data := {"show_world_bars":false,"tray_height":720-TRAY_Y, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
+	var data := {"show_world_bars":false,"tray_height":0.0, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
 		"selected_city_id": u.city.id, "selected_city_plot": u.city.plot,
 		"hover_world": u.stage.screen_to_world(u._local(u.pointer))}
 	if lane>=0 and mode=="":
@@ -318,7 +318,18 @@ func _objective(u,v: Dictionary,x: float) -> void:
 
 
 func _top(u,v: Dictionary,w: float) -> void:
-	u.draw_rect(Rect2(0,0,w,62),Color("091422cf"))
+	# Leave the painted crescent clear between the objective and buttons.
+	var cuts := [0.0,w*0.48+165,w*0.661,w*0.726,w-250,w]
+	var shade := [0.89,0.89,0.21,0.21,0.89,0.89]
+	for i in range(1,cuts.size()):
+		var a := Color("091422",shade[i-1])
+		var b := Color("091422",shade[i])
+		var x: float = cuts[i-1]
+		var end: float = cuts[i]
+		u.draw_primitive([Vector2(x,0),Vector2(end,0),Vector2(end,44),Vector2(x,44)],
+			[a,b,Color(b,b.a*0.82),Color(a,a.a*0.82)],[])
+		u.draw_primitive([Vector2(x,44),Vector2(end,44),Vector2(end,78),Vector2(x,78)],
+			[Color(a,a.a*0.82),Color(b,b.a*0.82),Color(b,0),Color(a,0)],[])
 	u.icon("shield",Vector2(32,31),46)
 	_meter(u,62,146,"%d / %d"%[v.city.gate_hp,C.GATE_HP],v.city.gate_hp,C.GATE_HP,Color("c98d64"))
 	u.icon("soul",Vector2(252,30),46)
