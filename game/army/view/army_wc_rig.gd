@@ -1,47 +1,68 @@
 extends RefCounted
 const CUTS := {
-	"giant_chest": [Rect2(12, 12, 198, 242), Rect2(147, 40, 198, 242)],
-	"cuirass": [Rect2(234, 12, 185, 223), Rect2(956, 528, 185, 223)],
-	"spider": [Rect2(443, 12, 236, 196), Rect2(248, 53.5, 118, 98)],
-	"wing": [Rect2(703, 12, 198, 186), Rect2(12, 12, 99, 93)],
-	"helm": [Rect2(925, 12, 174, 175), Rect2(971, 443, 174, 175)],
-	"wolf_head": [Rect2(1123, 12, 189, 154), Rect2(193, 507, 189, 154)],
-	"skull": [Rect2(1336, 12, 168, 137), Rect2(116, 18, 168, 137)],
-	"giant_near": [Rect2(12, 278, 145, 137), Rect2(279, 41, 145, 137)],
-	"archer_skull": [Rect2(181, 278, 153, 136), Rect2(923, 26, 153, 136)],
-	"giant_arm": [Rect2(358, 278, 117, 132), Rect2(333, 116, 117, 132)],
-	"giant_shin": [Rect2(499, 278, 84, 130), Rect2(135, 337, 84, 130)],
-	"giant_hip": [Rect2(607, 278, 154, 128), Rect2(187, 217, 154, 128)],
-	"wolf_body": [Rect2(785, 278, 165, 124), Rect2(107, 546, 165, 124)],
-	"giant_far": [Rect2(974, 278, 98, 123), Rect2(96, 63, 98, 123)],
-	"giant_cuff": [Rect2(1096, 278, 108, 121), Rect2(345, 211, 108, 121)],
-	"pauldron": [Rect2(1228, 278, 138, 120), Rect2(889, 519, 138, 120)],
-	"steel_cuff": [Rect2(1390, 278, 114, 116), Rect2(885, 615, 114, 116)],
-	"bow_base": [Rect2(12, 439, 66, 114), Rect2(1089, 193, 66, 114)],
-	"bow_top": [Rect2(102, 439, 64, 109), Rect2(1093, 57, 64, 109)],
-	"giant_head": [Rect2(190, 439, 89, 109), Rect2(172, 23, 89, 109)],
-	"giant_thigh": [Rect2(303, 439, 105, 106), Rect2(147, 283, 105, 106)],
-	"ribs": [Rect2(432, 439, 63, 104), Rect2(192, 136, 63, 104)],
-	"steel_arm": [Rect2(519, 439, 117, 96), Rect2(885, 584, 117, 96)],
-	"giant_fist": [Rect2(660, 439, 102, 93), Rect2(316, 297, 102, 93)],
-	"spider_leg": [Rect2(786, 439, 64, 90), Rect2(303, 129, 32, 45)],
-	"wolf_tail": [Rect2(874, 439, 145, 87), Rect2(31, 540, 145, 87)],
-	"greave_thigh": [Rect2(1043, 439, 61, 85), Rect2(1075, 662, 61, 85)],
-	"tibia": [Rect2(1128, 439, 48, 79), Rect2(232, 303, 48, 79)],
-	"rear_paw": [Rect2(1200, 439, 91, 72), Rect2(47, 633, 91, 72)],
-	"femur": [Rect2(1315, 439, 75, 71), Rect2(184, 246, 75, 71)],
-	"forearm": [Rect2(1414, 439, 51, 71), Rect2(123, 197, 51, 71)],
-	"upper_arm": [Rect2(12, 577, 66, 65), Rect2(148, 151, 66, 65)],
-	"front_paw": [Rect2(102, 577, 110, 63), Rect2(245, 633, 110, 63)],
-	"giant_knee": [Rect2(236, 577, 79, 63), Rect2(135, 341, 79, 63)],
-	"steel_glove": [Rect2(339, 577, 49, 56), Rect2(1153, 656, 49, 56)],
-	"greave_shin": [Rect2(412, 577, 64, 55), Rect2(1081, 711, 64, 55)],
-	"giant_foot": [Rect2(500, 577, 108, 51), Rect2(111, 434, 108, 51)],
-	"pelvis": [Rect2(632, 577, 53, 47), Rect2(185, 222, 53, 47)],
-	"hand": [Rect2(709, 577, 37, 41), Rect2(278, 207, 37, 41)],
-	"greave_foot": [Rect2(770, 577, 90, 38), Rect2(1084, 739, 90, 38)],
-	"fist": [Rect2(884, 577, 42, 35), Rect2(116, 255, 42, 35)],
-	"foot": [Rect2(950, 577, 69, 31), Rect2(1046, 348, 69, 31)],
+	"brute_body": [Rect2(12, 12, 269, 371), Rect2(93, 828, 269, 371)],
+	"brute_arm": [Rect2(305, 12, 135, 319), Rect2(50, 887, 135, 319)],
+	"foe_brute_body": [Rect2(464, 12, 243, 305), Rect2(698, 362, 243, 305)],
+	"alpha_mane": [Rect2(731, 12, 256, 297), Rect2(20, 39, 256, 297)],
+	"bat_body": [Rect2(1011, 12, 172, 263), Rect2(273, 223, 86, 131.5)],
+	"alpha_body": [Rect2(1207, 12, 277, 262), Rect2(147, 210, 277, 262)],
+	"giant_chest": [Rect2(12, 407, 198, 242), Rect2(147, 40, 198, 242)],
+	"cuirass": [Rect2(234, 407, 185, 223), Rect2(956, 528, 185, 223)],
+	"foe_brute_arm": [Rect2(443, 407, 111, 221), Rect2(883, 420, 111, 221)],
+	"spider": [Rect2(578, 407, 236, 196), Rect2(248, 53.5, 118, 98)],
+	"wing": [Rect2(838, 407, 198, 186), Rect2(12, 12, 99, 93)],
+	"foe_spider": [Rect2(1060, 407, 183, 183), Rect2(441, 424, 183, 183)],
+	"helm": [Rect2(1267, 407, 174, 175), Rect2(971, 443, 174, 175)],
+	"foe_helm": [Rect2(12, 673, 179, 156), Rect2(469, 29, 179, 156)],
+	"wolf_head": [Rect2(215, 673, 189, 154), Rect2(193, 507, 189, 154)],
+	"bat_wing": [Rect2(428, 673, 183, 153), Rect2(218.5, 262.5, 91.5, 76.5)],
+	"foe_wolf_body": [Rect2(635, 673, 171, 152), Rect2(777, 108, 171, 152)],
+	"foe_axe": [Rect2(830, 673, 309, 149), Rect2(345, 127, 309, 149)],
+	"foe_hood": [Rect2(1163, 673, 158, 145), Rect2(118, 706, 158, 145)],
+	"foe_wolf_head": [Rect2(1345, 673, 120, 140), Rect2(707, 99, 120, 140)],
+	"skull": [Rect2(12, 853, 168, 137), Rect2(116, 18, 168, 137)],
+	"giant_near": [Rect2(204, 853, 145, 137), Rect2(279, 41, 145, 137)],
+	"archer_skull": [Rect2(373, 853, 153, 136), Rect2(923, 26, 153, 136)],
+	"giant_arm": [Rect2(550, 853, 117, 132), Rect2(333, 116, 117, 132)],
+	"giant_shin": [Rect2(691, 853, 84, 130), Rect2(135, 337, 84, 130)],
+	"giant_hip": [Rect2(799, 853, 154, 128), Rect2(187, 217, 154, 128)],
+	"alpha_tail": [Rect2(977, 853, 118, 127), Rect2(374, 265, 118, 127)],
+	"wolf_body": [Rect2(1119, 853, 165, 124), Rect2(107, 546, 165, 124)],
+	"giant_far": [Rect2(1308, 853, 98, 123), Rect2(96, 63, 98, 123)],
+	"giant_cuff": [Rect2(12, 1014, 108, 121), Rect2(345, 211, 108, 121)],
+	"pauldron": [Rect2(144, 1014, 138, 120), Rect2(889, 519, 138, 120)],
+	"steel_cuff": [Rect2(306, 1014, 114, 116), Rect2(885, 615, 114, 116)],
+	"bow_base": [Rect2(444, 1014, 66, 114), Rect2(1089, 193, 66, 114)],
+	"bow_top": [Rect2(534, 1014, 64, 109), Rect2(1093, 57, 64, 109)],
+	"giant_head": [Rect2(622, 1014, 89, 109), Rect2(172, 23, 89, 109)],
+	"foe_wolf_tail": [Rect2(735, 1014, 75, 107), Rect2(923, 103, 75, 107)],
+	"giant_thigh": [Rect2(834, 1014, 105, 106), Rect2(147, 283, 105, 106)],
+	"ribs": [Rect2(963, 1014, 63, 104), Rect2(192, 136, 63, 104)],
+	"foe_spear": [Rect2(1050, 1014, 277, 99), Rect2(23, 162, 277, 99)],
+	"steel_arm": [Rect2(1351, 1014, 117, 96), Rect2(885, 584, 117, 96)],
+	"giant_fist": [Rect2(12, 1159, 102, 93), Rect2(316, 297, 102, 93)],
+	"foe_wolf_thigh": [Rect2(138, 1159, 62, 91), Rect2(892, 172, 62, 91)],
+	"foe_wolf_front": [Rect2(224, 1159, 84, 90), Rect2(779, 230, 84, 90)],
+	"spider_leg": [Rect2(332, 1159, 64, 90), Rect2(303, 129, 32, 45)],
+	"wolf_tail": [Rect2(420, 1159, 145, 87), Rect2(31, 540, 145, 87)],
+	"greave_thigh": [Rect2(589, 1159, 61, 85), Rect2(1075, 662, 61, 85)],
+	"foe_wolf_shoulder": [Rect2(674, 1159, 48, 83), Rect2(817, 183, 48, 83)],
+	"foe_wolf_rear": [Rect2(746, 1159, 58, 80), Rect2(910, 229, 58, 80)],
+	"tibia": [Rect2(828, 1159, 48, 79), Rect2(232, 303, 48, 79)],
+	"rear_paw": [Rect2(900, 1159, 91, 72), Rect2(47, 633, 91, 72)],
+	"femur": [Rect2(1015, 1159, 75, 71), Rect2(184, 246, 75, 71)],
+	"forearm": [Rect2(1114, 1159, 51, 71), Rect2(123, 197, 51, 71)],
+	"upper_arm": [Rect2(1189, 1159, 66, 65), Rect2(148, 151, 66, 65)],
+	"front_paw": [Rect2(1279, 1159, 110, 63), Rect2(245, 633, 110, 63)],
+	"giant_knee": [Rect2(1413, 1159, 79, 63), Rect2(135, 341, 79, 63)],
+	"steel_glove": [Rect2(12, 1276, 49, 56), Rect2(1153, 656, 49, 56)],
+	"greave_shin": [Rect2(85, 1276, 64, 55), Rect2(1081, 711, 64, 55)],
+	"giant_foot": [Rect2(173, 1276, 108, 51), Rect2(111, 434, 108, 51)],
+	"pelvis": [Rect2(305, 1276, 53, 47), Rect2(185, 222, 53, 47)],
+	"hand": [Rect2(382, 1276, 37, 41), Rect2(278, 207, 37, 41)],
+	"greave_foot": [Rect2(443, 1276, 90, 38), Rect2(1084, 739, 90, 38)],
+	"fist": [Rect2(557, 1276, 42, 35), Rect2(116, 255, 42, 35)],
+	"foot": [Rect2(623, 1276, 69, 31), Rect2(1046, 348, 69, 31)],
 }
 
 ## Each cut pairs an atlas rect with its original position and size on the
@@ -50,6 +71,10 @@ const SHEET := preload("res://army/art/v11/bridge_pieces_wc.png")
 # Authored height and distance between consecutive footfalls in plate pixels.
 const STRIDES := {
 	"skeleton": Vector2(367, 108),
+	"bone_thrall": Vector2(367, 94),
+	"bone_guard": Vector2(367, 108),
+	"armored": Vector2(350, 116),
+	"enemy_spider": Vector2(121, 42),
 	"winged_skeleton": Vector2(367, 131),
 	"archer": Vector2(367, 131),
 	"iron_guard": Vector2(333, 131),
@@ -104,6 +129,14 @@ class _Pose:
 	var rest := 0.0
 	var archer := false
 	var iron := false
+	var spear := false
+	var axe := false
+	var thrall := false
+	var landing := 0.0
+	# Opt in with params.anchors = {} or a draw_layer(canvas, layer, anchors)
+	# callable. Positions and local plate-pixel axes are in canvas space.
+	var anchors: Variant
+	var draw_layer := Callable()
 	var winged := false
 	var running := false
 	var enemy := false
@@ -134,11 +167,19 @@ class _Pose:
 		if kind == "skeleton" and "bat_wing" in p.get("organs", []):
 			kind = "winged_skeleton"
 		var giant := kind == "boss_iron_colossus"
-		enemy = p.get("enemy", giant)
+		spear = kind == "bone_guard"
+		axe = kind == "armored"
+		thrall = kind == "bone_thrall"
+		enemy = p.get("enemy", giant or spear or axe or kind == "enemy_spider")
 		archer = kind == "archer"
-		iron = kind == "iron_guard"
+		iron = kind == "iron_guard" or axe
 		winged = kind == "winged_skeleton"
-		running = kind == "skeleton"
+		running = kind == "skeleton" or thrall or spear
+		draw_layer = p.get("draw_layer", Callable())
+		anchors = p.get("anchors")
+		if anchors == null and draw_layer.is_valid():
+			anchors = {}
+			p.anchors = anchors
 		t = p.get("time", 0.0)
 		rest = sin(3.5 * t)
 		move = weight(p, "move_weight")
@@ -149,17 +190,19 @@ class _Pose:
 		waiting = 1.0 - move
 		wind = weight(p, "attack_wind")
 		hit = weight(p, "attack_hit")
+		landing = sin(PI * smoothstep(0.0, .57, hit))
 		recoil = weight(p, "hurt")
 		release = p.get("released", hit > 0.0)
 		rise = weight(p, "slam_rise")
 		pound = weight(p, "slam_pound")
 		heat = maxf(rise, pound)
 		var death := weight(p, "dead")
-		broken = smoothstep(0.0, .65, death)
-		var fade := (1.0 - smoothstep(.2, 1.0, death)) * (1.0 - weight(p, "decay"))
+		broken = smoothstep(.06, .84 if giant else .70, death)
+		var fade := 1.0 - smoothstep(.55, 1.0, death)
 		if fade <= 0:
 			return
 		body_tint = Color(1 + .25 * recoil, 1 - .09 * recoil, 1 - .13 * recoil, fade)
+		body_tint *= p.get("exit_tint", Color.WHITE)
 		if enemy and archer:
 			body_tint *= Color(.99, .9, .85)
 		var zoom: float = float(p.get("height", 64.0)) / STRIDES[kind].x
@@ -169,8 +212,16 @@ class _Pose:
 		travel_dir = p.get("travel_dir", Vector2(facing, 0))
 		travel_dir = travel_dir.normalized() * Vector2(facing, 1)
 		cross_weight = absf(travel_dir.y)
-		var fall := 0.0 if giant else -.92 * broken
-		world = Transform2D(fall * mirror, Vector2(mirror, 1.0) * zoom, 0, p.get("pos", Vector2.ZERO))
+		var beast := kind in ["wolf", "spider", "enemy_spider"]
+		var fall := (-.22 if beast else (-.14 if giant else -1.29)) * broken
+		var root: Transform2D = p.get("root_xf", Transform2D(0, p.get("pos", Vector2.ZERO)))
+		var sink := .57 if beast else .19
+		var offset := Vector2(-.27 if beast else -.05, -.12 if not beast else -.04)
+		if giant:
+			offset = Vector2.ZERO
+		world = root * Transform2D(fall * facing, Vector2(mirror, 1.0 - sink * broken) * zoom,
+			0, offset * Vector2(facing, 1) * STRIDES[kind].x * zoom * broken)
+		move *= 1.0 - broken
 		canvas.draw_set_transform_matrix(world)
 		match kind:
 			"boss_iron_colossus":
@@ -178,18 +229,40 @@ class _Pose:
 				draw_giant()
 			"wolf":
 				hound()
-			"spider":
+			"spider", "enemy_spider":
 				arachnid()
 			_:
 				walk_pose()
+				if anchors != null:
+					var skull := chest + Vector2(-1, -32) if iron else head
+					var rot := neckangle + (.53 * angle if iron else 0.0)
+					sockets(hip, chest, angle, skull, rot, Vector2(18, -65), Vector2(33, -5),
+						bones[1], nearhand)
+					layer("back")
 				if iron:
 					plated()
 				else:
 					boneskin()
 
+	func sockets(pelvis: Vector2, ribs: Vector2, tilt: float, skull: Vector2, turn: float,
+			brow: Vector2, jaw: Vector2, elbow: Vector2, hand: Vector2):
+		anchors.hip = world * Transform2D(tilt * .36, pelvis)
+		anchors.chest = world * Transform2D(tilt, ribs)
+		anchors.back = anchors.chest.translated_local(Vector2(-51, -17) if iron else Vector2(-24, -14))
+		anchors.head = world * Transform2D(turn, skull)
+		anchors.brow = anchors.head.translated_local(brow)
+		anchors.jaw = anchors.head.translated_local(jaw)
+		anchors.near_arm = world * Transform2D((hand-elbow).angle(), hand)
+
+	func layer(id: String):
+		if draw_layer.is_valid():
+			canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
+			draw_layer.call(canvas, id, anchors)
+			canvas.draw_set_transform_matrix(world)
+
 	func project_foot(f, index):
 		# At a stop both feet settle, regardless of the last sampled phase.
-		var x := (1.0 if index == 0 else -1.0) * (48.0 if iron else 34.0)
+		var x := (1.0 if index == 0 else -1.0) * (48.0 if iron else (25.0 if thrall else 34.0))
 		var rest_pos := Vector2(x, 0 if index == 0 else -4)
 		var ground: Vector2 = f.sole
 		var side := 18.0 if index else -18.0
@@ -208,6 +281,9 @@ class _Pose:
 
 	func dot(p, radius, col):
 		canvas.draw_circle(p, radius, col * body_tint)
+
+	func fill(points: PackedVector2Array, col: Color):
+		canvas.draw_colored_polygon(points, col * body_tint)
 
 	func line(start, end, col, width):
 		canvas.draw_line(start, end, col * body_tint, width, true)
@@ -299,7 +375,7 @@ class _Pose:
 		var force = pressure + recoil * .52
 		# Lower the pelvis just after a step, highest at the passing / flight phase.
 		var bounce = cos(2. * q - 1.24)
-		var recoil_x = hit * 21. - wind * 12. - force * 12.
+		var recoil_x = hit * 21. - wind * 12. - force * 12. - recoil * 12.
 		var body_y = (
 			-144.
 			+ cross_weight * 14.
@@ -309,6 +385,8 @@ class _Pose:
 			+ 9. * wind
 			+ 12. * force
 			+ 6. * waiting
+			+ (8. if thrall else 0.)
+			+ 13. * broken
 		)
 		hip = Vector2(arm_cycle * 1.7 + rate * 2.7 + recoil_x, body_y)
 		feet = []
@@ -344,7 +422,17 @@ class _Pose:
 			shoulder - 1.23 * brace - lerpf(.43, 1.29, rate) - .19 * rate * sin(q + .21) - .45 * hit - .39 * wind
 		)
 		nearhand = elbow + Vector2(0, 56).rotated(forearm)
+		if spear:
+			# Both grips follow the same shaft. Lead with the front hand
+			# and extend the back elbow into the thrust.
+			nearhand = chest + Vector2(-33 - 31*wind + 75*hit + arm_cycle*9,
+				61 - 20*wind - 45*hit + bounce*5*rate)
+			elbow = hinge(axis, nearhand, 55, 57, 1)
+			bowarm = nearhand + Vector2(99, 0).rotated(spear_angle() - .32)
 		bones = [axis, elbow, nearhand]
+
+	func spear_angle() -> float:
+		return .12 + .28*hit + .17*wind + .084*swing_value() - .23*recoil - .44*broken
 
 	func walk_pose():
 		if running:
@@ -361,6 +449,8 @@ class _Pose:
 			3.5 * stride + shift,
 			avg_height + cross_weight * 19. + bounce + 1.2 * rest + 9.0 * wind + 12. * stress + 6. * waiting
 		)
+		if iron:
+			hip += Vector2(9 * brace - 9 * recoil, 13 * brace + 8 * landing + 6 * maxf(compression, 0.0))
 		feet = []
 		joint_l = []
 		for j in 2:
@@ -379,7 +469,9 @@ class _Pose:
 		var slant = .043 + .039 * move - .046 * stride + .053 * waiting
 		angle = slant + .23 * hit - .15 * wind - .33 * recoil + .10 * pressure + .017 * rest
 		if iron:
-			angle = .075 + .52 * angle + .12 * pressure
+			angle = .075 + .52 * angle + .12 * pressure + .09 * brace
+			if axe:
+				angle += .18 * hit - .21 * wind
 		if archer:
 			angle = .036 + .035 * stride - .15 * wind + .10 * hit - .15 * recoil
 		chest = hip + Vector2(0, -62 if !iron else -65).rotated(angle)
@@ -392,8 +484,8 @@ class _Pose:
 		var axis = chest + Vector2(-12, -16).rotated(angle)
 		var shoulder = .093 - .61 * drag + .84 * wind - 1.23 * hit + .34 * recoil - .27 * waiting
 		var elbow = axis + Vector2(0, 57).rotated(shoulder)
-		nearhand = elbow + Vector2(0, 56).rotated(shoulder - .43 + .10 * sin(q) - .45 * hit - .39 * wind)
-		bowarm = chest + Vector2(139 - 8 * move + 13 * wind + 5 * hit, -3 - 8 * wind + 3 * move)
+		nearhand = elbow + Vector2(0, 56).rotated(shoulder - .43 + .10 * sin(q) * move - .45 * hit - .39 * wind)
+		bowarm = chest + Vector2(139 - 8 * move + 13 * wind - 12 * hit, -3 - 8 * wind + 3 * move - 11 * hit)
 		bones = [axis, elbow, nearhand]
 		if archer:
 			nearhand = chest + Vector2(59 - 65 * wind + 51 * hit, -12 - 11 * wind + move * 16)
@@ -403,7 +495,12 @@ class _Pose:
 				axis
 				+ Vector2(-43 - 33 * stride + 129 * hit + 55 * pressure, 103 - 44 * wind - 71 * hit - 51 * pressure)
 			)
-			bones = [axis, hinge(axis, nearhand, 67, 72, 1), nearhand]
+			axis += Vector2(-42, -7)
+			if axe:
+				nearhand = chest + Vector2(-7 - 17*stride - 41*wind + 83*hit, 64 - 127*wind)
+			else:
+				nearhand += Vector2(10 + 43*brace, -30*brace)
+			bones = [axis, hinge(axis, nearhand, 74, 78, 1), nearhand]
 
 	func skeleton_leg(i):
 		var p = joint_l[i]
@@ -423,13 +520,23 @@ class _Pose:
 			cut("hand", Vector2(287, 225), r, 0, Vector2(.90, .90), col)
 
 	func headbone(p, ang):
-		if archer:
+		if broken > 0:
+			# Loose skull leaves the spine, then skips once along the road.
+			var roll := smoothstep(.05, 1., broken)
+			var tumble := Vector2(-332*roll, -231 + 174*roll - 92*sin(PI*roll))
+			p = p.lerp(tumble.rotated(1.29*broken), roll)
+			ang -= roll * 3.6
+		if archer and enemy:
+			cut("foe_hood", Vector2(180, 834), p, ang, Vector2(-1.08, 1.08))
+		elif archer:
 			cut("archer_skull", Vector2(1008, 151), p, ang, Vector2(1.02, 1.02))
 		else:
 			cut("skull", Vector2(207, 144), p, ang)
-		if enemy:
-			dot(p + (Vector2(23, -45) if !archer else Vector2(23, -30)).rotated(ang), 7, Color("cc5839"))
-			dot(p + (Vector2(60, -57) if !archer else Vector2(53, -44)).rotated(ang), 4, Color("d66745"))
+		if enemy and broken < .5:
+			var eye = p + (Vector2(-10, -46) if archer else Vector2(22, -45)).rotated(ang)
+			dot(eye, 10, Color("bc2d29"))
+			dot(eye, 5, Color("ffb17d"))
+			dot(p + (Vector2(31, -46) if archer else Vector2(58, -57)).rotated(ang), 6, Color("ff6251"))
 
 	func wings():
 		var f = sin(phase * TAU - .44)
@@ -450,7 +557,7 @@ class _Pose:
 			line(p, p + Vector2(-9, 9), TEAL, 3.3)
 
 	func scarf(p):
-		var flap = sin(t * 7) * 9
+		var flap = sin(t * 7 + move * 1.2) * (7 + 8 * move) - 12*hit
 		var points = PackedVector2Array(
 			[
 				p + Vector2(35, 0),
@@ -463,7 +570,7 @@ class _Pose:
 				p + Vector2(3, 6)
 			]
 		)
-		canvas.draw_colored_polygon(points, Color("833e37") * body_tint)
+		fill(points, Color("833e37"))
 		lines(points, Color("422e35"), 2)
 		lines(
 			PackedVector2Array([p + Vector2(-85, 1 + flap), p + Vector2(-18, 12), p + Vector2(26, 4)]),
@@ -486,7 +593,7 @@ class _Pose:
 			)
 		if winged:
 			wings()
-		if archer:
+		if archer or spear:
 			hand = bowarm
 			e = hinge(far, hand, 64, 67, 1)
 		arm(far, e, hand, Color("c4bec1"))
@@ -495,9 +602,16 @@ class _Pose:
 		skeleton_leg(1)
 		# The motion follows the silhouette of the source study, including the small jaw.
 		cut("ribs", Vector2(211, 245), hip, angle)
-		if enemy:
+		if anchors != null:
+			layer("chest")
+		if spear:
 			scarf(head + Vector2(0, 7))
 		headbone(head, neckangle)
+		if anchors != null:
+			layer("head")
+		if spear:
+			cut("foe_spear", Vector2(223, 231), nearhand, spear_angle(), Vector2(-1.16, 1.16))
+			cut("hand", Vector2(287, 225), hand, spear_angle(), Vector2(.96, .96))
 		if archer:
 			var h = hand
 			var top = h + Vector2(-44, -94)
@@ -505,18 +619,20 @@ class _Pose:
 			var string = nearhand if !release else (h - Vector2(44, 0))
 			if !release:
 				line(string, h + Vector2(28, 0), Color("c6ae86"), 4)
-				canvas.draw_colored_polygon(
-					PackedVector2Array([h + Vector2(25, -7), h + Vector2(47, 0), h + Vector2(24, 7)]), IVORY * body_tint
+				fill(
+					PackedVector2Array([h + Vector2(25, -7), h + Vector2(47, 0), h + Vector2(24, 7)]), IVORY
 				)
 			lines(PackedVector2Array([top, string, bottom]), Color("efd9aa"), 2)
 			# Painted limbs of the bow, separated at its grip.
 			cut("bow_top", Vector2(1140, 165), h + Vector2(0, 1), 0)
 			cut("bow_base", Vector2(1138, 194), h + Vector2(0, 9), 0, Vector2(1, .86))
 			line(h + Vector2(-3, -15), h + Vector2(-3, 19), Color("91683f"), 9)
+		if anchors != null:
+			layer("pre_near_arm")
 		arm(bones[0], bones[1], bones[2], Color.WHITE, true)
 
 	func plated():
-		var tint = Color("bfa098") if enemy else Color.WHITE
+		var tint = Color("b49691") if enemy else Color.WHITE
 		var q = chest
 		for i in 2:
 			var p = joint_l[i]
@@ -527,17 +643,25 @@ class _Pose:
 			cut("greave_shin", Vector2(1108, 728), p[1], (f - p[1]).angle() - 1.29, Vector2(.91, 1.24), tint * shade1)
 			cut("greave_foot", Vector2(1111, 754), f, feet[i].tilt * .6, Vector2(.91, .96), tint * shade1)
 		var far = q + Vector2(45, 5)
-		var hand = far + Vector2(58 + 37 * hit - 23 * wind + 19 * swing_value(), 54 - 31 * hit)
-		metal(far, far.lerp(hand, .5) + Vector2(-8, 14), hand, tint * .9)
+		var hand = far + Vector2(58 + 48 * hit - 23 * wind + 19 * swing_value(), 54 - 31 * hit - 20 * brace)
+		var cleave := -.18 - 1.37*wind + .70*hit - .13*landing - .22*recoil
+		if axe:
+			hand = nearhand + Vector2(85, 0).rotated(cleave - .39)
+		metal(far, hinge(far, hand, 74, 78, 1), hand, tint * .9)
 		cut("cuirass", Vector2(1046, 676), hip, angle, Vector2.ONE, tint)
+		if anchors != null:
+			layer("chest")
 		var helmet = q + Vector2(-1, -32)
-		cut("helm", Vector2(1058, 586), helmet, neckangle + .53 * angle, Vector2.ONE, tint)
-		if enemy:
-			for dx in [33, 61]:
-				var p = helmet + Vector2(dx, -40).rotated(neckangle + .53 * angle)
-				dot(p, 8, Color("e88d64"))
-			scarf(helmet + Vector2(-17, 1))
-		metal(bones[0] + Vector2(-42, -7), bones[1] + Vector2(-30, 0), nearhand + Vector2(10, 0), tint)
+		if axe:
+			cut("foe_helm", Vector2(529, 174), helmet, neckangle + .53*angle, Vector2(-1.15, 1.15))
+			cut("foe_axe", Vector2(567, 236), nearhand, cleave, Vector2(-1.03, 1.03))
+			cut("steel_glove", Vector2(1177, 686), hand, cleave, Vector2.ONE, tint)
+		else:
+			cut("helm", Vector2(1058, 586), helmet, neckangle + .53 * angle, Vector2.ONE, tint)
+		if anchors != null:
+			layer("head")
+			layer("pre_near_arm")
+		metal(bones[0], bones[1], nearhand, tint)
 		cut("pauldron", Vector2(972, 562), q + Vector2(-51, -17 - 23 * hit), angle - .25 * hit, Vector2.ONE, tint)
 
 	func swing_value():
@@ -551,15 +675,21 @@ class _Pose:
 
 	func arachnid():
 		var hard = sin(phase * TAU) * move
-		var b = Vector2(0, -66 + absf(hard) * 3 + 10 * wind - 7 * hit + 3 * recoil)
-		b += Vector2(6 * hit - wind * 6 - 4 * recoil, 0)
+		var b = Vector2(14 * hit - wind * 9 - 7 * recoil, -66 + absf(hard) * 3 + 14 * wind - 9 * hit + 6 * recoil)
+		var tilt = .032 * hard + hit * .17 - .19 * wind
+		var tuck = Vector2(1. + .13*wind - .05*hit, 1. - .28*wind + .12*hit)
+		var face = b + (Vector2(31, 14)*tuck).rotated(tilt)
+		if anchors != null:
+			sockets(b + Vector2(-21, -4), b, tilt, face, tilt, Vector2(3, -4), Vector2(8, 16), b, face)
+			anchors.back = world * Transform2D(tilt, b + (Vector2(-17,-32)*tuck).rotated(tilt))
+			layer("back")
 		for side in 2:
 			for i in 4:
 				var k = i + side * 4
 				var start = b + Vector2([-39, -19, 23, 43, -40, -28, -6, 13][k], [10, 13, 22, 1, 14, 23, 23, 27][k])
 				var phase1 = fposmod(phase + i * .5 + side * .22 + .07 * i, 1.)
 				var anchor = [-73, -45, 49, 78, -63, -43, -12, 20][k]
-				var toe = foot_at(false, phase1, pitch * .62, 12)
+				var toe = foot_at(false, phase1, pitch, 12)
 				var end = Vector2(
 					anchor + toe.sole.x * move, [-16, -10, -12, -25, -4, -1, -1, -5][k] + toe.sole.y * move
 				)
@@ -567,39 +697,62 @@ class _Pose:
 				var knee = (
 					start.lerp(end, .28) + Vector2(5 * signf(end.x - start.x), -17 + sin(phase1 * TAU) * 3 * move)
 				)
+				var d = end - knee
+				if k == 7 and anchors != null:
+					anchors.near_arm = world * Transform2D(d.angle(), end)
+					layer("pre_near_arm")
 				# Short coxa runs directly into the painted, curved leg segment.
 				line(start, knee, Color("10141f"), 14)
 				line(start, knee, Color("45424e"), 10)
 				var sgn = 1 if end.x > knee.x else -1
 				var col = Color.WHITE if side == 1 else Color("c8c5d2")
-				var d = end - knee
 				var rot = Vector2(14 * sgn, 38).angle_to(d)
 				var z = d.length() / 40.5
 				cut("spider_leg", Vector2(316, 134), knee, rot, Vector2(sgn * clampf(z, .91, 1.1), z), col)
 			if side == 0:
-				cut("spider", Vector2(304, 109), b, .032 * hard + hit * .14)
+				if enemy:
+					cut("foe_spider", Vector2(524, 518), b, tilt, Vector2(-.57,.56)*tuck)
+				else:
+					cut("spider", Vector2(304, 109), b, tilt, tuck)
+				if anchors != null:
+					layer("chest")
+					layer("head")
 		for i in 2:
-			var p = b + Vector2(31 + 17 * i, 17 - i * 6).rotated(.032 * hard + hit * .14)
-			spot(p, 11, 11, Color(.50, .88, 1, .24))
+			var offset = Vector2(18+15*i, 12-i*2) if enemy else Vector2(31+17*i, 17-i*6)
+			var p = b + (offset*tuck).rotated(tilt)
+			spot(p, 11, 11, Color(1,.15,.04,.54) if enemy else Color(.50,.88,1,.24))
 
 	func hound():
 		# Separate back assembly, paws and head. Paw heights follow offset phases.
 		var q = TAU * phase
-		var lean = sin(q + .6) * move * .08 + .23 * wind - .18 * hit
-		var height = -94 + move * 10 * cos(q) + 12 * wind - 17 * hit + 10 * recoil
-		var center = Vector2(-6 + hit * 22 - 15 * recoil, height)
+		var flight := smoothstep(.36, .90, hit)
+		var lean = sin(q + .6) * move * .08 + .23 * wind - .18 * flight + .13*landing
+		var height = -94 + move * 10 * cos(q) + 22 * wind - 39 * flight + 10 * recoil + 16*landing
+		var center = Vector2(-6 + hit * 46 - 23 * wind - 21 * recoil, height)
 		var pelvis = center + Vector2(-58, 10).rotated(lean)
 		var chest2 = center + Vector2(69, 12).rotated(lean)
-		var tint = Color("f0c5ac") if enemy else Color.WHITE
+		var lead := -10. + 6.*hit if enemy else 23. + 17.*hit
+		var h = chest2 + Vector2(lead - wind * 5, -31 + sin(q) * 7 * move - 9 * recoil)
+		var look = lean * .6 + hit * .31 - .16 * wind
+		if anchors != null:
+			sockets(pelvis, chest2, lean, h, look, Vector2(43, -14), Vector2(65, 26), chest2, chest2)
+			anchors.back = world * Transform2D(lean, center + Vector2(-15,-54).rotated(lean))
+			layer("back")
 		cut(
-			"wolf_tail",
-			Vector2(155, 608),
+			"foe_wolf_tail" if enemy else "wolf_tail",
+			Vector2(933,181) if enemy else Vector2(155, 608),
 			pelvis + Vector2(16, -26),
 			lean + .20 * sin(q - .54) * move - .22,
-			Vector2(1.04, 1.04),
-			tint
+			Vector2(-1.28,1.02) if enemy else Vector2(1.04, 1.04)
 		)
-		for j in 4:
+		for j in [0,2,1,3]:
+			if j == 1:
+				if enemy:
+					cut("foe_wolf_body", Vector2(858,203), center, lean, Vector2(-1.04,.93))
+				else:
+					cut("wolf_body", Vector2(181, 622), center, lean, Vector2(1.07, 1.04))
+				if anchors != null:
+					layer("chest")
 			var front = j >= 2
 			var near1 = j % 2 == 1
 			var f = fposmod(phase + (.5 if front else 0) + (.12 if near1 else 0), 1)
@@ -616,12 +769,28 @@ class _Pose:
 					* move
 				)
 			)
-			var toe = Vector2(
-				x + hit * (33 if front else 9),
-				-11 - 36 * move * pow(maxf(0, sin(arc * PI)), 1.2) - (15 * hit if front else 0) - (7 if !near1 else 0)
-			)
+			var toe = Vector2(x + hit * (71 if front else 7),
+				-11 - 36 * move * pow(maxf(0, sin(arc * PI)), 1.2)
+				- flight * (56 if front else 31) - (7 if !near1 else 0))
+			toe += (travel_dir-Vector2.RIGHT) * (x - (79 if front else -91)) * move * cross_weight
 			var joint = hinge(rt, toe, 49, 61, 1 if front else -1)
-			var col = tint * (Color.WHITE if near1 else DEEP)
+			if anchors != null and j == 3:
+				anchors.near_arm = world * Transform2D((toe-joint).angle(), toe)
+				layer("pre_near_arm")
+			var col = Color.WHITE if near1 else DEEP
+			if enemy:
+				# Brown flank, shoulder and paws overlap at the joint.
+				var upper = Vector2(3,46) if front else Vector2(-16,49)
+				var limb_scale = clampf(rt.distance_to(joint)/upper.length(),.75,1.38)
+				cut("foe_wolf_shoulder" if front else "foe_wolf_thigh",
+					Vector2(842,202) if front else Vector2(914,201), rt,
+					upper.angle_to(joint-rt), Vector2(-.97,limb_scale), col)
+				var stride = Vector2(43, 61) if front else Vector2(-20, 53)
+				var s = clampf(toe.distance_to(joint)/stride.length(),.72,1.65)
+				cut("foe_wolf_front" if front else "foe_wolf_rear",
+					Vector2(804,305) if front else Vector2(950,296), toe,
+					stride.angle_to(toe-joint), Vector2(-s,s), col)
+				continue
 			fur_limb(rt, joint, front, col)
 			var ref0 = Vector2(269, 648) if front else Vector2(113, 654)
 			var ref1 = Vector2(334, 687) if front else Vector2(64, 689)
@@ -631,12 +800,13 @@ class _Pose:
 			var angle1 = limb.angle_to(d)
 			var factor = clampf(d.length() / limb.length(), .77, 1.28)
 			cut(poly, ref1, toe, angle1, Vector2(factor, factor), col)
-		cut("wolf_body", Vector2(181, 622), center, lean, Vector2(1.07, 1.04), tint)
-		var h = chest2 + Vector2(23 + hit * 17 - wind * 5, -31 + sin(q) * 7 * move - 9 * recoil)
-		cut("wolf_head", Vector2(280, 588), h, lean * .6 + hit * .31 - .3 * wind, Vector2.ONE, tint)
-		var eye = h + Vector2(58, -1).rotated(lean * .6 + hit * .31 - .3 * wind)
 		if enemy:
-			dot(eye, 5, Color("ef8960"))
+			cut("foe_wolf_head", Vector2(804,177), h, look, Vector2(-1.18,1.15))
+			dot(h + Vector2(49,-14).rotated(look), 5, Color("ff6346"))
+		else:
+			cut("wolf_head", Vector2(280, 588), h, look)
+		if anchors != null:
+			layer("head")
 
 	func giant_pose():
 		var q = TAU * phase
@@ -645,6 +815,7 @@ class _Pose:
 		hip = Vector2(
 			-8. + 8 * move * cos(q) - 32. * pound + 10. * wind - 13. * hit,
 			-197. + thump * 9. + settle * 3. + 51. * pound - 13. * rise + 94. * broken
+			+ 18. * landing * float(pound > 0)
 		)
 		bend = (
 			.026 * settle
@@ -659,7 +830,7 @@ class _Pose:
 		for k in 2:
 			var f = foot_at(k == 0, phase, pitch, 31.)
 			var dx = -69 if k == 0 else 68
-			var toe = Vector2(dx + f.sole.x * move, f.sole.y * move + (-7 if k == 0 else 0))
+			var toe = Vector2(dx - f.sole.x * move, f.sole.y * move + (-7 if k == 0 else 0))
 			var start = hip + Vector2(-52 if k == 0 else 59, 20)
 			var ankle = toe + Vector2(0, -32)
 			var knee = hinge(start, ankle, 87., 87., 1)
@@ -700,6 +871,9 @@ class _Pose:
 			point = point.lerp(Vector2(-181, -51), pound)
 		point = point.lerp(Vector2(-160 if near else -236, -56), broken)
 		var joint = hinge(start, point, 111., 141., -1 if near else 1)
+		if near and anchors != null:
+			anchors.near_arm = world * Transform2D((point-joint).angle(), point)
+			layer("pre_near_arm")
 		socket(start, 36)
 		socket(joint, 39)
 		link("giant_arm", Vector2(367, 136), Vector2(408, 224), start, joint, c, 1.10)
@@ -715,18 +889,26 @@ class _Pose:
 	func draw_giant():
 		var far = hip + Vector2(-98, -146).rotated(bend)
 		var near = hip + Vector2(91, -145).rotated(bend)
+		var furnace = hip + Vector2(-28, -63).rotated(bend)
+		var look = hip + Vector2(-31, -184).rotated(bend)
+		var face = bend * .46 + sin(t * 2.7) * .026 + .08 * rise - .25 * pound - .22 * broken
+		if anchors != null:
+			sockets(hip, furnace, bend, look, face, Vector2(-12,-14), Vector2(-12,18), near, near)
+			anchors.back = world * Transform2D(bend, near)
+			layer("back")
 		boot(0)
 		fist(far, false)
 		boot(1)
 		cut("giant_hip", Vector2(247, 280), hip, bend * .45)
 		cut("giant_chest", Vector2(245, 278), hip, bend, Vector2(1.06, 1.04))
-		var furnace = hip + Vector2(-28, -63).rotated(bend)
 		var a1 = (.36 + .06 * sin(t * 9) + heat * .58) * (1. - broken)
 		spot(furnace, 123, 96, Color(1, .26, .012, a1))
 		spot(furnace, 65, 50, Color(1, .61, .09, a1 * .68))
-		var look = hip + Vector2(-31, -184).rotated(bend)
-		var face = bend * .46 + sin(t * 2.7) * .026 + .08 * rise - .25 * pound - .22 * broken
+		if anchors != null:
+			layer("chest")
 		cut("giant_head", Vector2(212, 96), look, face, Vector2(1.03, 1.03))
 		for v in [Vector2(-24, -12), Vector2(5, -14)]:
 			spot(look + v.rotated(face), 24, 19, Color(1, .24, .02, .60 + .38 * heat))
+		if anchors != null:
+			layer("head")
 		fist(near, true)

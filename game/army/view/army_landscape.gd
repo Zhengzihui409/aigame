@@ -47,6 +47,23 @@ static func _strip(c: Node2D, tex: Texture2D, r: Rect2, u: float, span: float,
 
 
 static func _outskirts(c: Node2D, plate_rect: Rect2, tex: Texture2D, west: bool, extra: float) -> void:
+	if extra <= 0.001 and plate_rect.end.y >= 720:
+		# Retained terrain is submitted even when the camera is stationary.
+		# At 1x and closer only a four-pixel impact can expose the edges.
+		const GUARD := 5.0
+		var edge := Rect2(plate_rect.position.x-GUARD if west else plate_rect.end.x,
+			plate_rect.position.y,GUARD,plate_rect.size.y)
+		var white := [Color.WHITE]
+		_quad(c,plate_rect,white,tex)
+		_quad(c,edge,white,tex,Rect2((0.5 if west else 1599.5)/1600,0,0,1))
+		var span := plate_rect.merge(edge)
+		if plate_rect.position.y > -GUARD:
+			_quad(c,Rect2(span.position.x,span.position.y-GUARD,span.size.x,GUARD),
+				white,tex,Rect2(0,0.5/900,1,0))
+		if plate_rect.end.y < 720+GUARD:
+			_quad(c,Rect2(span.position.x,span.end.y,span.size.x,GUARD),
+				white,tex,Rect2(0,899.5/900,1,0))
+		return
 	var depth := plate_rect.size.x*BLEED
 	var r := plate_rect.grow_side(SIDE_LEFT if west else SIDE_RIGHT,extra)
 	var lip := depth*0.08
@@ -61,18 +78,23 @@ static func _outskirts(c: Node2D, plate_rect: Rect2, tex: Texture2D, west: bool,
 	var clear := Color(Color.WHITE,0)
 	# Overlap irregular, feathered washes of the moss below the bridge.
 	# Each sample runs forward and fades out before the next one ends.
-	for i in 10:
+	# The lowest possible downward pan is 720/zoom plus shake.
+	var wash_count := 10 if r.end.y < 725*(1+2*extra/plate_rect.size.x) else 0
+	for i in wash_count:
 		var y := depth*(0.23+0.10*sin(i*3.8))
 		var pos := Vector2(r.position.x+r.size.x*(i+0.5)*0.1,r.end.y+y)
 		var span := Vector2(r.size.x*0.125,y)
 		var pigment := Color("a6b8acbc")
 		var uv := Vector2(0.49+0.014*cos(i*2.3),0.959)
-		for j in 8:
-			var a := Vector2.from_angle(TAU*j/8)
-			var b := Vector2.from_angle(TAU*(j+1)/8)
+		# Each quad covers two adjacent fan triangles, sharing the same UVs
+		# and vertex opacity as the original eight-segment wash.
+		for j in 4:
+			var a := Vector2.from_angle(TAU*j/4)
+			var b := Vector2.from_angle(TAU*(2*j+1)/8)
+			var d := Vector2.from_angle(TAU*(j+1)/4)
 			var area := Vector2(0.062,0.037)
-			c.draw_primitive([pos,pos+span*a,pos+span*b],[pigment,clear,clear],
-				[uv,uv+area*a,uv+area*b],tex)
+			c.draw_primitive([pos,pos+span*a,pos+span*b,pos+span*d],[pigment,clear,clear,clear],
+				[uv,uv+area*a,uv+area*b,uv+area*d],tex)
 	# A short guard for screen shake sits beyond the normal pan limits.
 	var width := plate_rect.size.x
 	var shade := Color.WHITE.lerp(Color("92a7c2"),clampf(extra/(0.09*width),0,1))
@@ -126,6 +148,8 @@ func district(c: Node2D, xf: Transform2D, origin: Vector2, _road: Texture2D) -> 
 const MOON_UV := Vector2(0.6928,0.0722)
 const MOON_BOTTOM := 116.0/900.0
 const AIR_EDGE := 64.0
+const MIST_COUNT := 6
+const MIST_WIDTH := 0.47 # fraction of one plate
 
 
 static func moon_layout(visible: Rect2, width: float) -> Dictionary:
@@ -172,11 +196,14 @@ static func _valley_air(c: Node2D, r: Rect2, top: Color, base: Color, tex: Textu
 	# Clip the actual quad, not just its centre. Keep its original UVs so a
 	# passing wisp is occluded by the wall without shrinking as it crosses.
 	var clip := valley_clip(r)
+	if not clip.has_area():
+		return
+	if clip.position.x >= AIR_EDGE:
+		_quad(c,r,[top,top,base,base],tex)
+		return
 	var start := clip.position.x
 	while start < clip.end.x:
-		var end := clip.end.x
-		if start < AIR_EDGE:
-			end = minf(end,minf(start+16,AIR_EDGE))
+		var end := minf(clip.end.x,AIR_EDGE) if start < AIR_EDGE else clip.end.x
 		var a := air_weight(start)
 		var b := air_weight(end)
 		var part := Rect2(start,r.position.y,end-start,r.size.y)
@@ -214,10 +241,10 @@ static func atmosphere(c: Node2D, visible: Rect2, width: float, theme: String, t
 		var size := Vector2(0.31,0.29)*width
 		c.draw_texture_rect(GLOW,Rect2(center-size*0.5,size),false,Color("e84944",lunar))
 	# Anchor the wind to the valley, not to the viewport or the courtyard.
-	for i in 9:
-		var p := Vector2(width*(i+0.4)/8+sin(time*0.24+i*6)*45,
+	for i in MIST_COUNT:
+		var p := Vector2(width*(0.05+float(i)/(MIST_COUNT-1))+sin(time*0.24+i*6)*45,
 			ground-53+sin(time*0.51+i*3)*16)
-		var span := Vector2(width*0.52,87+pressure*39)
+		var span := Vector2(width*MIST_WIDTH,87+pressure*39)
 		var puff := Rect2(p-span*0.5,span)
 		if puff.intersects(visible):
 			_valley_air(c,puff,mist,mist,GLOW)

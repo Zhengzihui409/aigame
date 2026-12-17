@@ -81,13 +81,15 @@ def dilate(mask, size=3):
 PASSAGES = {
     "archer": [(269, 139), (267, 225), (264, 179), (199, 158), (152, 159), (233, 177), (90, 359)],
     "wing": [(186, 112)],
-    "red_archer": [(276, 280), (281, 412), (330, 486)],
+    # Enemy v2 is a 1024 square. The bowstring crosses the face, the
+    # spear crosses both arms and the axe haft crosses the cuirass.
+    "red_archer": [(111, 132), (119, 218), (134, 169), (188, 187)],
     "brute": [(125, 207), (165, 301)], "necromancer": [(310, 226)],
-    "bone_guard": [(444, 380), (332, 394), (371, 392)],
-    "armored": [(452, 361), (306, 375)],
-    "enemy_spider": [(299, 331), (269, 353)],
-    "enemy_brute": [(452, 315), (204, 373), (338, 389), (435, 460), (563, 580)],
-    "enemy_mage": [(207, 274)], "bone_thrall": [(340, 453)],
+    "bone_guard": [(164, 203), (193, 212), (244, 202), (260, 214), (209, 245)],
+    "armored": [(215, 79), (240, 223)],
+    "enemy_spider": [(109, 168), (90, 194), (256, 194)],
+    "enemy_brute": [(244, 187), (60, 270), (74, 213), (182, 192), (272, 209)],
+    "enemy_mage": [(78, 167)],
     "boss_alpha_wolf": [(275, 542)], "boss_iron_colossus": [(445, 341)],
     "boss_broodmother": [(270, 340), (224, 344)], "hatchling": [(262, 367)],
     "workshop": [(523, 417), (550, 435)], "furnace": [(299, 214)],
@@ -130,11 +132,14 @@ def glow_mask(size, name):
         draw.ellipse((44, 118, 462, 495), 1)
         draw.polygon([174,204, 321,204, 351,319, 340,366, 312,398, 326,420,
                       298,437, 252,443, 201,438, 169,421, 181,393, 151,356, 143,319], 0)
-    elif name in ("boss_crypt_lich", "enemy_mage", "lantern_path"):
+    elif name == "enemy_mage":
+        # Keep the red corona, but exclude the cage, hand and sleeve.
+        draw.ellipse((14, 173, 130, 289), 1)
+        draw.polygon([49,198, 74,172, 136,165, 136,204, 115,228, 104,219,
+                      104,242, 109,253, 81,265, 51,253, 55,241, 53,202], 0)
+    elif name in ("boss_crypt_lich", "lantern_path"):
         if name == "lantern_path":
             lamps = [(229, 363, 48, 81), (469, 289, 48, 81)]
-        elif name == "enemy_mage":
-            lamps = [(173, 356, 39, 67)]
         else:
             lamps = [(155, 336, 40, 60)]
         for x, y, w, h in lamps:
@@ -142,8 +147,7 @@ def glow_mask(size, name):
             draw.polygon([x-w,y-h+22, x,y-h-4, x+w,y-h+22, x+w-6,y+h-8,
                           x,y+h, x-w+6,y+h-8], 0)
         if name != "lantern_path":
-            dx = 16 if name == "enemy_mage" else 0
-            draw.polygon([118+dx,173, 278,167, 373,473, 252,429, 200+dx,266, 113+dx,244], 0)
+            draw.polygon([118,173, 278,167, 373,473, 252,429, 200,266, 113,244], 0)
     return np.asarray(mask) > 0
 
 
@@ -183,7 +187,7 @@ def matte(cell, name, png=False):
             margin.polygon([70,342, 96,348, 99,357, 80,369], 1)
             margin.polygon([117,151, 155,152, 155,162, 127,162], 1)
             tolerance = np.where(np.asarray(shadows), 18, tolerance)
-        if name in GRIDS["structures_wc"].split():
+        if name in GRIDS["structures_wc"].split() or (not png and name in GRIDS["units_foe"].split()+["red_archer"]):
             # Suppress JPEG chroma ringing along the ink, keeping the deep
             # shadows of the arch, windows and rubble behind the contour.
             lo, hi, tolerance = 12, 24, 15
@@ -193,11 +197,19 @@ def matte(cell, name, png=False):
         if name == "archer":
             ramp = np.where(tolerance > hi, np.clip((distance-15)/10, 0, 1), ramp)
         alpha = np.where(outside, ramp*ramp*(3-2*ramp), 1)
+        if name == "red_archer":
+            # The dark rim of the lower bowstring runs through the key
+            # color every few pixels. Follow the continuous pale strand.
+            y, x = np.indices(alpha.shape)
+            strand = (y >= 218) & (y <= 265) & (np.abs(x-160+.78*(y-219)) <= 1.8)
+            alpha[strand] = 1
         if light.any():
             intensity = np.clip((delta.max(2)-9)/150, 0, 1)
             # Extend into smooth spill bounding the light, stopping at ink.
             spill = (delta.min(2) > -6) & (distance < 88)
             glow = (light & (delta.min(2) > -6)) | (spill & connected(spill | light) & dilate(light, 17))
+            if name == "enemy_mage":
+                glow &= light
             alpha[glow] = intensity[glow]
         # Remove isolated JPEG speckles. Keep the gaps between fingers and
         # the thin outline of the dark subjects; soften the contour only.
@@ -226,6 +238,20 @@ def bleed(img, depth=6):
             total += rgb[y+dy, x+dx] * valid
         rgb[y, x] = total // weight
         live[y, x] = True
+    return Image.fromarray(pixels)
+
+
+def finish_ink(img):
+    """Recover clipped JPEG edge pigments before the six-pixel extrusion."""
+    pixels = np.array(img)
+    rgb, alpha = pixels[:, :, :3], pixels[:, :, 3]
+    edge = (alpha > 0) & dilate(alpha == 0)
+    rim = np.maximum(rgb[edge], np.array([6, 7, 9], dtype='uint8'))
+    # Near-navy surviving at a cut line is a mixed texel. Neutralize the
+    # chroma only at that boundary, retaining internal blue fur and armour.
+    paper = np.max(np.abs(rim.astype('int16')-[11, 23, 35]), axis=1) < 6
+    rim[paper] = [20, 19, 24]
+    rgb[edge] = rim
     return Image.fromarray(pixels)
 
 
@@ -376,7 +402,8 @@ def scene_plates(root, bridge, studio, gen):
 
 def grid_plates(root, bridge, studio, gen):
     sources = {
-        "units_ally": bridge/"balanced.png", "units_foe": studio/"foes.jpg",
+        "units_ally": bridge/"balanced.png",
+        "units_foe": root/"v11-refinement-raw"/"enemy_spritesheet_3x3_v2_1797474170911.jpg",
         "units_boss": bridge/"bossgrid.jpg", "buildings_wc": studio/"sites.jpg",
         "camps_residents_wc": gen/"enemy_camps_residents.jpg",
         "structures_wc": root/"v11-refinement-raw"/"nightwatch_architectural_spritesheet_1797474221571.jpg",
@@ -398,6 +425,9 @@ def grid_plates(root, bridge, studio, gen):
         paper = Image.new("RGBA", original.size)
         if key == "units_ally":
             plates["B"] = paper
+        elif key == "units_foe":
+            assert original.size == (1024, 1024)
+            plates["E"] = paper
         cell = 256 if n == 4 or key == "relics_wc" else 512
         side = cell*n
         dest = Image.new("RGBA", (side, side))
@@ -407,13 +437,22 @@ def grid_plates(root, bridge, studio, gen):
             bounds = xs[col], ys[row], xs[col+1], ys[row+1]
             src = (round_plate if use_c else original).crop(bounds)
             label = "red_archer" if key == "units_foe" and name == "archer" else name
-            art = matte(src, label, file.suffix == ".png")
-            (plates["C"] if use_c else paper).paste(art, bounds)
+            if name == "bone_thrall":
+                # Bone marrow summons a friendly minion. Slot nine on E
+                # is a werewolf, so derive this portrait from B's bare jog.
+                art = plates["B"].crop((0, 0, 418, 418))
+                art = art.resize((383, 418), LANCZOS)
+            else:
+                art = matte(src, label, file.suffix == ".png")
+                (plates["C"] if use_c else paper).paste(art, bounds)
             limit = cell - (40 if cell == 512 else 24)
+            if name == "bone_thrall":
+                limit = 410
             piece = fit_rgba(art, (limit, limit))
             dest.paste(piece, (col*cell+(cell-piece.width)//2, row*cell+(cell-piece.height)//2))
         if key == "units_boss":
             plates["G"] = paper.resize((1800, 1800), LANCZOS).crop((1250, 60, 1750, 560))
+            plates["A"] = dest.crop((0, 0, 512, 512))
         save_grid(dest, key, cell, names)
     wings = Image.open(bridge/"wings.png").convert("RGB")
     plates["W"] = Image.new("RGBA", wings.size)
@@ -451,7 +490,7 @@ def save_grid(dest, key, cell, names):
             for who, start, end in (("ghost", 0, split), ("cart_skeleton", split, cell)):
                 l, t, r, b = tight(tile.crop((start, 0, end, cell)))
                 rows.append((who, x+start+l, y+t, r-l, b-t))
-    if key == "structures_wc":
+    if key in ("structures_wc", "units_foe"):
         # Unmixing and Lanczos can clip translucent ink to black. Recover its
         # pigment from nearby opaque paint *before* the six-texel RGB bleed.
         pixels = np.array(dest)
@@ -460,6 +499,8 @@ def save_grid(dest, key, cell, names):
         pigment = np.asarray(dest.convert("RGBa").filter(ImageFilter.BoxBlur(1)).convert("RGBA"))
         rgb[clipped] = np.maximum(pigment[:, :, :3][clipped], [8, 9, 12])
         dest = Image.fromarray(pixels)
+    if key == "units_foe":
+        dest = finish_ink(dest)
     dest = bleed(dest)
     dest.save(OUT/(key+".png"), compress_level=7)
     # Godot pixel coordinates, anchor relative to the tight region's top left.
@@ -467,8 +508,13 @@ def save_grid(dest, key, cell, names):
     centers = {
         ("units_ally", "archer"): .33, ("units_ally", "skeleton"): .53,
         ("units_ally", "necromancer"): .46, ("units_boss", "boss_alpha_wolf"): .54,
-        ("units_boss", "boss_crypt_lich"): .59, ("units_foe", "enemy_mage"): .60,
-        ("units_foe", "archer"): .57, ("units_foe", "bone_guard"): .56,
+        ("units_boss", "boss_crypt_lich"): .59,
+        # Midpoints of the two planted soles (outermost contact pair
+        # for quadrupeds), relative to the tight ink bounds on E.
+        ("units_foe", "bone_guard"): .67, ("units_foe", "armored"): .625,
+        ("units_foe", "wolf"): .47, ("units_foe", "archer"): .59,
+        ("units_foe", "enemy_spider"): .49, ("units_foe", "enemy_brute"): .53,
+        ("units_foe", "enemy_mage"): .60, ("units_foe", "bone_thrall"): .53,
         ("camps_residents_wc", "cart_skeleton"): .57,
     }
     lines = [f'\t"{key}": {{']
@@ -500,14 +546,60 @@ def cut_piece(src, factor, points):
     return art.crop((x, y, end, bottom)), (l+x)/factor, (t+y)/factor
 
 
+def weapon_plate(source):
+    """Reconstruct the haft behind both hands from its exposed grain.
+
+    Periodically copy a clean run parallel to the shaft. Keep its ferrules,
+    wraps and blade; the articulated hands render over the new grips.
+    """
+    pixels = np.array(source)
+    for start, stop, sample, period, dy, y0 in ((111, 265, 143, 34, 11, 207), (445, 612, 494, 37, 15, 206)):
+        for x in range(start, stop):
+            turns = (x-sample)//period
+            y = round(y0+(x-sample)*dy/period)
+            offset = y-turns*dy
+            pixels[y-13:y+13, x] = pixels[offset-13:offset+13, x-turns*period]
+    return Image.fromarray(pixels)
+
+
+def brute_plate(source, enemy):
+    """Restore the shin hidden behind the knuckles before separating the arm."""
+    result = source.copy()
+    if enemy:
+        shin, _, _ = cut_piece(source, 1, [792,578, 819,579, 830,634, 815,637, 799,631])
+        result.paste((0, 0, 0, 0), (906, 591, 932, 635))
+        result.alpha_composite(shin, (888, 585))
+    else:
+        shin, _, _ = cut_piece(source, 1, [193,1092, 223,1076, 252,1085, 268,1194,
+                                          179,1194, 180,1146])
+        ImageDraw.Draw(result).polygon([119,950, 153,898, 182,918, 155,935,
+                                        143,962, 124,996, 122,1014, 103,993], (0,0,0,0))
+        result.paste((0, 0, 0, 0), (65, 1093, 181, 1204))
+        result.alpha_composite(ImageOps.mirror(shin), (94, 1078))
+    return result
+
+
 def rig_sheet(plates):
+    plates["H"] = weapon_plate(plates["E"])
+    plates["ally_brute"] = brute_plate(plates["B"], False)
+    plates["enemy_brute"] = brute_plate(plates["E"], True)
+    # In the bat painting the open triangle between the ear and wing
+    # is enclosed. Exclude it from both moving cuts.
+    pen = ImageDraw.Draw(plates["C"])
+    pen.polygon([554,556, 571,578, 598,591, 620,593, 609,602, 580,595], (0,0,0,0))
+    # The crescent matte on the portrait has one hairline passage in the
+    # shoulder. Continue its fur across the moving layers' overlap.
+    alpha = np.array(plates["A"])
+    y, x = np.nonzero(alpha[273:312, 176:238, 3] < 245)
+    alpha[y+273, x+176] = alpha[y+269, x+176]
+    plates["A"] = Image.fromarray(alpha)
     parts = []
     for name, (key, points) in PARTS.items():
         factor = 2 if key in ("W", "C") else 1
         piece, l, t = cut_piece(plates[key], factor, points)
         parts.append((name, piece, l, t, factor))
     parts.sort(key=lambda row: -row[1].height)
-    atlas = Image.new("RGBA", (1536, 768))
+    atlas = Image.new("RGBA", (1536, 1536))
     x = y = 12
     row_h = 0
     lines = []
@@ -522,7 +614,7 @@ def rig_sheet(plates):
         lines.append(f'\t"{name}": [Rect2({x}, {y}, {w}, {h}), Rect2({l:g}, {t:g}, {w/factor:g}, {h/factor:g})],')
         row_h = max(row_h, h)
         x += w+24
-    bleed(atlas).save(OUT/"bridge_pieces_wc.png", compress_level=7)
+    bleed(finish_ink(atlas)).save(OUT/"bridge_pieces_wc.png", compress_level=7)
     print("rig", len(lines), y+row_h)
     return lines
 
@@ -560,6 +652,53 @@ def main():
 # Bridge 03/04 authoring coordinates. B uses 1254, C/W use 627,
 # G uses the 500px colossus panel at (1250,60) on the 1800px study.
 PARTS = {
+    # E = v2 enemy ink, H = the same plate with uninterrupted grips.
+    "foe_spear": ("H", [14,155, 93,162, 105,186, 298,249, 308,249, 305,265,
+                        105,199, 95,207, 73,200]),
+    "foe_axe": ("H", [342,131, 394,138, 448,119, 437,158, 429,173, 618,251,
+                      660,263, 658,281, 607,264, 423,185, 418,201, 451,228, 401,236, 348,202]),
+    "foe_helm": ("E", [459,53, 596,16, 661,68, 649,125, 593,113, 581,134, 565,155,
+                       560,169, 528,185, 505,179, 485,156, 482,119, 461,103]),
+    "foe_hood": ("E", [105,805, 130,707, 220,695, 294,727, 271,815, 237,824,
+                       202,841, 174,851, 146,833, 119,824]),
+    "foe_spider": ("E", [465,487, 477,436, 570,410, 639,449, 623,516, 590,504,
+                         547,540, 518,566, 507,594, 490,609, 440,592, 443,572,
+                         453,559, 449,543, 454,526, 474,503]),
+    "foe_wolf_head": ("E", [695,176, 728,87, 803,89, 821,92, 813,145, 826,151,
+                            810,154, 824,164, 815,167, 827,189, 808,189, 812,207,
+                            796,200, 775,209, 753,246, 715,236]),
+    "foe_wolf_body": ("E", [779,211, 801,192, 815,139, 814,105, 848,98, 948,161,
+                            935,211, 921,230, 885,231, 864,246, 830,242, 819,260, 777,246]),
+    "foe_wolf_tail": ("E", [919,163, 935,92, 1010,111, 1002,219, 946,211, 928,186]),
+    "foe_wolf_front": ("E", [774,321, 803,271, 828,230, 859,234, 863,250,
+                             836,277, 822,320]),
+    "foe_wolf_rear": ("E", [910,251, 928,229, 957,238, 973,312, 927,316, 936,269]),
+    "foe_wolf_shoulder": ("E", [817,225, 828,186, 860,183, 865,217, 859,237,
+                                864,252, 843,266, 821,256, 825,243]),
+    "foe_wolf_thigh": ("E", [892,187, 912,172, 936,188, 943,232, 954,248,
+                             944,263, 916,262, 900,243, 894,222]),
+    "foe_brute_arm": ("E", [883,433, 916,410, 1005,503, 1003,650, 920,639, 910,631,
+                            909,622, 916,621, 921,603, 916,606, 915,619, 907,616,
+                            906,599, 922,579, 920,534, 931,489]),
+    "foe_brute_body": ("enemy_brute", [690,345, 890,348, 915,434, 905,458, 928,489,
+                                        909,571, 928,619, 928,635, 957,651, 949,674, 690,674]),
+    "brute_arm": ("B", [40,1109, 60,981, 117,955, 146,894, 185,887, 179,925,
+                         147,951, 127,996, 111,1017, 118,1068, 143,1088, 137,1102,
+                         183,1142, 182,1209, 44,1209]),
+    "brute_body": ("ally_brute", [85,850, 268,811, 395,880, 378,1203, 76,1203, 92,1094,
+                                   128,1093, 134,1069, 118,1027, 133,964, 99,969]),
+    # C coordinates are half-resolution, like the ally spider.
+    "bat_body": ("C", [270,221, 356,216, 359,266, 354,285, 358,305, 350,316,
+                       337,318, 339,325, 328,344, 301,355, 279,350, 299,320,
+                       297,302, 277,287]),
+    "bat_wing": ("C", [214,255, 269,250, 284,290, 310,309, 292,332, 264,344, 221,335]),
+    # A = wolf king on the packed boss grid. The crescent stays behind
+    # the muzzle as the neck extends, with fur overlap at the shoulder.
+    "alpha_mane": ("A", [10,18, 270,20, 276,228, 259,224, 269,245, 250,243,
+                         249,285, 231,276, 215,311, 198,302, 177,336, 130,318, 10,285]),
+    "alpha_body": ("A", [156,259, 215,210, 264,221, 378,208, 398,296, 405,352,
+                         425,382, 453,490, 120,491, 132,348, 162,322]),
+    "alpha_tail": ("A", [374,272, 410,254, 508,336, 500,400, 425,387, 403,367, 387,317]),
     "femur": ("B", [183,246,212,248,227,268,265,294,244,317,228,314,218,292,204,272,186,265]),
     "tibia": ("B", [232,309,250,303,280,350,268,382,249,376,249,359,233,327]),
     "foot": ("B", [1044,356,1074,348,1115,363,1116,382,1042,382]),

@@ -29,9 +29,9 @@ const ALIAS := {"enemy_bone":"bone_guard","enemy_armor":"armored"}
 # Unzoomed foot-to-crown pixels at a 720 high viewport.
 const HEIGHT := {"skeleton":88,"bone_thrall":49,"bone_guard":81,"wolf":53,"enemy_wolf":53,
 	"archer":89,"enemy_archer":89,"armored":102,"iron_guard":104,"spider":54,"enemy_spider":55,
-	"bat":56,"brute":106,"enemy_brute":106,"boss_monarch":158,
+	"bat":56,"brute":106,"enemy_brute":106,"boss_monarch":166,
 	"necromancer":94,"wraith":84,"enemy_mage":92,"enemy_wraith":86,
-	"boss_alpha_wolf":112,"boss_broodmother":104,"boss_iron_colossus":156,"boss_crypt_lich":145}
+	"boss_alpha_wolf":132,"boss_broodmother":124,"boss_iron_colossus":158,"boss_crypt_lich":154}
 const BOUNDS := {
 	"skeleton":Rect2(-40,-103,91,108), "bone_thrall":Rect2(-30,-103,69,108),
 	"bone_guard":Rect2(-30,-103,89,108), "archer":Rect2(-42,-110,108,116),
@@ -279,7 +279,9 @@ static func _wings(canvas: CanvasItem, kind: String, mounts: Array, a: Dictionar
 		return
 	for item in mounts:
 		if item[0] == "bat_wing":
-			_graft(canvas,item,a.pos,a.height,sin(a.time*7+a.walk_phase*TAU))
+			canvas.draw_set_transform(a.pos,0,Vector2(a.get("facing",1.),1.))
+			_graft(canvas,item,Vector2.ZERO,a.height,sin(a.time*7+a.walk_phase*TAU))
+			canvas.draw_set_transform(Vector2.ZERO)
 
 
 static func _accessories(canvas: CanvasItem, kind: String, mounts: Array, a: Dictionary) -> void:
@@ -293,67 +295,201 @@ static func _accessories(canvas: CanvasItem, kind: String, mounts: Array, a: Dic
 		p = Vector2.ZERO
 	else:
 		var shift := 0.09 if kind == "skeleton" else 0.04
-		p += Vector2(shift*a.move_weight+a.attack_hit*0.09-a.hurt*0.04,
+		canvas.draw_set_transform(a.pos,0,Vector2(a.get("facing",1.),1.))
+		p = Vector2(shift*a.move_weight+a.attack_hit*0.09-a.hurt*0.04,
 			-0.04*absf(beat)*a.move_weight+sin(a.time*3.5)*0.008)*h
 	for item in mounts:
 		if item[0] != "bat_wing":
 			_graft(canvas,item,p,h,sin(a.time*5)+a.attack_hit)
-	if a.has("body_xf"):
-		canvas.draw_set_transform(Vector2.ZERO)
+	canvas.draw_set_transform(Vector2.ZERO)
 
 
-# The eight coxae normally alternate antialiased mesh lines and texture
-# switches. Keep the rig's foot IK but flush the four painted legs together
-# on each side of its abdomen. No extra viewport or generated pose textures.
+# Keep paint and solid details in the same GLES primitive batch. Sample a
+# white highlight inside the mane for flat ink, so switching to a scarf,
+# socket or bowstring does not break the batch or change occlusion order.
 class BatchPose:
 	extends ArmyWcRig._Pose
-	var legs := []
+	const PAPER := Vector2(97.5,116.5)
+	static var uv := {}
+	static var flat := PackedVector2Array()
+
+	static func _static_init() -> void:
+		var size := SHEET.get_size()
+		for key in CUTS:
+			var r: Rect2 = CUTS[key][0]
+			uv[key] = PackedVector2Array([r.position/size,Vector2(r.end.x,r.position.y)/size,
+				r.end/size,Vector2(r.position.x,r.end.y)/size])
+		var white: Vector2 = (CUTS.alpha_mane[0].position+PAPER)/size
+		flat = PackedVector2Array([white,white,white,white])
 
 	func line(start, end, col, width):
-		Ink.line(canvas,start,end,col*body_tint,width,true)
+		var normal: Vector2 = (end-start).orthogonal().normalized()
+		var inner := normal*maxf(0,width*.5-.5)
+		var outer: Vector2 = normal*(width*.5+.5)
+		var tint: Color = col*body_tint
+		var fade := Color(tint,0)
+		var edge := [fade,fade,tint,tint]
+		canvas.draw_primitive([start+outer,end+outer,end+inner,start+inner],edge,flat,SHEET)
+		canvas.draw_primitive([start-outer,end-outer,end-inner,start-inner],edge,flat,SHEET)
+		if width > 1:
+			canvas.draw_primitive([start+inner,end+inner,end-inner,start-inner],[tint],flat,SHEET)
 
 	func cut(id: String, src: Vector2, dst: Vector2, ang := 0.0, sz := Vector2.ONE, col := Color.WHITE):
-		if id != "spider_leg":
-			super.cut(id,src,dst,ang,sz,col)
-			return
-		legs.append([dst,ang,sz])
-		if legs.size() == 4:
-			for leg in legs:
-				super.cut(id,src,leg[0],leg[1],leg[2],col)
-			legs.clear()
+		var original: Rect2 = CUTS[id][1]
+		var a := original.position-src
+		var b := original.end-src
+		canvas.draw_set_transform_matrix(world*Transform2D(ang,sz,0,dst))
+		canvas.draw_primitive([a,Vector2(b.x,a.y),b,Vector2(a.x,b.y)],[col*body_tint],uv[id],SHEET)
+		canvas.draw_set_transform_matrix(world)
 
 	func lines(points, col, width):
-		Ink.polyline(canvas,points,col*body_tint,width,true)
+		for i in range(1,points.size()):
+			line(points[i-1],points[i],col,width)
+
+	func fill(points: PackedVector2Array, col: Color):
+		var indices := Geometry2D.triangulate_polygon(points)
+		for i in range(0,indices.size(),3):
+			var a := points[indices[i]]
+			canvas.draw_primitive([a,points[indices[i+1]],points[indices[i+2]],a],[col*body_tint],flat,SHEET)
 
 	func dot(p, radius, col):
-		Ink.circle(canvas,p,radius,col*body_tint)
+		var count := clampi(ceili(sqrt(radius)*5),6,36)
+		var prev: Vector2 = p+Vector2.RIGHT*radius
+		for i in range(1,count+1):
+			var next: Vector2 = p+Vector2.from_angle(i*TAU/count)*radius
+			canvas.draw_primitive([p,prev,next,p],[col*body_tint],flat,SHEET)
+			prev = next
 
 	func spot(p, rx, ry, col):
 		var size := Vector2(rx,ry)*2.1
 		canvas.draw_texture_rect(HALO,Rect2(p-size*0.5,size),false,col*body_tint)
 
 
-static func uses_rig(kind: String, enemy: bool) -> bool:
-	return (not enemy or kind == "boss_iron_colossus") and ArmyWcRig.has_rig(kind)
+static func uses_rig(kind: String, _enemy: bool) -> bool:
+	return ArmyWcRig.has_rig(kind)
 
 
-static func _draw_bow(canvas: CanvasItem, part: Dictionary, dst: Rect2, pull: float, tint: Color) -> void:
-	# Pin the hood, bow tips and feet. Move the painted nock and drawing hand
-	# along the arrow shaft during wind-up, then relax the string on release.
-	var pivot := Vector2(0.49,0.41)
-	var hand := dst.position+dst.size*(pivot+Vector2(0.105,-0.044)*pull)
-	var uv := Rect2(part.region.position/part.texture.get_size(),part.region.size/part.texture.get_size())
-	var edge := [Vector2.ZERO,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN]
-	for i in 4:
-		var a: Vector2 = edge[i]
-		var b: Vector2 = edge[(i+1)%4]
-		canvas.draw_primitive([hand,dst.position+a*dst.size,dst.position+b*dst.size],[tint],
-			[uv.position+pivot*uv.size,uv.position+a*uv.size,uv.position+b*uv.size],part.texture)
+# Each unit's body, attached layers and retreat mirror share one foot transform.
+# The rig uses plate pixels. Loose layers on the other units use local UI pixels.
+static func _root(a: Dictionary) -> Transform2D:
+	var arrival: float = a.get("arrival",0.0)
+	var drop := smoothstep(.58,1.,arrival)
+	var settle := sin(PI*smoothstep(.0,.65,arrival))
+	var size := Vector2(1.+.055*settle,1.-.10*settle+.05*drop)
+	var origin: Vector2 = a.pos - Vector2(0,drop*.18*a.height)
+	var decay: float = a.get("decay",0.)
+	var recycle: float = a.get("recycle",0.)
+	if decay > 0:
+		origin.y -= .23*a.height*decay*decay
+		size.y += decay*.12
+		a.exit_tint = Color(.92,1.42,1.7,1.-smoothstep(.12,.95,decay))
+	elif recycle > 0:
+		var pull := smoothstep(.0,.88,recycle)
+		origin += Vector2(-.4,-.55)*a.height*pull
+		size *= Vector2(1.-.93*pull,1.-.72*pull)
+		a.exit_tint = Color(.80,1.65,2.,1.-smoothstep(.16,.81,recycle))
+	return Transform2D(0,size,0,origin)
+
+
+static func _piece(canvas: CanvasItem, root: Transform2D, id: String, pivot: Vector2,
+		at: Vector2, rotation: float, scale: Vector2, tint: Color) -> void:
+	var cut: Array = ArmyWcRig.CUTS[id]
+	var original: Rect2 = cut[1]
+	canvas.draw_set_transform_matrix(root*Transform2D(rotation,scale,0,at))
+	canvas.draw_texture_rect_region(ArmyWcRig.SHEET,Rect2(original.position-pivot,original.size),cut[0],tint)
+
+
+static func _light(canvas: CanvasItem, point: Vector2, radius: float, tint: Color) -> void:
+	var half := Vector2.ONE*radius
+	canvas.draw_texture_rect(HALO,Rect2(point-half,half*2),false,tint)
+
+
+static func _brute_body(canvas: CanvasItem, a: Dictionary, stride: float, tint: Color) -> void:
+	# Near shoulder is a separate cut, with paint overlap inside the socket.
+	var pivot := Vector2(909,446) if a.enemy else Vector2(160,907)
+	var foot := Vector2(855,666) if a.enemy else Vector2(209,1198)
+	var scale: Vector2 = Vector2.ONE*a.height/(305. if a.enemy else 371.)
+	var side := -1. if a.enemy else 1.
+	var shoulder: Vector2 = (pivot-foot)*scale
+	var throw_angle: float = .38*a.attack_wind - .81*a.attack_hit - .13*stride
+	var lift: float = .056*a.attack_wind - .025*a.attack_hit + .018*stride
+	_piece(canvas,a.body_xf,"foe_brute_body" if a.enemy else "brute_body",foot,Vector2.ZERO,0,scale,tint)
+	_piece(canvas,a.body_xf,"foe_brute_arm" if a.enemy else "brute_arm",pivot,
+		shoulder-Vector2(0,lift*a.height),side*throw_angle,scale*Vector2(1,1.+.16*a.attack_hit),tint)
+
+
+static func _bat_body(canvas: CanvasItem, a: Dictionary, flap: float, tint: Color) -> void:
+	var scale: Vector2 = Vector2.ONE*a.height/131.
+	# Counter-rotate at the two shoulder joints, folding on the downstroke.
+	for side in [-1.,1.]:
+		var wing_scale := scale*Vector2(-side*(.94-.13*flap),.81+.13*flap)
+		_piece(canvas,a.body_xf,"bat_wing",Vector2(296,310),
+			Vector2(side*9,-51)*scale,side*(.57*flap-.52*a.attack_hit),wing_scale,tint)
+	_piece(canvas,a.body_xf,"bat_body",Vector2(313,354),Vector2.ZERO,0,scale,tint)
+
+
+static func _alpha_body(canvas: CanvasItem, a: Dictionary, cast: float, stride: float, tint: Color) -> void:
+	var scale: Vector2 = Vector2.ONE*a.height/433.
+	var foot := Vector2(275,472)
+	var neck := Vector2(208,258)
+	var tail := Vector2(391,311)
+	var at := (neck-foot)*scale
+	var shoulder := Vector2(13,-22)*scale+at
+	var turn: float = -.34 + .54*cast - .17*a.attack_wind - .20*a.attack_hit + .035*stride
+	var sweep: float = -.13 + .14*sin(a.time*3.3) - .23*stride - .33*cast
+	var tail_at := (tail-foot)*scale
+	var pulse := .5+.5*sin(a.time*5.)
+	_light(canvas,shoulder,.47*a.height,Color(.85,.08,.13,.49+.18*pulse)*tint)
+	var tip := tail_at + (Vector2(88,66)*scale).rotated(sweep)
+	Ink.line(canvas,tip-Vector2(44,33).rotated(sweep)*scale,tip,Color(.67,.87,1.,.69)*tint,2.,true)
+	_piece(canvas,a.body_xf,"alpha_tail",tail,tail_at,sweep,scale,tint)
+	_piece(canvas,a.body_xf,"alpha_body",foot,Vector2.ZERO,0,scale,tint)
+	# Project raised silver hackles beyond the shoulder in a crowded lane.
+	canvas.draw_set_transform_matrix(a.body_xf)
+	for i in 5:
+		var base := shoulder+Vector2(10+i*13,12+i*4)*scale
+		var end := base+Vector2(24+i*3,-43-9*cast+7*i)*scale
+		Ink.line(canvas,base,end,Color("782639")*tint,5.0,true)
+		Ink.line(canvas,base+Vector2(0,-1),end,Color("c5d1d8")*tint,1.2,true)
+	_piece(canvas,a.body_xf,"alpha_mane",neck,at,turn,scale,tint)
+
+
+# The three spellcasters carry lantern staves. Split through the wrist in
+# empty space below the grip, so lifting the light never moves the torso.
+static func _caster(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary,
+		dst: Rect2, cast: float, tint: Color) -> void:
+	var lich := kind == "boss_crypt_lich"
+	var joint := Vector2(.82,.45)
+	var lamp := Vector2(.89,.71)
+	if a.enemy:
+		joint = Vector2(.29,.296) if lich else Vector2(.30,.445)
+		lamp = Vector2(.16,.48) if lich else Vector2(.17,.71)
+	var split := roundf(part.region.size.x*joint.x)
+	var left := Rect2(0,0,split,part.region.size.y)
+	var right := Rect2(split,0,part.region.size.x-split,part.region.size.y)
+	var s: float = dst.size.y/part.region.size.y
+	var body := right if a.enemy else left
+	var staff := left if a.enemy else right
+	canvas.draw_texture_rect_region(part.texture,Rect2(dst.position+body.position*s,body.size*s),
+		Rect2(part.region.position+body.position,body.size),tint)
+	var charge := maxf(a.attack_wind,cast)
+	var turn: float = (.33*charge-.23*a.attack_hit+.037*sin(a.time*4.))*(1 if a.enemy else -1)
+	var wrist := dst.position+joint*dst.size
+	canvas.draw_set_transform_matrix(a.body_xf*Transform2D(turn,wrist))
+	canvas.draw_texture_rect_region(part.texture,Rect2(dst.position+staff.position*s-wrist,staff.size*s),
+		Rect2(part.region.position+staff.position,staff.size),tint)
+	var color := Color("65ffca") if lich else (Color("ff4733") if a.enemy else ICE)
+	var focus := (lamp-joint)*dst.size
+	_light(canvas,focus,a.height*(.17+.23*charge),Color(color,.36+.62*charge)*tint)
+	if lich and cast > 0:
+		Ink.arc(canvas,focus,a.height*(.12+.15*cast),a.time*3.,a.time*3.+5.6,22,
+			Color(color,.77*cast)*tint,1.6,true)
 
 
 static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary) -> void:
+	a.root_xf = _root(a)
 	if uses_rig(kind,a.enemy):
-		if kind in ["spider","boss_iron_colossus","archer"]:
+		if kind in ["spider","enemy_spider","boss_iron_colossus","archer","bone_guard"]:
 			BatchPose.new().render(canvas,kind,a)
 			canvas.draw_set_transform(Vector2.ZERO)
 		else:
@@ -361,38 +497,116 @@ static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dict
 		return
 	if part.is_empty():
 		return
-	var sign_x := -1.0 if a.enemy else 1.0
+	var side := -1.0 if a.enemy else 1.0
+	var facing: float = a.get("facing",side)
 	var h: float = a.height
 	var stride: float = sin(TAU*a.walk_phase)*a.move_weight
-	var breath := sin(3.3*a.time)*0.017+sin(6.6*a.time)*0.005
+	var breath := sin(3.3*a.time)*.014
 	var dead: float = a.get("dead",0.0)
-	var decay: float = a.get("decay",0.0)
+	var fall := smoothstep(.08,.88,dead)
 	var hit: float = a.attack_hit
+	var wind: float = a.attack_wind
 	var hurt: float = a.hurt
-	var sway: float = hit*0.16-a.attack_wind*0.07-0.12*hurt
-	var lift := absf(stride)*0.052
-	if kind in ["bat","wraith","enemy_wraith","boss_crypt_lich"]:
-		lift = 0.11+0.06*sin(a.time*4.5)
-	elif kind in ["brute","enemy_brute","armored"]:
-		lift *= 0.37
-	var feet: Vector2 = a.pos+Vector2(sign_x*(sway-dead*0.32),-lift+0.09*dead-0.24*decay)*h
-	var tilt: float = sign_x*(stride*0.034+sway+a.move_weight*0.06-dead*1.55)
-	var stretch := Vector2(1-breath+hit*0.045,1+breath-0.055*hit+0.021*stride)
-	if kind == "wolf":
-		var spring: float = hit-a.attack_wind*0.55
-		feet += Vector2(sign_x*spring*0.23,-hit*0.21-absf(stride)*0.035)*h
-		stretch += Vector2(0.09*spring,-0.075*a.attack_wind+0.025*stride)
-	a.body_xf = Transform2D(tilt,stretch,0,feet)
+	var landing := sin(PI*smoothstep(0.,.57,hit))
+	var cast_clock: float = a.get("cast",0.)
+	var cast := smoothstep(.0,.36,cast_clock)*(1.-smoothstep(.8,1.,cast_clock))*(1.-fall)
+	var flap := sin(a.time*16.)
+	var tilt := .0
+	var shift := .0
+	var lift := .0
+	var stretch := Vector2(1.-breath,1.+breath)
+	match kind:
+		"brute","enemy_brute":
+			var stomp := maxf(.0,cos(2.*TAU*a.walk_phase-.6))*float(a.move_weight)
+			shift = .04*stride-.04*wind+.07*hit-.018*hurt
+			tilt = .035*stride-.18*wind+.20*hit-.05*hurt
+			stretch += Vector2(.06,-.08)*(stomp+.9*hit+.45*landing)-Vector2(.04,-.08)*wind
+		"enemy_mage","necromancer","boss_crypt_lich":
+			lift = .035+.026*sin(a.time*4.)+.018*stride+.075*maxf(wind,cast)
+			if kind == "boss_crypt_lich":
+				lift += .077+.027*sin(a.time*2.7)
+			tilt = -.12*wind + .15*hit - .075*hurt
+			shift = .022*stride-.05*wind+.088*hit-.06*hurt
+			stretch.y += .049*wind-.058*hit
+		"wraith","enemy_wraith":
+			lift = .12+.07*sin(a.time*4.5)+.05*wind-.09*hit
+			shift = -.14*wind+.33*hit-.13*hurt
+			tilt = -.15*wind+.29*hit+.064*sin(a.time*3.)
+			stretch += Vector2(.18*hit+.13*hurt,-.085*hit-.13*hurt)
+		"bat":
+			lift = .17+.065*flap+.10*wind-.21*hit
+			shift = .28*hit-.07*wind-.09*hurt
+			tilt = .51*hit-.20*wind-.18*landing+.055*flap
+		"boss_alpha_wolf":
+			var leap := smoothstep(.31,.82,hit)
+			lift = .027*absf(stride)+.22*leap
+			shift = .29*hit-.09*wind-.04*hurt
+			tilt = .04*stride+.085*wind-.10*leap+.12*landing-.05*cast
+			stretch += Vector2(.09*wind+.05*leap,.09*cast-.15*wind-.12*landing)
+		"boss_broodmother":
+			shift = -.075*wind+.14*hit-.048*hurt
+			tilt = .028*stride-.09*wind+.13*hit
+			stretch += Vector2(.13*wind-.05*hit,.10*cast-.18*wind+.10*hit-.07*landing+.04*absf(stride))
+		"boss_monarch":
+			var raise := maxf(a.get("slam_rise",0.),wind)
+			var slam: float = a.get("slam_pound",0.)
+			tilt = .023*stride-.19*raise+.16*hit+.09*slam-.064*landing
+			shift = -.058*raise+.08*hit-.023*hurt
+			stretch += Vector2(.07*slam,.058*raise-.087*hit-.065*slam+.025*stride)
+	var offset := Vector2(facing*(shift-.25*fall),-lift*(1.-fall)-.12*fall)*h
+	stretch.y *= 1.-.35*fall
+	a.body_xf = a.root_xf*Transform2D(facing*(tilt-1.25*fall),stretch*Vector2(side*facing,1.),0,offset)
 	canvas.draw_set_transform_matrix(a.body_xf)
+	var tint := Color(1+hurt*.72,1+hurt*.49,1+hurt*.4,1.-smoothstep(.57,1.,dead))
+	tint *= a.get("exit_tint",Color.WHITE)
 	var scale: float = h/part.region.size.y
-	var tint := Color(1+hurt*0.72,1+hurt*0.49,1+hurt*0.4,1-maxf(dead,decay))
-	if decay > 0:
-		tint = Color(0.68,1.16,1.38,tint.a)
 	var dst := Rect2(-part.foot*scale,part.region.size*scale)
-	if kind == "archer" and a.attack_wind > 0:
-		_draw_bow(canvas,part,dst,a.attack_wind,tint)
-	else:
-		canvas.draw_texture_rect_region(part.texture,dst,part.region,tint)
+	match kind:
+		"brute","enemy_brute":
+			_brute_body(canvas,a,stride,tint)
+		"bat":
+			_bat_body(canvas,a,flap,tint)
+		"boss_alpha_wolf":
+			_alpha_body(canvas,a,cast,stride,tint)
+		"necromancer","enemy_mage","boss_crypt_lich":
+			_caster(canvas,kind,a,part,dst,cast,tint)
+		_:
+			if kind in ["enemy_wraith","wraith"]:
+				for i in 3:
+					var trail := Vector2(-side*(.25+.06*i),-.19-.11*i)*h
+					var angle := sin(a.time*5.2+i)
+					var spread := Vector2(-side*(.23+.12*hurt),angle*(.09+.14*hurt))
+					Ink.line(canvas,trail,trail+spread*h,Color(.14,.11,.25,.51)*tint,3.,true)
+					if hurt > 0:
+						_light(canvas,trail+spread*h,.19*h,Color(ICE,.61*hurt)*tint)
+				tint.a *= 1.-.42*hurt
+			elif kind == "boss_broodmother":
+				var sac := dst.position+dst.size*Vector2(.68,.27)
+				_light(canvas,sac,.49*h,Color(.41,1.,.14,.17+cast*(.60+.21*sin(a.time*14.)))*tint)
+			elif kind == "boss_monarch" and a.get("enraged",false):
+				var pulse := sin(a.time*6.1)
+				var mantle := dst.position+dst.size*Vector2(.59,.43)
+				_light(canvas,mantle,h*(.49+.07*pulse),Color(.71,.018,.05,.77)*tint)
+				var crown := dst.position+dst.size*Vector2(.24,.18)
+				_light(canvas,crown,h*.39,Color(1.,.065,.025,.92)*tint)
+				for i in 5:
+					var spark := crown+Vector2((i-2)*.061,-.07-.016*sin(i*5+a.time*8))*h
+					Ink.line(canvas,spark,spark+Vector2(.017,-.061)*h,Color("ff7146")*tint,1.8,true)
+				# The outer mantle is beyond the gauntlet. Keep its root
+				# fixed while the far edge swells and lifts in the updraft.
+				var seam := 272.
+				var src := Rect2(part.region.position,Vector2(seam,part.region.size.y))
+				var body := Rect2(dst.position,src.size*scale)
+				canvas.draw_texture_rect_region(part.texture,body,src,tint)
+				src.position.x += seam
+				src.size.x = part.region.size.x-seam
+				var wave := Vector2(1.11+.12*pulse,-.12+.17*sin(a.time*5.6))
+				canvas.draw_set_transform_matrix(a.body_xf*Transform2D(wave,Vector2.DOWN,
+					dst.position+Vector2(body.size.x,0)))
+				canvas.draw_texture_rect_region(part.texture,Rect2(Vector2.ZERO,src.size*scale),src,tint)
+				canvas.draw_set_transform(Vector2.ZERO)
+				return
+			canvas.draw_texture_rect_region(part.texture,dst,part.region,tint)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 
@@ -1254,6 +1468,8 @@ static func prepare(u: Dictionary, bars: Array) -> void:
 	u.row = _row(u.kind,u.enemy)
 	u.mounts = _mounts(u.row,u.organs)
 	u.height = HEIGHT[u.row]
+	if u.kind == "boss_monarch" and u.get("enraged",false):
+		u.height *= 1.08
 	u.part = _region(u.kind,u.enemy,u.get("enraged",false))
 	var height: float = u.height
 	if u.kind in ["wraith","enemy_wraith","bat","boss_crypt_lich"]:
@@ -1300,13 +1516,22 @@ func update_motion(units: Array, tick: int, delta: float, fx) -> void:
 			"dir":Vector2.LEFT if u.enemy else Vector2.RIGHT,"last_step":-1.0})
 		if not paused and delta > 0:
 			var step: Vector2 = u.feet-state.last
-			if step.length_squared() > 0.0001:
+			var distance := step.length()
+			var engaged: bool = u.target >= 0
+			# A reassigned formation slot is a discontinuity. Consume its
+			# position, but don't play a rapid stride or turn to chase it.
+			if distance > 36.0:
+				state.last_step = -1.0
+			elif distance > (0.32 if engaged else 0.01):
 				state.dir = step.normalized()
-				state.distance += step.length()
+				state.distance += distance
 				state.last_step = fx.clock
 			state.last = u.feet
 			var walking: bool = fx.clock-state.last_step <= 0.065 and tick >= u.root_until
-			state.weight = move_toward(state.weight,float(walking),delta*(11 if walking else 7))
+			if engaged and (fx.attack.has(id) or u.ready_tick <= tick+6) and distance < .8:
+				walking = false
+			var rate := 11.0 if walking else (16.0 if engaged else 8.0)
+			state.weight = move_toward(state.weight,float(walking),delta*rate)
 		next[id] = state
 		var target := float(wants_bar(u))
 		alphas[id] = target if paused or u.is_boss else move_toward(opacity.get(id,target),target,delta*8)
@@ -1330,11 +1555,67 @@ static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx) -> Diction
 	if fx.warnings.has(id):
 		var warning: Dictionary = fx.warnings[id]
 		rise = smoothstep(0,0.76,1-(warning.due_tick-tick)/float(warning.duration))
-	return {"pos":u.feet,"height":h,"enemy":u.enemy,"organs":u.organs,
+	var facing := -1.0 if u.enemy else 1.0
+	if u.target < 0 and state.weight > .01 and absf(state.dir.x) > .08:
+		facing = signf(state.dir.x)
+	var hint := float(u.get("facing_hint",facing))
+	if hint != 0.0:
+		facing = signf(hint)
+	var arrival := 0.0
+	var cast := 0.0
+	if u.is_boss:
+		var arrivals = fx.get("boss_arrive")
+		var summons = fx.get("boss_summon_cast")
+		if arrivals is Dictionary:
+			arrival = clampf((arrivals.get(id,fx.clock)-fx.clock)/.68,0,1)
+		if summons is Dictionary:
+			cast = clampf((summons.get(id,fx.clock)-fx.clock)/.78,0,1)
+	return {"pos":u.feet,"height":h,"enemy":u.enemy,"organs":u.organs,"facing":facing,
+		"arrival":arrival,"cast":cast,"enraged":u.get("enraged",false),
 		"time":fx.clock+id*0.43,"move_weight":state.weight,"travel_dir":state.dir,
-		"walk_phase":phase,"attack_wind":wind,"attack_hit":hit,"released":hit > 0,
+		"walk_phase":phase,"attack_wind":wind*(1.0-state.weight),"attack_hit":hit,"released":hit > 0,
 		"hurt":hurt,"brace":maxf(hurt,float(u.target >= 0)),"bump":hurt*0.55,
 		"slam_rise":rise,"slam_pound":hit if fx.slam.has(id) else 0.0}
+
+
+static func _exit(canvas: CanvasItem, entry: Dictionary, clock: float) -> void:
+	var a: Dictionary = entry.pose
+	var t := clampf((clock-entry.start)/entry.duration,0,1)
+	var reason: String = entry.get("reason","kill" if entry.mode == "dead" else "despawn")
+	var h: float = a.height
+	var at: Vector2 = a.pos
+	if reason == "kill":
+		a.dead = t
+	elif reason == "recycle":
+		a.recycle = t
+	else:
+		a.decay = t
+	_body_wc(canvas,entry.kind,a,entry.part)
+	var fade := 1.-smoothstep(.48,1.,t)
+	if reason == "kill":
+		if entry.kind in ["skeleton","bone_thrall","archer","bone_guard"]:
+			var scale := Vector2.ONE*h/530.
+			for i in 3:
+				var scatter := Vector2((-0.74+.57*i)*t,-.31*(1.-t)-(.21+.09*i)*sin(t*PI))
+				_piece(canvas,Transform2D.IDENTITY,"tibia",Vector2(257,340),at+scatter*h,
+					i*.92+t*(5.-i),scale,Color(BONE,fade))
+			canvas.draw_set_transform(Vector2.ZERO)
+		return
+	if reason == "recycle":
+		var focus := at+Vector2(-.4*t*t,-.47-.50*t)*h
+		_light(canvas,focus,h*(.25+.18*t),Color(ICE,fade))
+		for i in 3:
+			var tip := focus+Vector2(-.43*t,-.14-.12*i)*h
+			Ink.line(canvas,focus+Vector2(4*i-4,0),tip,Color(ICE,fade),1.6,true)
+	else:
+		# No tumble. A stationary, upright crack opens into rising ash.
+		var crack := at-Vector2(0,.70)*h
+		Ink.polyline(canvas,PackedVector2Array([crack,crack+Vector2(5,9),
+			crack+Vector2(-2,12),crack+Vector2(6,23)]),Color("d4afff",fade),1.7,true)
+		for i in 7:
+			var point := at+Vector2(.24*sin(i*7.+t*3.),-.07-.09*i-.72*t*t)*h
+			Ink.line(canvas,point,point+Vector2(1,-4.-5*t),
+				Color(ICE if i%2 else Color("c69cff"),fade),1.4,true)
 
 
 func render_army(canvas: Node2D, units: Array, tick: int, fx) -> void:
@@ -1349,10 +1630,7 @@ func render_army(canvas: Node2D, units: Array, tick: int, fx) -> void:
 			Ink.arc(c,Vector2.ZERO,36,0,TAU,40,ICE,3,true)
 			c.draw_set_transform(Vector2.ZERO)
 	for entry in fx.exits:
-		var pose: Dictionary = entry.pose
-		var t := clampf((fx.clock-entry.start)/entry.duration,0,1)
-		pose[entry.mode] = t
-		_body_wc(c,entry.kind,pose,entry.part)
+		_exit(c,entry,fx.clock)
 	for u in units:
 		_wings(c,u.kind,u.mounts,u.pose)
 		_body_wc(c,u.kind,u.pose,u.part)

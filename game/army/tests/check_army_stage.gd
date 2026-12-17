@@ -397,6 +397,9 @@ func _check_fusions() -> void:
 
 
 func _atlas_edges() -> void:
+	var paper: Vector2 = Rig.CUTS.alpha_mane[0].position+Actors.BatchPose.PAPER
+	check(Rig.SHEET.get_image().get_pixelv(Vector2i(paper)) == Color.WHITE,
+		"rig ink samples opaque white after repacking")
 	for sheet in ArmyTheme.CELLS:
 		var tex := ArmyTheme.atlas(sheet)
 		check(tex.has_mipmaps(),"mipmaps "+sheet)
@@ -406,7 +409,7 @@ func _atlas_edges() -> void:
 			check(cell[1].y >= 0 and cell[1].y <= cell[0].size.y,"foot anchor "+id)
 
 
-func _gate_stack() -> void:
+func _gate_stack(render: bool) -> void:
 	var b := _fixture()
 	stage.set_overlay({"hide_text":true})
 	for i in 8:
@@ -420,10 +423,13 @@ func _gate_stack() -> void:
 		var box := Rect2(u.bar,Vector2(42,10))
 		check(not bars.any(func(other): return box.intersects(other)),"separate gate bars")
 		check(not u.feet in feet,"separate gate shadows")
+		check(feet.all(func(q): return u.feet.distance_to(q) >= 36),"space for gate silhouettes")
 		bars.append(box)
 		feet.append(u.feet)
 	check(before == b.state_hash(),"formation does not move simulation units")
-	_save("gate-stack",await _frame())
+	if render:
+		_save("gate-stack",await _frame())
+	stage.set_overlay({})
 
 
 func _boards() -> void:
@@ -717,7 +723,7 @@ func _measure(tag: String) -> void:
 			samples.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_CANVAS,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 	samples.sort()
 	print("DRAWS ",tag," ",viewport.size.x," units=",stage._state.units.size()," median=",samples[4]," samples=",samples)
-	var limit := 100 if tag == "v10-dense-32" else 145 # Including articulated pieces and all HP bars.
+	var limit := 100 if tag in ["v10-dense-32","v112-danger-32"] else 145 # Including articulated pieces and all HP bars.
 	check(samples[0] > 0 and samples[-1] <= limit,"canvas draw budget "+tag)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -1110,6 +1116,9 @@ func _chapter_combat(render: bool, dense: bool) -> void:
 	check(stage._fx.warnings.size() == int(dense),"no false warnings")
 	var before := b.state_hash()
 	stage.tick_visual(0.18,false)
+	for caster in [alpha,brood,lich]:
+		check(is_equal_approx(stage._fx.last_seen[caster.uid].pose.cast,1.0-0.18/0.78),
+			caster.kind+" summon drives the rendered pose")
 	var tag := "v10-dense-32" if dense else "v10-stage-bosses-combat"
 	if dense:
 		check(b.d.units.size() == 32 and _effects("boss_enrage").size() == 1,"32 with all five bosses")
@@ -1737,10 +1746,12 @@ func _roster() -> void:
 		check(not Actors._region(kind,enemy,false).is_empty(),"watercolor "+kind)
 	for key in ["archer","wolf"]:
 		check(Actors._region(key,false,false).texture != Actors._region(key,true,false).texture,"rival art "+key)
-		check(Actors.uses_rig(key,false) and not Actors.uses_rig(key,true),"ally-only rig "+key)
-	check(Actors.uses_rig("boss_iron_colossus",true),"enemy colossus rig")
-	for key in ["skeleton","winged_skeleton","archer","wolf","spider","iron_guard","boss_iron_colossus"]:
-		check(Rig.has_rig(key) and Rig.walk_phase(key,11,90) > 0,"rig "+key)
+	var allies := ["skeleton","winged_skeleton","archer","wolf","spider","iron_guard","bone_thrall"]
+	var foes := ["bone_guard","armored","archer","wolf","enemy_spider","bone_thrall","boss_iron_colossus"]
+	for enemy in [false,true]:
+		for key in (foes if enemy else allies):
+			check(Actors.uses_rig(key,enemy) and Rig.has_rig(key) and Rig.walk_phase(key,11,90) > 0,
+				("enemy rig " if enemy else "ally rig ")+key)
 	for id in Actors.PARTS:
 		var host := "spider" if id == "bone_marrow" else "skeleton"
 		check(Actors._mounts(host,[id]).size() == 1,"mounted "+id)
@@ -1754,6 +1765,10 @@ func _roster() -> void:
 		{"type":"recycle","uid":survivor.uid,"eligible":true}])
 	check(stage._fx.exits.size() == 3 and stage._fx.exits[0].mode == "dead" and
 		stage._fx.exits[1].mode == "decay" and _effects("return").size() == 1,"distinct exits")
+	check(stage._fx.exits.map(func(e): return e.reason) == ["kill","despawn","recycle"] and
+		_effects("death").size() == 1 and _effects("mist").size() == 1 and
+		_effects("return")[0].q == Effects.HOME,"ground chips, decay ash and homing wisp")
+	check(stage._fx.exits.map(func(e): return e.duration) == [0.53,0.84,0.84],"ordinary exit durations")
 	stage.tick_visual(1.71,false)
 	check(stage._fx.exits.is_empty() and _effects("return").size() == 1,"recycle through 1.8s")
 	stage.tick_visual(0.11,false)
@@ -1761,10 +1776,197 @@ func _roster() -> void:
 	stage.bind(null)
 
 
+func _ranks_and_orders() -> void:
+	var b := _fixture()
+	var lead := _friendly(b,"iron_guard",0,494,0)
+	var next := _friendly(b,"skeleton",0,491,0)
+	var archer := _friendly(b,"archer",0,484,0)
+	var foe := _place(b,"bone_guard",0,520,0)
+	lead.hp = 1
+	stage.bind(b)
+	stage.tick_visual(C.STEP,false)
+	var before: Vector2 = stage._fx.last_seen[next.uid].feet
+	var events := b.step()
+	check(events.any(func(e): return e.type == "kill" and e.uid == lead.uid),"front rank casualty")
+	stage.consume_events(events)
+	check(stage._fx.last_seen[next.uid].feet == before,"death event cannot advance feet")
+	stage.tick_visual(1.0/60,false)
+	var first: Vector2 = stage._fx.last_seen[next.uid].feet
+	check(first != before and first.distance_to(before) < 9,"short first step into a vacancy")
+	var frozen := stage._smooth_feet.duplicate()
+	stage.tick_visual(1.0,true)
+	stage.sync_state()
+	stage.tick_visual(0,false)
+	check(stage._fx.last_seen[next.uid].feet == first and frozen == stage._smooth_feet and not frozen.has(lead.uid),
+		"pause and zero time freeze a partial step and prune casualties")
+	for i in 30:
+		stage.tick_visual(1.0/60,false)
+	var front: Dictionary = stage._fx.last_seen[next.uid]
+	var enemy: Dictionary = stage._fx.last_seen[foe.uid]
+	var rear: Dictionary = stage._fx.last_seen[archer.uid]
+	check(front.get("visual_engaged",false) and front.get("facing_hint") == 1.0 and
+		enemy.get("facing_hint") == -1.0 and front.pose.facing == 1.0 and enemy.pose.facing == -1.0,
+		"surviving pair faces contact")
+	check(front.feet.distance_to(enemy.feet) <= 64 and absf(front.feet.y-enemy.feet.y) >= 10,
+		"stagger faces within striking distance")
+	check(rear.feet.x < front.feet.x-39 and absf(rear.feet.y-front.feet.y) >= 12,
+		"bow has a firing corridor")
+	foe.hp = 1
+	next.ready_tick = b.d.tick
+	stage.consume_events(b.step())
+	stage.tick_visual(1.0/60,false)
+	var released: Dictionary = stage._fx.last_seen[next.uid]
+	check(not released.visual_engaged and released.feet.distance_to(front.feet) < 9 and
+		not stage._smooth_feet.has(foe.uid),"release dead target without lunging into empty space")
+	b = _fixture()
+	var runner := _friendly(b,"skeleton",0,500,0)
+	_place(b,"armored",0,710,0)
+	stage.bind(b)
+	check(stage._smooth_feet.is_empty(),"rebind forgets old coordinates despite repeated UIDs")
+	check(b.set_lane_command(0,Battle.RETREAT),"temporary retreat")
+	before = stage._fx.last_seen[runner.uid].feet
+	stage.consume_events(b.step())
+	stage.tick_visual(1.0/60,false)
+	var retreat: Dictionary = stage._fx.last_seen[runner.uid]
+	check(retreat.feet.x < before.x and retreat.get("facing_hint") == -1.0 and retreat.pose.facing == -1.0,
+		"retreat faces actual movement even with a distant nearest opponent")
+	check(b.issue_transfer(0,"all").ok,"redirect retreat to bridge")
+	stage.sync_state()
+	stage.tick_visual(1.0/60,false)
+	check(retreat.feet.distance_to(stage._fx.last_seen[runner.uid].feet) < 9,"turn onto bridge without snapping")
+	stage.set_viewport_size(viewport.size)
+	check(stage._smooth_feet.is_empty(),"resize rebuilds plate-space positions")
+
+
+func _crossing() -> void:
+	var b := _fixture()
+	var down := _friendly(b,"skeleton",0,500,0)
+	var up := _friendly(b,"skeleton",1,500,0)
+	stage.bind(b)
+	check(b.issue_transfer(0,"all").ok and b.issue_transfer(1,"all").ok,"opposing orders")
+	var max_step := 0.0
+	var gap := INF
+	var on_deck := true
+	var previous: Vector2 = stage._fx.last_seen[down.uid].feet
+	for i in 92:
+		stage.consume_events(b.step())
+		for j in 3:
+			stage.tick_visual(C.STEP/3,false)
+			var a: Dictionary = stage._fx.last_seen[down.uid]
+			var z: Dictionary = stage._fx.last_seen[up.uid]
+			max_step = maxf(max_step,previous.distance_to(a.feet))
+			previous = a.feet
+			if absf(a.y-z.y) < 65:
+				gap = minf(gap,z.feet.x-a.feet.x)
+				on_deck = on_deck and a.display_pos.x >= C.BRIDGE_LEFT and a.display_pos.x < 500 \
+					and z.display_pos.x > 500 and z.display_pos.x <= C.BRIDGE_RIGHT
+	check(down.lane == 1 and up.lane == 0 and gap < INF,"both finish the real transfer")
+	check(on_deck and gap >= 52,"separate opposing files on the deck")
+	check(max_step < 9,"no snap on entering or leaving bridge")
+
+
+func _boss_clearance() -> void:
+	for kind in U.BOSSES:
+		var b := _fixture()
+		var boss := _place(b,kind,0,510,0)
+		for i in 4:
+			var guard := _friendly(b,"iron_guard",0,492,i*7-10)
+			guard.target = boss.uid
+			_place(b,"bone_guard",0,510,i*7-10)
+		var before := b.state_hash()
+		stage.bind(b)
+		stage.tick_visual(C.STEP,false)
+		var center: Vector2 = stage._fx.last_seen[boss.uid].feet
+		var frontline := []
+		for u in stage._state.units:
+			if u.is_boss:
+				continue
+			check(absf(u.feet.x-center.x) >= 45 and (u.enemy or u.feet.distance_to(center) < 74),
+				kind+" exposed torso and reachable shoulder")
+			if not u.enemy:
+				check(frontline.all(func(p): return p.distance_to(u.feet) >= 23),
+					kind+" four melee attackers keep distinct faces")
+				frontline.append(u.feet)
+		check(before == b.state_hash(),"visual halo leaves "+kind+" simulation untouched")
+		stage._fx.consume([{"type":"kill","uid":boss.uid}])
+		stage._fx.advance(1.04)
+		check(stage._fx.exits.size() == 1 and stage._fx.exits[0].reason == "kill" and
+			stage._fx.exits[0].duration == 1.05,kind+" long death retains its reason")
+		stage._fx.advance(0.02)
+		check(stage._fx.exits.is_empty(),kind+" death settles on visual time")
+
+
+func _boss_clocks() -> void:
+	var fx := Effects.new()
+	fx.advance(2.5)
+	fx.consume([{"type":"spawn","kind":"boss_alpha_wolf","is_boss":true,"uid":1,"x":505,"y":245},
+		{"type":"spawn","kind":"wolf","is_boss":false,"uid":2,"x":505,"y":245},
+		{"type":"boss_summon","uid":1,"uids":[2]}])
+	check(fx.boss_arrive == {1:fx.clock+0.68} and fx.boss_summon_cast == {1:fx.clock+0.78},
+		"independent boss clocks with no ordinary arrival")
+	for i in Effects.LIMIT+5:
+		fx._add("spark",Vector2.ZERO,0.2)
+	check(fx.pool.any(func(f): return f.type == "boss_summon" and f.tint == Effects.HOWL) and
+		fx.pool.any(func(f): return f.type == "arrival"),"routine overflow preserves howl and pressure wave")
+	fx.advance(0.69)
+	check(fx.boss_arrive.is_empty() and fx.boss_summon_cast.has(1),"arrival settles first")
+	fx.advance(0.10)
+	check(fx.boss_summon_cast.is_empty(),"howl expires")
+
+
+func _danger_crowd(render: bool) -> void:
+	# Deliberate 32-unit stress fixture. Keep the actual slam threshold,
+	# including one foot exactly on it and another just beyond.
+	var b := _fixture()
+	var boss := _place(b,"boss_monarch",0,510,0)
+	boss.slam_tick = b.d.tick+9
+	boss.warned_radius = C.SLAM_RADIUS
+	for lane in 2:
+		for i in 4:
+			_friendly(b,"iron_guard",lane,486,i*7-10,["web_silk"] if i == 0 else [])
+			if lane == 1 or i > 0:
+				_place(b,"armored",lane,522,i*7-10)
+		for dx in [90,124,125,126]:
+			_friendly(b,"archer",lane,510-dx,0)
+			_place(b,"enemy_mage",lane,510+dx,0)
+	stage.bind(b)
+	stage.set_overlay({})
+	var center := Vector2(boss.x,boss.y)
+	var fx := stage._fx
+	check(fx._strike_alpha(center+Vector2.RIGHT*125) == 0.55 and fx._strike_alpha(center+Vector2.RIGHT*126) == 1,
+		"only secondary impacts inside the locked radius dim")
+	stage.consume_events(b.step())
+	var before := b.state_hash()
+	stage.tick_visual(0.06,false)
+	check(stage._state.units.size() == 32 and fx.warnings.size() == 1 and
+		not _effects("thread").is_empty() and not _effects("net").is_empty() and
+		not _effects("slash").is_empty(),"32 fighters keep warning and web among routine strikes")
+	var danger := 0
+	for u in stage._state.units:
+		if not u.enemy:
+			var exposed := Vector2(u.x,u.y).distance_to(center) <= C.SLAM_RADIUS
+			danger += int(exposed)
+			check(fx.in_warning(u.display_pos) == exposed,"smoothed feet preserve exact slam membership")
+	check(danger == 7 and before == b.state_hash(),"warning includes boundary without moving the simulation")
+	if render:
+		var frame := await _capture("v112-danger-32")
+		check(stage._state.units.all(func(u): return not u.pose.has("anchors") and not u.pose.has("draw_layer")),
+			"standard combat draws without graft sockets or callbacks")
+		var crimson := 0
+		for i in 72:
+			var rim := stage.world_to_screen(center+Vector2.from_angle(TAU*i/72)*C.SLAM_RADIUS)
+			var pixel := frame.get_pixelv(Vector2i(rim))
+			crimson += int(pixel.r > 0.75 and pixel.g < 0.45 and pixel.b < 0.45)
+		print("CRIMSON ",viewport.size.x," visible=",crimson,"/72")
+		check(crimson >= 36,"most of the true danger boundary remains visible through the crowd")
+		await _measure("v112-danger-32")
+
+
 func _run() -> void:
 	# The dummy renderer cannot read pixels or measure draw calls. Run the actual
 	# projection, picking and simulation-isolation checks on both drivers.
 	var renders := DisplayServer.get_name() != "headless"
+	var combat_only := renders and "combat" in OS.get_cmdline_user_args()
 	if OS.get_cmdline_user_args().size():
 		folder = OS.get_cmdline_user_args()[0]
 	var render_log := RenderLog.new()
@@ -1775,7 +1977,8 @@ func _run() -> void:
 	viewport.add_child(stage)
 	await _audio()
 	_roster()
-	if renders:
+	_boss_clocks()
+	if renders and not combat_only:
 		var screen := Sprite2D.new()
 		screen.centered = false
 		screen.texture = viewport.get_texture()
@@ -1789,7 +1992,7 @@ func _run() -> void:
 	for code in "封锁中即时灵·× +0123456789.s".to_utf32_buffer().to_int32_array():
 		check(stage._font.has_char(code),"stage glyph U+%04X" % code)
 	for width in [1280,1600]:
-		if OS.get_cmdline_user_args().size() > 1 and str(width) != OS.get_cmdline_user_args()[1]:
+		if not combat_only and OS.get_cmdline_user_args().size() > 1 and str(width) != OS.get_cmdline_user_args()[1]:
 			continue
 		viewport.size = Vector2i(width,720)
 		root.size = viewport.size
@@ -1797,7 +2000,19 @@ func _run() -> void:
 		print("WINDOW ",root.size," stage=",viewport.size," driver=",DisplayServer.get_name())
 		check(root.size == viewport.size,"window size")
 		stage.set_viewport_size(viewport.size)
+		_ranks_and_orders()
+		_crossing()
+		_boss_clearance()
+		await _danger_crowd(renders)
+		await _gate_stack(renders)
 		_camera_contract()
+		if combat_only:
+			await _draw_siege(true)
+			await _preview_world(true)
+			await _inspection(true)
+			await _mid()
+			await _chapter_combat(true,true)
+			continue
 		await _check_siege_contacts(renders)
 		await _draw_siege(renders)
 		await _preview_world(renders)
@@ -1841,7 +2056,6 @@ func _run() -> void:
 		await _waves()
 		await _dense()
 		await _dense(true)
-		await _gate_stack()
 	OS.remove_logger(render_log)
 	check(render_log.problems == 0,"no errors or warnings in any rendered scene")
 	print("ARMY_STAGE checks=%d failures=%d rendered=%s" % [checks,failures,renders])

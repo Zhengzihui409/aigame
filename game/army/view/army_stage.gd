@@ -22,6 +22,9 @@ const RED := Color("ff6056")
 const INK := Color("091528")
 const LANE_HALF := 55.0
 const RANK_OFFSETS := [0,34,55,77]
+const MELEE_SLOTS := [Vector2(46,22),Vector2(46,-22),Vector2(70,13),Vector2(70,-13)]
+const EXIT_X := 48.0
+var _smooth_feet := {}
 var _battle
 var _state := {}
 var _overlay := {}
@@ -105,6 +108,8 @@ func set_viewport_size(size: Vector2) -> void:
 	_position_layers()
 	if _battle != null:
 		_actors.motion.clear()
+		_smooth_feet.clear()
+		_fx.last_seen.clear()
 		_refresh()
 
 
@@ -371,6 +376,7 @@ func sync_state() -> void:
 
 func bind(battle) -> void:
 	_battle = battle
+	_smooth_feet.clear()
 	_fx = Effects.new()
 	_state = {}
 	_preview = false
@@ -390,7 +396,7 @@ func bind(battle) -> void:
 func _refresh(delta := 0.0) -> void:
 	if _battle != null:
 		_state = _battle.ui_state()
-		_formation()
+		_formation(delta)
 		_fx.remember(_state.units)
 		var hover = _overlay.get("hover_world")
 		_actors.hovered = _at_pixel(world_to_screen(hover)).get("uid",-1) if hover is Vector2 and hover.is_finite() else -1
@@ -405,92 +411,212 @@ func _refresh(delta := 0.0) -> void:
 	_position_layers()
 
 
-func _formation() -> void:
-	# Only the detached UI snapshot gets display positions. Preserve the closest
-	# rank, packing rear files toward their own side instead of stacking faces.
+# Feet are in unzoomed plate pixels. The simulation's nearest opponent can
+# be across the entire map, even under RETREAT. Only close ranks make contact.
+func _formation(delta := 0.0) -> void:
 	var units: Array = _state.units
+	var by_id := {}
+	for u in units:
+		by_id[u.uid] = u
+	for u in units:
+		var target: Dictionary = by_id.get(u.target,{})
+		u.visual_engaged = u.to_lane < 0 and u.queue == 0 and u.reach <= 45 and not target.is_empty() \
+			and Vector2(target.x-u.x,target.y-u.y).length() <= u.reach+1
+		u.backline = not u.is_boss and u.kind in ["archer","spider","enemy_spider","necromancer","enemy_mage"]
 	units.sort_custom(func(a,b):
 		if a.is_boss != b.is_boss:
 			return a.is_boss
+		if a.to_lane != b.to_lane:
+			return a.to_lane < b.to_lane
+		if a.to_lane >= 0 and a.y != b.y:
+			return a.y > b.y if a.to_lane == 1 else a.y < b.y
+		if a.visual_engaged != b.visual_engaged:
+			return a.visual_engaged
+		if a.backline != b.backline:
+			return b.backline
 		if a.enemy != b.enemy:
 			return a.enemy
 		if a.x == b.x:
 			return a.uid < b.uid
 		return a.x < b.x if a.enemy else a.x > b.x)
-	var occupied := [[],[]]
 	_fx.sync_warnings(units,_state.tick)
-	var by_id := {}
+	var occupied := [[],[]]
+	var bosses := []
+	var moving := delta > 0 and not _actors.paused
+	var next := {}
 	for u in units:
-		by_id[u.uid] = u
-	for u in units:
-		var p := _map(Vector2(u.x,u.y))
-		var dy: float = u.y-C.LANE_Y[u.lane]
-		if u.to_lane < 0 and absf(dy) <= 14:
-			p += Vector2(-dy*0.62,dy*1.55)
-			# Reserve a little silhouette space for both lunges at melee contact.
-			if by_id.has(u.target):
-				var target: Dictionary = by_id[u.target]
-				var distance := absf(target.x-u.x)*_projection.x.x
-				if absf(target.y-u.y) < 22:
-					p.x += (1 if u.enemy else -1)*clampf((76-distance)*0.5,0,21)
 		var team: Array = occupied[int(u.enemy)]
-		var exit_x := 48.0
+		var p := _map(Vector2(u.x,u.y))
+		var last: Dictionary = _fx.last_seen.get(u.uid,{})
+		var prior: Vector2 = _smooth_feet.get(u.uid,last.get("feet",Vector2.INF))
+		if not moving and prior.is_finite():
+			p = prior
+		elif u.to_lane >= 0:
+			p = _bridge_feet(u,p,team)
+		elif not u.is_boss:
+			p = _rank_feet(u,p,by_id.get(u.target,{}),team,bosses)
+		# Keep the desired file independent of interpolation. Otherwise the
+		# next soldier continually tries to fill the gap under a moving foot.
+		u.target_feet = p
+		if moving and prior.is_finite():
+			var distance := prior.distance_to(p)
+			if distance <= 180:
+				var pace := maxf(32,u.speed*_projection.x.x)
+				var catch_up := clampf((distance-pace*C.STEP)*8,0,280)
+				p = prior.move_toward(p,(pace+catch_up)*delta)
+		if not u.enemy and not _fx.warnings.is_empty() and (moving or not prior.is_finite()):
+			p = _respect_warnings(u,p)
+		u.feet = p
+		u.display_pos = _unmap(p)
+		u.facing_hint = -1.0 if u.enemy else 1.0
+		if prior.is_finite() and absf(p.x-prior.x) > 0.01:
+			u.facing_hint = signf(p.x-prior.x)
+		elif not moving or _fx.clock-_actors.motion.get(u.uid,{}).get("last_step",-1.0) <= 0.065:
+			u.facing_hint = last.get("facing_hint",u.facing_hint)
+		if moving:
+			next[u.uid] = p
 		if u.is_boss:
-			p = _map(Vector2(u.x,u.y))
-		elif u.to_lane < 0:
-			var center := _map(Vector2(u.x,C.LANE_Y[u.lane]))
-			var direction := 1 if u.enemy else -1
-			var side := -1 if dy < 0 else 1
-			p.x = maxf(p.x,exit_x)
-			var danger_center := Vector2.ZERO
-			var danger_radius := 0.0
-			if not u.enemy:
-				for warning in _fx.warnings.values():
-					var origin := Vector2(warning.x,warning.y)
-					if origin.distance_to(Vector2(u.x,u.y)) <= warning.radius:
-						danger_center = origin
-						danger_radius = warning.radius
-			# Keep contact near its true location, even when a full rank is
-			# occupied. A denser third file fits inside the monarch's radius.
-			var best := p
-			var score := INF
-			var gate: bool = not u.enemy and p.x < exit_x+70
-			for rank in (8 if gate else 12):
-				var dx: int = RANK_OFFSETS[floori(rank/3.0)]
-				var x := p.x+direction*dx
-				var y := center.y+side*(33 if rank%3 == 0 else (-33 if rank%3 == 1 else 0))
-				if gate:
-					x = exit_x+floorf(rank/2.0)*57+(15 if rank%2 else 0)
-					y = center.y+side*(32 if rank%2 == 0 else -32)
-				var trial := p if rank == 0 and (not gate or dy != 0) else Vector2(clampf(x,exit_x,_width-49),y)
-				if danger_radius > 0:
-					var rel := _unmap(trial)-danger_center
-					trial = _map(danger_center+rel.limit_length(danger_radius-4))
-				var cost := trial.distance_to(p)*0.12
-				for other in team:
-					var q: Vector2 = other.display_pos
-					var delta := (q-trial).abs()
-					if delta.y > 90 or delta.x > 70:
-						continue
-					var heavy: bool = other.is_boss or other.kind in ["brute","enemy_brute"] or u.kind in ["brute","enemy_brute"]
-					var gap := 68.0 if heavy else 54.0
-					cost += maxf(0,gap-delta.x-delta.y*0.52)
-					cost += maxf(0,30-delta.length())*3
-				if cost < score:
-					score = cost
-					best = trial
-				if cost <= 0:
-					break
-			p = best
-		u.display_pos = p
+			bosses.append(u)
 		team.append(u)
+	if moving:
+		_smooth_feet = next
 	for u in units:
-		u.feet = u.display_pos
-		u.display_pos = _unmap(u.feet)
+		var target: Dictionary = by_id.get(u.target,{})
+		if target.is_empty():
+			continue
+		var retreat: bool = not u.enemy and _state.lanes[u.lane].command == Battle.RETREAT
+		if (retreat or u.to_lane >= 0) and not u.visual_engaged and not _fx.attack.has(u.uid):
+			continue
+		var dx: float = target.feet.x-u.feet.x
+		if absf(dx) > 0.01:
+			u.facing_hint = signf(dx)
 	units.sort_custom(func(a,b): return a.feet.y < b.feet.y)
 	var bars := []
 	for u in units:
 		Actors.prepare(u,bars)
+
+
+static func _bridge_track(destination: int) -> float:
+	return lerpf(C.BRIDGE_LEFT,C.BRIDGE_RIGHT,0.26 if destination == 1 else 0.74)
+
+
+func _bridge_feet(u: Dictionary, p: Vector2, team: Array) -> Vector2:
+	var approach := absf(u.x-clampf(u.x,C.BRIDGE_LEFT,C.BRIDGE_RIGHT))
+	var track := _map(Vector2(_bridge_track(u.to_lane),u.y))
+	p.x = lerpf(track.x,p.x,smoothstep(0,64,approach))
+	# Follow in short files when a single order sends several ranks over.
+	var direction := 1 if u.to_lane == 1 else -1
+	for other in team:
+		if other.to_lane != u.to_lane or absf(other.target_feet.x-p.x) > 38:
+			continue
+		var gap: float = (other.target_feet.y-p.y)*direction
+		if absf(gap) < 32:
+			p.y -= direction*(32-gap)
+	var start := _map(Vector2(u.x,C.LANE_Y[u.lane]))
+	p.y = start.y+direction*maxf(-38,(p.y-start.y)*direction)
+	return p
+
+
+func _respect_warnings(u: Dictionary, p: Vector2) -> Vector2:
+	# Test AND constrain in world space after smoothing. Width, the gate
+	# remap and the camera make a screen-space circle incorrect here.
+	for id in _fx.warnings:
+		var warning: Dictionary = _fx.warnings[id]
+		var origin := Vector2(warning.x,warning.y)
+		var rel := _unmap(p)-origin
+		var actual := Vector2(u.x,u.y)-origin
+		var radius: float = warning.radius
+		if actual.length() <= radius:
+			if rel.length() > radius-1:
+				p = _map(origin+rel.limit_length(radius-1))
+		elif rel.length() <= radius:
+			p = _map(origin+(actual if rel.is_zero_approx() else rel).normalized()*(radius+1))
+	# Overlapping telegraphs can have conflicting visual offsets. The real
+	# foot is always a valid fallback for their intersection.
+	if _fx.warnings.size() > 1:
+		for warning in _fx.warnings.values():
+			var origin := Vector2(warning.x,warning.y)
+			var inside: bool = Vector2(u.x,u.y).distance_to(origin) <= warning.radius
+			if inside != (_unmap(p).distance_to(origin) <= warning.radius):
+				return _map(Vector2(u.x,u.y))
+	return p
+
+
+func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, bosses: Array) -> Vector2:
+	var home := 1 if u.enemy else -1
+	var center := _map(Vector2(u.x,C.LANE_Y[u.lane]))
+	var side := -1 if p.y < center.y or (p.y == center.y and u.uid%2 == 0) else 1
+	var gate: bool = not u.enemy and p.x < EXIT_X+75 and not u.visual_engaged
+	var contact := Vector2.ZERO
+	if u.visual_engaged:
+		contact = _map(Vector2(target.x,target.y))
+		if p.x != contact.x:
+			home = int(signf(p.x-contact.x))
+		if target.has("target_feet"):
+			contact = target.target_feet
+		elif target.visual_engaged and target.target == u.uid:
+			# Assign the first of a reciprocal pair about their true midpoint.
+			contact = (p+contact)*0.5-MELEE_SLOTS[0]*Vector2(home,side)*0.5
+		p = contact+MELEE_SLOTS[0]*Vector2(home,side)
+	elif u.backline and not gate:
+		p.y = center.y+side*31
+		for other in team:
+			if other.lane != u.lane or other.to_lane >= 0 or other.backline:
+				continue
+			var lead: float = (p.x-other.target_feet.x)*home
+			if lead >= -20 and lead < 50:
+				p.x = other.target_feet.x+home*50
+				if absf(other.target_feet.y-p.y) < 14:
+					side = -side
+					p.y = center.y+side*31
+				break
+	else:
+		var dy: float = u.y-C.LANE_Y[u.lane]
+		p += Vector2(-dy*0.62,dy*1.55)
+	p.x = clampf(p.x,EXIT_X,_width-49)
+	# Both factions yield the shoulder line to a boss, including guards
+	# summoned on its own exact simulation point.
+	for boss in bosses:
+		if absf(boss.feet.y-p.y) < 64 and absf(boss.feet.x-p.x) < 45:
+			home = (1 if u.enemy else -1) if absf(boss.feet.x-p.x) < 12 else int(signf(p.x-boss.feet.x))
+			if boss.feet.x-55 < EXIT_X:
+				home = 1
+			elif boss.feet.x+55 > _width-49:
+				home = -1
+			p.x = boss.feet.x+home*55
+			if not u.visual_engaged:
+				p.y = center.y+side*24
+	var best := p
+	var score := INF
+	for rank in (MELEE_SLOTS.size() if u.visual_engaged else (9 if gate else 12)):
+		var trial := p
+		var file := floori(rank/3.0)
+		if u.visual_engaged:
+			trial += (MELEE_SLOTS[rank]-MELEE_SLOTS[0])*Vector2(home,side)
+		elif gate:
+			trial.x = lerpf(EXIT_X,p.x,0.45)+file*47+(15 if rank%3 == 2 else 0)
+			trial.y = center.y+side*[37,-37,0][rank%3]
+		elif rank > 0:
+			trial.x += home*RANK_OFFSETS[file]
+			trial.y = center.y+side*[34,-34,0][rank%3]
+		trial.x = clampf(trial.x,EXIT_X,_width-49)
+		if not u.enemy and not _fx.warnings.is_empty():
+			trial = _respect_warnings(u,trial)
+		var cost := trial.distance_to(p)*0.16
+		for other in team:
+			var diff: Vector2 = (other.target_feet-trial).abs()
+			if diff.y > 90 or diff.x > 70:
+				continue
+			var heavy: bool = other.is_boss or other.kind in ["brute","enemy_brute"] or u.kind in ["brute","enemy_brute"]
+			var gap := 68.0 if heavy else 54.0
+			cost += maxf(0,gap-diff.x-diff.y*0.65)
+			cost += maxf(0,30-diff.length())*3
+		if cost < score:
+			score = cost
+			best = trial
+		if cost <= 0:
+			break
+	return best
 
 
 func consume_events(events: Array) -> void:
@@ -584,12 +710,13 @@ func _paint() -> void:
 			_transfer(lane,counts[lane],false)
 	if _cam_x != 0 or _view > 1:
 		units = units.filter(func(u): return visible_area.grow(90 if not u.is_boss else 190).has_point(u.feet))
-	_fx.ground(c,_map,units,_state.tick)
+	var rims := _fx.ground(c,_map,units,_state.tick)
 	_actors.render_army(c,units,_state.tick,_fx)
 	# Persistent frost is independent of transient hit FX, webs and poison.
 	for u in units:
 		if u.frost_until > _state.tick:
 			_fx.frost_ring(c,u.feet,u.uid)
+	_fx.danger_marks(c,units,rims)
 	_fx.draw(c,_map,visible_area,_shake)
 	for lane in 2:
 		var line: Dictionary = _state.lanes[lane]
@@ -949,11 +1076,11 @@ func _dashes(a: Vector2, b: Vector2, tint: Color) -> void:
 
 
 func _transfer(lane: int, count: int, preview: bool) -> void:
-	var x := 478 if lane == 0 else 522
+	var x := _bridge_track(lane)
 	var a := _map(Vector2(x,C.LANE_Y[1-lane]))
 	var b := _map(Vector2(x,C.LANE_Y[lane]))
 	_dashes(a,b,GOLD if preview else SEA)
-	var p := a.lerp(b,0.5)+Vector2(-93 if lane == 0 else 93,0)
+	var p := a.lerp(b,0.5)+Vector2(93 if lane == 0 else -93,0)
 	Ink.circle(_field, p,19,INK,true,-1,true)
 	Ink.circle(_field, p,19,GOLD if preview else SEA,false,2,true)
 	_label(p,str(count),Color.WHITE)

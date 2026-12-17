@@ -3,6 +3,7 @@ extends SceneTree
 ## verify the imported resources and render five full-size SubViewport sheets.
 const T = preload("res://army/view/army_theme.gd")
 const R = preload("res://army/view/army_wc_rig.gd")
+const Actors = preload("res://army/view/army_actors.gd")
 const Units = preload("res://army/data/units.gd")
 const Organs = preload("res://army/data/organs.gd")
 const Buildings = preload("res://army/data/buildings.gd")
@@ -13,7 +14,7 @@ const BOARDS := {
 	"units-bosses": Vector2i(3072, 2496),
 	"buildings-organs-relics": Vector2i(2688, 2368),
 	"scenes": Vector2i(3200, 2950),
-	"rig-pose": Vector2i(2500, 1710),
+	"rig-pose": Vector2i(2500, 2810),
 	"theme-ui": Vector2i(1920, 1080),
 }
 var rendered := DisplayServer.get_name() != "headless"
@@ -164,11 +165,25 @@ func _art() -> void:
 				check(img.get_pixelv(p).a8 == 255, "opaque pigment " + str(p))
 			for p in [Vector2i(1318, 169), Vector2i(1305, 281)]:
 				check(img.get_pixelv(p).a8 == 0, "clear bow opening " + str(p))
+		if key == "units_foe":
+			for p in [Vector2i(260,285),Vector2i(309,300),Vector2i(395,283),Vector2i(854,106),
+					Vector2i(154,694),Vector2i(167,833),Vector2i(191,753),Vector2i(673,721),Vector2i(1405,789)]:
+				check(img.get_pixelv(p).a8 == 0, "clean enemy negative space " + str(p))
+			var thrall := img.get_region(Rect2i(T.CELLS.units_foe.bone_thrall[0]))
+			check(thrall.get_width() < thrall.get_height()*.55 and thrall.get_height() < 440,
+				"compact bare bone marrow minion")
+			_ink(img,key)
 		if key == "camps_residents_wc":
 			check(img.get_pixel(141, 703).a8 == 255, "opaque hood")
 			check(not T.CELLS[key].ghost[0].intersects(T.CELLS[key].cart_skeleton[0]), "separate residents")
-	var pieces := _texture("bridge_pieces_wc", Vector2i(1536, 768), true)
-	check(R.CUTS.size() == 42, "complete rig")
+	var pieces := _texture("bridge_pieces_wc", Vector2i(1536, 1536), true)
+	_ink(pieces,"bridge_pieces_wc")
+	check(R.CUTS.size() == 63, "complete rig")
+	for id in ["foe_spear","foe_axe","foe_helm","foe_hood","foe_spider","foe_wolf_head",
+			"foe_wolf_body","foe_wolf_tail","foe_wolf_front","foe_wolf_rear","foe_brute_arm",
+			"foe_wolf_thigh","foe_wolf_shoulder","foe_brute_body","brute_arm","brute_body",
+			"bat_wing","bat_body","alpha_body","alpha_mane","alpha_tail"]:
+		check(R.CUTS.has(id),"layer "+id)
 	var prior := []
 	for id in R.CUTS:
 		var cut: Array = R.CUTS[id]
@@ -196,6 +211,27 @@ func _art() -> void:
 	check(DirAccess.get_files_at(T.DIR).size() == 74, "37 textures with 37 import records")
 
 
+func _ink(img: Image, key: String) -> void:
+	var config := ConfigFile.new()
+	check(config.load(T.DIR+key+".png.import") == OK and
+		config.get_value("params","mipmaps/generate",false),key+" mipmap import")
+	var halo := 0
+	var missing := 0
+	for y in range(7,img.get_height()-7):
+		var last := -8
+		for x in range(7,img.get_width()-7):
+			var color := img.get_pixel(x,y)
+			if color.a8:
+				last = x
+				if absi(color.r8-11)<6 and absi(color.g8-23)<6 and absi(color.b8-35)<6:
+					if img.get_pixel(x-1,y).a8 == 0 or img.get_pixel(x+1,y).a8 == 0:
+						halo += 1
+			elif x-last <= 6 and color.r8+color.g8+color.b8 == 0:
+				missing += 1
+	check(halo == 0,key+" navy outline pixels %d" % halo)
+	check(missing == 0,key+" missing 6px bleed %d" % missing)
+
+
 func _contracts() -> void:
 	for id in Units.PLAYABLE:
 		check(T.CELLS.units_ally.has(id), "ally " + id)
@@ -210,6 +246,10 @@ func _contracts() -> void:
 	check(T.unit_region("archer", true).region != T.unit_region("archer").region, "archer roles")
 	check(T.unit_region("boss_monarch", true, true).region == T.CELLS.units_boss.boss_monarch_rage[0], "rage")
 	check(not R.has_rig("brute") and R.has_rig("boss_iron_colossus"), "distinct giants")
+	for id in ["archer","wolf","spider","iron_guard","bone_thrall","skeleton"]:
+		check(Actors.uses_rig(id,false),"ally gait "+id)
+	for id in ["bone_guard","archer","wolf","enemy_spider","armored","boss_iron_colossus"]:
+		check(Actors.uses_rig(id,true),"enemy gait "+id)
 	for kind in R.STRIDES:
 		var stride: Vector2 = R.STRIDES[kind]
 		check(is_equal_approx(R.walk_phase(kind, stride.y, stride.x), .5), kind+" half stride")
@@ -219,6 +259,91 @@ func _contracts() -> void:
 		var step: Dictionary = R._Pose.jog_foot(false, phase, 108., 1.)
 		check(step.plant and absf(step.sole.x+phase*216.-40.5) < .001, "jog planted")
 	check(R.walk_phase("skeleton", 131, 367, ["bat_wing"]) == .5, "wing stride")
+	_motion_contracts()
+
+
+func _motion_contracts() -> void:
+	var actors := Actors.new()
+	var fx := {"clock":.0,"attack":{},"hurt":{},"slam":{},"warnings":{},
+		"boss_arrive":{8:.68},"boss_summon_cast":{8:.78}}
+	var unit := {"uid":8,"kind":"archer","target":-1,"height":89.,"enemy":true,"organs":[],
+		"feet":Vector2.ZERO,"root_until":0,"ready_tick":10,"is_boss":false,
+		"hp":20,"current_max_hp":20,"initial_max_hp":20}
+	actors.update_motion([unit],0,.1,fx)
+	unit.feet.x += 12.
+	actors.update_motion([unit],1,.1,fx)
+	check(unit.pose.facing == 1. and unit.pose.move_weight == 1.,"rival follows retreat")
+	unit.feet.x -= 150.
+	unit.facing_hint = -1.
+	actors.update_motion([unit],2,.1,fx)
+	check(actors.motion[8].distance == 12. and unit.pose.facing == -1.,"slot jump and facing override")
+	unit.feet.x -= 3.
+	actors.update_motion([unit],3,.1,fx)
+	unit.target = 12
+	unit.feet.x += .09
+	actors.update_motion([unit],10,.1,fx)
+	check(unit.pose.move_weight == 0. and unit.pose.attack_wind == 1.,"plant before draw")
+	fx.attack[8] = .28
+	actors.update_motion([unit],11,.1,fx)
+	check(unit.pose.released and unit.pose.attack_wind == 0.,"release once event arrives")
+	unit.kind = "boss_monarch"
+	unit.enraged = true
+	unit.is_boss = true
+	Actors.prepare(unit,[])
+	actors.update_motion([unit],12,.1,fx)
+	check(is_equal_approx(unit.height,166.*1.08) and unit.pose.cast == 1. and unit.pose.arrival == 1.,
+		"boss event clocks and crown height")
+	var ash := Actors._root({"pos":Vector2.ZERO,"height":80.,"decay":.5})
+	var soul := Actors._root({"pos":Vector2.ZERO,"height":80.,"recycle":.5})
+	check(ash.origin.y < 0 and ash.origin.x == 0 and ash.get_rotation() == 0.,"upright decay")
+	check(soul.origin.x < 0 and soul.origin.y < 0 and soul.x.length() < .6,"contract homeward")
+
+
+# Run actual draw callbacks on the dummy canvas too. This catches script
+# errors in poses that source-pixel and gait checks alone cannot exercise.
+var drew_poses := false
+var drawn_layers := []
+
+
+func _record_layer(_canvas: CanvasItem, layer: String, anchors: Dictionary) -> void:
+	drawn_layers.append(layer)
+	check(anchors.chest is Transform2D and anchors.near_arm is Transform2D,layer+" transforms")
+
+
+func _smoke_poses() -> void:
+	for kind in Units.PLAYABLE + Units.ENEMIES + ["bone_thrall"]:
+		for enemy in [false,true]:
+			if enemy and kind not in Units.ENEMIES:
+				continue
+			if not enemy and kind not in Units.PLAYABLE and kind != "bone_thrall":
+				continue
+			var part := T.unit_region(kind,enemy,kind == "boss_monarch")
+			var p := {"pos":Vector2(150,180),"height":100.,"organs":[],"time":.28,
+				"enemy":enemy,"move_weight":.81,"walk_phase":.23,"attack_hit":.0,
+				"attack_wind":.9,"hurt":.24,"arrival":.1,"cast":.56,"enraged":true}
+			if Actors.uses_rig(kind,enemy):
+				p.anchors = {}
+				drawn_layers.clear()
+				p.draw_layer = _record_layer
+			Actors._body_wc(c,kind,p,part)
+			if p.has("anchors"):
+				check(drawn_layers.size() == 4 and drawn_layers[0] == "back" and
+					drawn_layers[1] == "chest" and "head" in drawn_layers and "pre_near_arm" in drawn_layers,
+					kind+" graft layers")
+				p.erase("draw_layer")
+				for bone in ["hip","chest","head","jaw","brow","back","near_arm"]:
+					check(p.anchors.has(bone) and p.anchors[bone].is_finite(),kind+" socket "+bone)
+			p.attack_wind = .0
+			p.attack_hit = .91
+			p.move_weight = .0
+			p.facing = 1. if enemy else -1.
+			Actors._body_wc(c,kind,p,part)
+			if p.has("body_xf"):
+				check(p.body_xf.determinant() < 0,kind+" reversed painting")
+			for reason in ["kill","despawn","recycle"]:
+				Actors._exit(c,{"pose":p.duplicate(),"kind":kind,"part":part,"start":.0,"duration":1.,
+					"reason":reason,"mode":"dead" if reason == "kill" else "decay"},.49)
+	drew_poses = true
 
 
 func _run() -> void:
@@ -226,6 +351,13 @@ func _run() -> void:
 	OS.add_logger(log_hook)
 	_art()
 	_contracts()
+	root.add_child(c)
+	c.draw.connect(_smoke_poses,CONNECT_ONE_SHOT)
+	c.queue_redraw()
+	await process_frame
+	await process_frame
+	check(drew_poses,"canvas pose callbacks completed")
+	root.remove_child(c)
 	if rendered:
 		DirAccess.make_dir_recursive_absolute(folder)
 		sheet.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -280,7 +412,7 @@ func _check_sheet(img: Image) -> void:
 				bright += int(left > .24)
 		check(bright > 200 and delta/(145*170) < .005, "resident flip retains bounds")
 	elif board == "rig-pose":
-		for j in 3:
+		for j in 5:
 			for i in 5:
 				var ink := 0
 				for y in range(j*550+50, j*550+510, 6):
@@ -398,7 +530,7 @@ func _scenes() -> void:
 
 
 func _poses() -> void:
-	for i in 15:
+	for i in 25:
 		var row := floori(i/5.0)
 		var step := i%5
 		var x := step*500
@@ -421,11 +553,20 @@ func _poses() -> void:
 			p.slam_rise = [0., .5, 1., 0., 0.][step]
 			p.slam_pound = [0., 0., 0., 1., .36][step]
 			p.move_weight = 1. if step == 0 else 0.
+		elif row >= 3:
+			kind = ["bone_guard","armored","archer","wolf","enemy_spider"][step]
+			p.enemy = true
+			p.height = [262,250,294,179,207][step]
+			p.attack_wind = float(row == 3)
+			p.attack_hit = float(row == 4)
+			p.move_weight = 0.
+			p.pos.x += 48
+			label = kind.to_upper()+("   /   WIND" if row == 3 else "   /   HIT")
 		c.draw_rect(Rect2(x, y, 498, 548), Color("182536"))
 		c.draw_line(Vector2(x+24, y+475), Vector2(x+476, y+475), T.HAIRLINE, 2)
 		R.draw_unit(c, kind, p)
 		_label(label, x+28, y+525, T.GOLD if row == 2 else T.CREAM)
-	_label("BRIDGE     /     03    +    04", 28, 1691, T.MUTED)
+	_label("BRIDGE     /     03    +    04    /    RIVALS", 28, 2791, T.MUTED)
 
 
 func _theme() -> void:
