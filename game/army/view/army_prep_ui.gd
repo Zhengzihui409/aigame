@@ -7,6 +7,7 @@ const CityUI = preload("res://army/view/army_city_ui.gd")
 const City = preload("res://army/sim/army_city.gd")
 const Lords = preload("res://army/data/lords.gd")
 const Relics = preload("res://army/data/relics.gd")
+const SupplyUI = preload("res://army/view/army_supply_ui.gd")
 const C = preload("res://army/data/config.gd")
 const STAT_NAMES := {"hp":"生命","damage":"攻击","speed":"移速","cooldown":"攻间","reach":"射程","stable_ticks":"稳定"}
 const EFFECT := {
@@ -94,6 +95,12 @@ func act(u, key: String) -> bool:
 			pool = int(id)
 			offset = 0
 		"more": offset = int(id)
+		"prep_policy":
+			s.barracks[camp].policy = id
+			return true
+		"prep_priority":
+			s.barracks[camp].priority = int(id)
+			return true
 		"lane": return Forge.set_main_lane(s,int(id),1-s.barracks[int(id)].lane)
 		"picker": picker_start = int(id)
 		"organs": organ_page = int(id)
@@ -235,7 +242,7 @@ func _lineup(u) -> void:
 		if b.card_id:
 			var c := _resolved(s,b.card_id)
 			u.portrait(c,Rect2(x+7,622,67,54))
-			u.label(("%d×  "%c.batch)+("%.2f"%c.interval_sec).trim_suffix("0")+"s",x+42,687,18,u.CREAM)
+			u.label("%s %d灵"%[SupplyUI.NAMES[SupplyUI.POLICIES.find(b.policy)],c.cost] if s.has("mana_floor") else ("%d×  "%c.batch)+("%.2f"%c.interval_sec).trim_suffix("0")+"s",x+42,687,18,u.CREAM)
 		else:
 			u.label("空营",x+40,661,19,u.MUTED)
 		if b.instance_id in speeds:
@@ -462,7 +469,7 @@ func _hosts(u,left: float,before: Dictionary,p: Dictionary) -> void:
 	if after and after.overload:
 		warnings.append(burden(after))
 	if after and after.over_mana_cap:
-		warnings.append("召援费超过灵力上限")
+		warnings.append("生产费超过灵力上限" if u.prep.has("mana_floor") else "召援费超过灵力上限")
 	var production_y := 347+changes.size()*29
 	var footer_y := production_y+102
 	var bottom := footer_y+31*warnings.size()+(9 if p.ok else 40)
@@ -506,7 +513,7 @@ func _hosts(u,left: float,before: Dictionary,p: Dictionary) -> void:
 	u.icon("soul",Vector2(left+38,y+32),27)
 	var interval := "出兵间隔" if p.ok else "每批 %d · 间隔"%before.batch
 	_host_row(u,left,y,interval,before.interval_sec,after.interval_sec,"s",true)
-	_host_row(u,left,y+32,"每批增援" if p.ok else "增援",before.cost,after.cost," 灵",true)
+	_host_row(u,left,y+32,"每批生产" if u.prep.has("mana_floor") else ("每批增援" if p.ok else "增援"),before.cost,after.cost," 灵",true)
 	_host_row(u,left,y+64,"负荷",before.load,after.load," / %d"%after.capacity,true)
 	for warning in warnings:
 		u.label(warning,left+168,footer_y,19,u.RED,true)
@@ -600,7 +607,7 @@ func _dialog(u,x: float) -> void:
 	if modal == "empty":
 		u.dialog(600,250)
 		u.label("所有兵营均为空",x,297,29,u.RED,true)
-		u.label("无法出兵与召援",x,348,21,u.CREAM)
+		u.label("无首批储兵" if s.has("mana_floor") else "无法出兵与召援",x,348,21,u.CREAM)
 		u.button("regroup",Rect2(x-251,393,235,58),"去编组","gold",22)
 		u.button("force_start",Rect2(x+16,393,235,58),"跳过选择并出征" if u.rogue.pending(u) else "仍要出征","",21)
 		return
@@ -624,8 +631,20 @@ func _dialog(u,x: float) -> void:
 			if camp:
 				ids.append_array(s.materials.keys())
 			ids.erase(base if camp else mat)
-		u.dialog(1050,570)
-		u.label("%d号营"%(camp+1) if modal == "camp" else "缝魂工坊",x,124,26,u.GOLD,true)
+		var supply: bool = modal=="camp" and s.has("mana_floor")
+		u.dialog(1050,644 if supply else 570)
+		if supply:
+			var b: Dictionary = s.barracks[camp]
+			var info := "首批免费"
+			if b.card_id:
+				var card := _resolved(s,b.card_id)
+				info += " · 续产 %d灵/%d人"%[card.cost,card.batch]
+			u.label(info,x-312,86,19,u.ICE)
+			for i in 3:
+				u.button("prep_policy/"+SupplyUI.POLICIES[i],Rect2(x-112+i*96,60,90,50),SupplyUI.NAMES[i],"ice" if b.policy==SupplyUI.POLICIES[i] else "")
+				u.button("prep_priority/%d"%i,Rect2(x+253+i*82,60,76,50),SupplyUI.GRADES[i],"gold" if b.priority==i else "")
+			u.label("优先级",x+211,85,18,u.MUTED)
+		u.label("%d号营"%(camp+1) if modal == "camp" else "缝魂工坊",x,133 if supply else 124,24,u.GOLD,true)
 		if ids.size() > PICKER_PAGE:
 			for side in [-1,1]:
 				var start: int = picker_start+side*PICKER_PAGE
@@ -710,11 +729,12 @@ func _details(u,x: float,c: Dictionary,choices := {}) -> void:
 	u.face(c,x-363,197,157,choices)
 	u.label(c.name,x+55,98,31,u.GOLD,true)
 	u.label("生命 %s     攻击 %s     攻间 %ss     射程 %s     移速 %s"%[c.hp,c.damage,c.cooldown*C.STEP,c.reach,c.speed],x+71,155,21)
-	u.label("每批 %d     间隔 %ss     增援 %d灵     稳定 %ds     衰败 %d%%/s"%[c.batch,c.interval_sec,c.cost,c.stable_ticks*C.STEP,c.decay_rate_per_sec*100],x+71,201,19,u.ICE)
+	var fee := "生产" if not u.in_hub and u.prep.has("mana_floor") else "增援"
+	u.label("每批 %d     间隔 %ss     %s %d灵     稳定 %ds     衰败 %d%%/s"%[c.batch,c.interval_sec,fee,c.cost,c.stable_ticks*C.STEP,c.decay_rate_per_sec*100],x+71,201,19,u.ICE)
 	u.label("负荷 %d / %d     超载 = 负荷超出容量的部分"%[c.load,c.capacity],x+71,252,19,u.GOLD)
 	var lord_id: String = u.profile.d.selected_lord if u.in_hub else u.prep.lord_id
 	var percent: int = Lords.traits(lord_id).get("load_cost",C.LOAD_COST)
-	u.label("每超载1点，基础间隔 +%d%%，增援费 +%d%%，向上取整。"%[C.LOAD_TIME,percent],x+71,287,18,u.MUTED)
+	u.label("每超载1点，基础间隔 +%d%%，%s费 +%d%%，向上取整。"%[C.LOAD_TIME,fee,percent],x+71,287,18,u.MUTED)
 	if c.organs.size()>10:
 		var next := 1-organ_page
 		u.button("organs/%d"%next,Rect2(x+205,593,169,55),"更多器官   %d/2"%(organ_page+1))

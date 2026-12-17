@@ -59,7 +59,47 @@ static func _building(s: Dictionary, id: String, kind: String, plot := -1, level
 
 
 static func resolve_card(s: Dictionary, card: Dictionary, interval_pct := 100) -> Dictionary:
-	return Units.resolve_card(card, s.mana_cap, interval_pct, s.lord_id)
+	var result := Units.resolve_card(card, s.mana_cap, interval_pct, s.lord_id)
+	if s.has("mana_floor"):
+		var pct: int = Lords.traits(s.lord_id).get("load_cost", C.LOAD_COST)
+		result.cost = ceili(C.SUPPLY_COST[result.kind] * (100 + pct * result.overload) / 100.0)
+		result.over_mana_cap = result.cost > s.mana_cap
+	return result
+
+
+static func prepare_supply(s: Dictionary) -> void:
+	s.get_or_add("mana_floor", C.SUPPLY_FLOOR)
+	for b in s.barracks:
+		b.get_or_add("priority", 1)
+		b.get_or_add("policy", "advance")
+		b.get_or_add("stock", {})
+
+
+static func valid_supply(s: Dictionary) -> bool:
+	if not s.get("mana_floor") is int or s.mana_floor < 0 or s.mana_floor > s.mana_cap:
+		return false
+	for b in s.barracks:
+		if b.get("priority") not in [0,1,2] or b.get("policy") not in ["advance","stock","stop"] or not b.get("stock") is Dictionary:
+			return false
+		if s.phase != "battle" and not b.stock.is_empty():
+			return false
+		for id in b.stock:
+			if id not in s.cards or not b.stock[id] is int or b.stock[id] <= 0:
+				return false
+		if stock_used(s,b) > stock_cap(s,b):
+			return false
+	return true
+
+
+static func stock_cap(s: Dictionary, b: Dictionary) -> int:
+	return C.STOCK_BATCHES[s.buildings[b.instance_id].level - 1]
+
+
+static func stock_used(s: Dictionary, b: Dictionary) -> float:
+	var used := 0.0
+	for id in b.stock:
+		used += float(b.stock[id]) / Units.DEFS[s.cards[id].kind].batch
+	return used
 
 
 static func _refresh(s: Dictionary) -> void:
@@ -117,6 +157,8 @@ static func confirm_build(s: Dictionary, plot: int, kind: String) -> Dictionary:
 		s.buildings[id] = p.after.duplicate(true)
 		if kind == "barrack":
 			s.barracks.append(_slot(id))
+			if s.has("mana_floor"):
+				prepare_supply(s)
 		_refresh(s)
 	return p
 

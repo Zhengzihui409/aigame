@@ -236,7 +236,7 @@ func _depart(record := {}, retry := false) -> void:
 			return
 	elif record:
 		if not run.start(record.seed, record.starter_id, record.chapter_id, RogueUI.lord(record),
-				null, record.get("difficulty","normal")):
+				null, record.get("difficulty","normal"), record.get("rules_version",10)):
 			return
 	elif world == null:
 		world = WorldUI.new()
@@ -677,7 +677,15 @@ func _gesture(e: InputEvent) -> bool:
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			touches[e.index] = e.position
+			if touches.size()==2 and pressed=="floor":
+				pressed = ""
+				finger = -1
+				pinching = true
+				return true
 			if touches.size()==2 and map_press and hit(e.position)=="ground":
+				if hud.supply.slot>=0:
+					hud.cancel()
+					stage.set_overlay(hud.overlay(self))
 				var pair := touches.values()
 				pinch_span = pair[0].distance_to(pair[1])
 				pinching = true
@@ -762,7 +770,9 @@ func _input(e: InputEvent) -> void:
 		finger = -1
 		pointer = e.position
 		var action := hit(pointer)
-		if not e.canceled and not drag_started and action != "blocked" and action == pressed and origin.distance_to(pointer) <= DRAG_THRESHOLD:
+		if not e.canceled and pressed=="floor" and phase==BATTLE:
+			activate("floor",pointer)
+		elif not e.canceled and not drag_started and action != "blocked" and action == pressed and origin.distance_to(pointer) <= DRAG_THRESHOLD:
 			if phase==BATTLE and action=="ground" and not hud.mode and not hud.legend and not confirm_reset and not unit_at(pointer) and not pick_city_slot(pointer):
 				var now := Time.get_ticks_msec()
 				if now-last_tap<320 and pointer.distance_to(last_point)<30:
@@ -877,6 +887,7 @@ func activate(action: String, pos: Vector2) -> void:
 			checkpoint()
 	elif phase == BATTLE:
 		var changed := false
+		var sequence: int = battle.d.sequence
 		if action == "ground":
 			_ground(pos)
 		elif action.begins_with("city/"):
@@ -886,7 +897,7 @@ func activate(action: String, pos: Vector2) -> void:
 				inspect({})
 				city.close()
 			hud.act(self, action, pos)
-		if changed or battle.paused:
+		if changed or battle.paused or (view.has("supply") and sequence!=battle.d.sequence):
 			save_run()
 	elif reward.act(self, action):
 		if phase in [PREP, Campaign.MAP]:

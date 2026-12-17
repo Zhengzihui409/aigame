@@ -96,6 +96,8 @@ func draw(u) -> void:
 		height = 284
 	elif slot >= 0:
 		var camp: Dictionary = v.city.barracks[slot]
+		if v.has("supply"):
+			height += 56
 		if camp.pending_card_id:
 			height += 56
 		if offset >= v.idle_cards.size():
@@ -212,6 +214,12 @@ func _barrack(u,x: float,y: float,b: Dictionary,slot: int,upgrade: Dictionary,as
 		u.workshop.city._crest(u,"barrack",Vector2(x+54,y+47))
 		u.label("空营 · 停产",x+104,y+68,19,u.MUTED,false,true)
 	y = _upgrade(u,x,y+92,upgrade,u.workshop.city._effect(b,upgrade.get("after",{})))
+	if v.has("supply"):
+		var policy: String = u.hud.SupplyUI.NAMES[u.hud.SupplyUI.POLICIES.find(camp.policy)]
+		var state: String = camp.status if camp.status else "优先级 "+u.hud.SupplyUI.GRADES[camp.priority]
+		var price: String = "%d灵/批"%camp.card.cost if camp.card else "空营"
+		u.button("supply/%d/city"%slot,Rect2(x+14,y,480,48),"调度  ·  %s  %s  ·  储 %d人  ·  %s"%[policy,price,camp.total,state],"ice",19)
+		y += 56
 	if camp.pending_card_id:
 		u.face(camp.pending_card,x+46,y+23,36)
 		var when := "下批" if v.window_open and camp.next_tick < limit else "下波"
@@ -237,6 +245,9 @@ func _barrack(u,x: float,y: float,b: Dictionary,slot: int,upgrade: Dictionary,as
 		var text := "下批换产" if assign.mode == "queued" else "编入 · 首批 "+_seconds(assign.eta_ticks)
 		if not v.window_open or assign.get("due_tick",camp.next_tick) >= limit:
 			text = "下波换产" if assign.mode == "queued" else "编入 · 下波出兵"
+		if v.has("supply"):
+			var price: int = u.battle.City.resolve_card(v.city,v.city.cards[choice]).cost
+			text = "换产 · 重计间隔 · %d灵/批 · 原储兵保留"%price
 		if camp.pending_card_id:
 			text += " · 替换预约"
 		u.button("city/assign",Rect2(x+14,y+112,480,48),text,"gold",20)

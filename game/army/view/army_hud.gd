@@ -13,6 +13,8 @@ const CRIMSON := ArmyTheme.DANGER
 const TRAY_Y := 618
 const LANES := ["上路", "下路"]
 const HEALTH := {"smart":"智能","always":"常显","minimal":"极简"}
+const SupplyUI = preload("res://army/view/army_supply_ui.gd")
+var supply := SupplyUI.new()
 var inspected := {}
 const ORDERS := {Battle.ATTACK: "进攻", Battle.HOLD: "驻守", Battle.RETREAT: "撤退"}
 const RATIOS := {"third": "1/3", "half": "1/2", "all": "全部"}
@@ -34,6 +36,7 @@ func close_legend(battle: Battle) -> void:
 
 
 func cancel() -> void:
+	supply.slot = -1
 	mode = ""
 	summon = ""
 
@@ -42,6 +45,11 @@ func overlay(u) -> Dictionary:
 	var data := {"show_world_bars":false,"tray_height":0.0, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
 		"selected_city_id": u.city.id, "selected_city_plot": u.city.plot,
 		"hover_world": u.stage.screen_to_world(u._local(u.pointer))}
+	if mode == "summon" and supply.slot >= 0:
+		data.dispatch_slot = supply.slot
+		data.dispatch_count = supply.count
+		if supply.target >= 0:
+			data.hover_world = Vector2(supply.drop,C.LANE_Y[supply.target])
 	if lane>=0 and mode=="":
 		var key: String = u.hit(u.pointer)
 		if key.begins_with("ratio/"):
@@ -57,6 +65,9 @@ func act(u, key: String, pos: Vector2) -> void:
 		return
 	var parts := key.split("/")
 	var id := parts[1] if parts.size() > 1 else ""
+	if u.view.has("supply") and (parts[0] in ["supply","floor","policy","priority","stock_card","stock_count","walk","aim","land","recall"] or (parts[0]=="ground" and supply.slot>=0)):
+		supply.act(u,key,pos)
+		return
 	if lane < 0 and parts[0] in ["command", "flag", "ratio"]:
 		u.tell("先选军旗")
 		return
@@ -165,7 +176,11 @@ func draw(u) -> void:
 	_top(u, v, w)
 	if not menu:
 		_tray(u,v,w)
-		if mode:
+		if supply.slot >= 0:
+			supply.draw(u)
+			if mode == "summon":
+				_guidance(u)
+		elif mode:
 			_guidance(u)
 		elif lane>=0:
 			_commands(u,v,w)
@@ -360,7 +375,9 @@ func _top(u,v: Dictionary,w: float) -> void:
 	_meter(u,62,146,"%d / %d"%[v.city.gate_hp,C.GATE_HP],v.city.gate_hp,C.GATE_HP,Color("c98d64"))
 	u.icon("soul",Vector2(252,30),46)
 	_meter(u,279,128,"%d / %d"%[v.available_mana,v.city.mana_cap],v.available_mana,v.city.mana_cap,u.ICE)
-	if v.reserved:
+	if v.has("supply"):
+		SupplyUI.meter(u,v)
+	elif v.reserved:
 		u.panel(Rect2(268,66,146,34))
 		u.label("预留 %d 灵"%v.reserved,341,83,18,u.ICE)
 	_objective(u,v,w*.48)
@@ -381,7 +398,9 @@ func _top(u,v: Dictionary,w: float) -> void:
 
 func _tray(u,v: Dictionary,w: float) -> void:
 	var x := 22.0
-	for b in v.city.barracks:
+	if v.has("supply"):
+		SupplyUI.tray(u,v)
+	for b in [] if v.has("supply") else v.city.barracks:
 		if not b.card:
 			continue
 		var card: Dictionary = b.card
@@ -449,7 +468,7 @@ static func transfer_text(p: Dictionary) -> String:
 
 func lantern_hint(u) -> String:
 	var to: int = u.pick(u.pointer)
-	if mode != "summon" or to < 0:
+	if mode != "summon" or to < 0 or supply.slot>=0:
 		return ""
 	var p: Dictionary = u.battle.preview_summon(summon,to,u.world_x(u.pointer))
 	if not p.get("lantern_path",false):
@@ -509,7 +528,7 @@ func _legend(u) -> void:
 		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
 		u.label(rows[i][1], x - 165, p.y, 18, u.CREAM, false, true)
 	u.label("攻城须限时破垒   ·   坚守须守到计时结束   ·   讨伐须击杀首领", x, 491, 19, u.RED)
-	u.label("头像旁为增援费，蓝条为出兵进度。点军旗下令",x,519,18,u.MUTED)
+	u.label("点营调派储兵，拖灵力条调保留。军旗下令" if u.view.has("supply") else "头像旁为增援费，蓝条为出兵进度。点军旗下令",x,519,18,u.MUTED)
 	u.label("左划入城 · 点告警回防 · 暂停点兵 · 双指缩放 · 双击空地复位",x,550,18,u.ICE)
 	for i in 4:
 		var cx := x-280+i*160

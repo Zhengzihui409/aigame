@@ -573,7 +573,9 @@ func _handoff(previous: Dictionary) -> void:
 		var batch: Dictionary = batches[index]
 		if batch.source != "auto" or batch.x != C.GATE_X:
 			continue
-		for slot in previous.city.barracks:
+		for slot in previous.supply.marches if previous.has("supply") else previous.city.barracks:
+			if batch.get("instance_id",slot.instance_id) != slot.instance_id:
+				continue
 			if slot.card_id != batch.card_id or slot.lane != batch.lane or slot.next_tick != batch.tick:
 				continue
 			var members: Array = _state.units.filter(func(u):
@@ -1469,7 +1471,7 @@ func _hover() -> void:
 	var y: float = C.LANE_Y[lane]
 	var card: String = _overlay.get("summon_card_id","")
 	if card != "":
-		var preview: Dictionary = _battle.preview_summon(card,lane,pos.x)
+		var preview: Dictionary = _battle.preview_dispatch(_overlay.dispatch_slot,card,_overlay.dispatch_count,lane,pos.x,true) if _overlay.has("dispatch_slot") else _battle.preview_summon(card,lane,pos.x)
 		var p := _map(Vector2(pos.x,y))
 		_seal(p,SEA if preview.ok else RED,0)
 		var caption := "×"

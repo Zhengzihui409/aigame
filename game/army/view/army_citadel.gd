@@ -366,12 +366,13 @@ static func route(b: Dictionary, spot: Vector2, xf: Transform2D) -> Dictionary:
 		length += path[j-1].distance_to(path[j])
 	var speed := maxf(42.0,b.card.speed*xf.x.x)
 	var cycle := maxi(1,b.get("cycle_ticks",b.interval_ticks))*C.STEP
-	var lead := minf(length/speed,0.90*cycle)
-	return {"path":path,"length":length,"lead":lead,"pace":length/lead}
+	var lead: float = b.march_ticks*C.STEP if b.has("march_ticks") else minf(length/speed,0.90*cycle)
+	var spacing := minf(SPACING,length/maxi(1,b.card.batch)) if b.has("march_ticks") else SPACING
+	return {"path":path,"length":length,"lead":lead,"pace":length/lead,"spacing":spacing}
 
 
 static func member(route_info: Dictionary, i: int, remaining := 0.0) -> Dictionary:
-	var distance: float = route_info.length-i*SPACING-remaining*route_info.pace
+	var distance: float = route_info.length-i*route_info.get("spacing",SPACING)-remaining*route_info.pace
 	if distance < 0:
 		return {}
 	var path: PackedVector2Array = route_info.path
@@ -408,7 +409,12 @@ static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D, 
 
 static func rally(state: Dictionary, xf: Transform2D, fraction: float) -> Array:
 	var queue := []
-	if state.window_open:
+	if state.has("supply"):
+		for b in state.supply.marches:
+			if b.next_tick == 0:
+				continue
+			_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction)
+	elif state.window_open:
 		for b in state.city.barracks:
 			if not b.card.is_empty() and b.next_tick > 0 and b.next_tick < state.wave.time_limit_ticks:
 				_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction)

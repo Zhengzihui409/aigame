@@ -4,7 +4,7 @@ const Campaign = preload("res://army/sim/army_campaign.gd")
 
 
 static func chapter(run_seed: int, lord := "warden", enabled := true) -> Dictionary:
-	var old := Campaign.new(run_seed, "default", "fog_valley", lord, enabled).snapshot()
+	var old := Campaign.new(run_seed, "default", "fog_valley", lord, enabled, "normal", 10).snapshot()
 	old.erase("difficulty")
 	old.rules_version = 9
 	old.chapter_map = Campaign.Chapters.generate_map(old.chapter_id, run_seed, 9)

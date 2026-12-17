@@ -247,7 +247,7 @@ func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 		u.hud._mark(u,Vector2(cx+20,y+300),"ATTACK",Color("873627"),.55)
 		u.label(str(card.hp),cx-35,y+300,19,ink)
 		u.label(str(card.damage),cx+60,y+300,19,ink)
-		u.label("每批 %d   ·   召援 %d灵"%[card.batch,card.cost],cx,y+333,18,ink)
+		u.label("每批 %d   ·   %s %d灵"%[card.batch,"生产" if u.prep.has("mana_floor") else "召援",card.cost],cx,y+333,18,ink)
 		if not r.picked:
 			u.regions["pick/"+k] = rect
 		elif not active:
@@ -400,7 +400,7 @@ func _heroes(u,x: float,d: Dictionary) -> void:
 			u.label("+%s"%c.name.get_slice("+",1),r.end.x-20,219,18,u.ICE)
 		u.label(title,cx,346,name_size,u.CREAM,true)
 		u.label("每批 %d · %ss"%[c.batch,str(c.interval_sec).trim_suffix(".0")],cx,374,18,u.MUTED)
-		u.label("召援 %d灵"%c.cost,cx,400,18,u.ICE)
+		u.label(("生产 %d灵" if city.has("mana_floor") else "召援 %d灵")%c.cost,cx,400,18,u.ICE)
 		_badges(u,c.organs,cx,416,step-14,30 if c.organs.size()>7 else 50)
 
 

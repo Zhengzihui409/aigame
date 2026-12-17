@@ -1,6 +1,7 @@
 extends RefCounted
 ## 外部在步边界下令，step() 恰推进一拍。d 为内部可存档数据，表现层只读 ui_state()。
 const C = preload("res://army/data/config.gd")
+const Supply = preload("res://army/sim/army_supply.gd")
 const U = preload("res://army/data/units.gd")
 const O = preload("res://army/data/organs.gd")
 const Waves = preload("res://army/data/waves.gd")
@@ -63,6 +64,8 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 			"control_x": C.NEAR_END, "post_hp": C.POST_HP, "delay_ticks": 0, "count": 0})
 	paused = false
 	events = []
+	if wave.get("rules_version",0) >= C.SUPPLY_RULES:
+		Supply.begin(self)
 
 
 func snapshot() -> Dictionary:
@@ -93,6 +96,11 @@ func restore(data: Dictionary) -> bool:
 		if not state.get("furnace_mana_gained") is int or state.furnace_mana_gained < 0 \
 				or state.furnace_mana_gained > state.city.get("furnace_cap", 0):
 			return false
+	if state.wave.get("rules_version",0) >= C.SUPPLY_RULES:
+		if not Supply.valid(state):
+			return false
+	elif state.has("supply") or state.city.has("mana_floor"):
+		return false
 	if not Rogue.valid(state):
 		return false
 	d = state
@@ -153,6 +161,8 @@ func ui_state() -> Dictionary:
 		b.remaining_ticks = maxi(0, b.next_tick - d.tick)
 		var cycle: int = b.get("cycle_ticks", b.interval_ticks)
 		b.progress = clampf(1.0 - float(b.remaining_ticks) / cycle, 0.0, 1.0) if cycle > 0 else 0.0
+	if view.has("supply"):
+		Supply.decorate(view)
 	return view
 
 
@@ -314,7 +324,7 @@ func preview_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 	if card_id not in idle_cards():
 		return _reject("需要闲置兵种")
 	var interval := barrack_interval_ticks(slot, card_id)
-	if b.card_id == "":
+	if b.card_id == "" or d.has("supply"):
 		p.mode = "immediate"
 		p.eta_ticks = interval
 		p.eta_sec = interval * C.STEP
@@ -335,6 +345,7 @@ func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 	if p.mode == "immediate":
 		b.card_id = card_id
 		b.next_tick = p.due_tick
+		b.erase("cycle_ticks")
 		_city_action("barrack_assign", p.duplicate())
 	else:
 		b.pending_card_id = card_id
@@ -342,7 +353,82 @@ func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 	return p
 
 
+func configure_supply(slot: int, policy: String, priority: int) -> bool:
+	if not d.has("supply") or d.result or slot < 0 or slot >= d.city.barracks.size() \
+			or priority not in [0,1,2] or policy not in ["advance","stock","stop"]:
+		return false
+	var b: Dictionary = d.city.barracks[slot]
+	if d.supply.waiting[b.priority] == slot and (b.priority != priority or policy == "stop"):
+		d.supply.waiting[b.priority] = -1
+	b.policy = policy
+	b.priority = priority
+	_city_action("supply",{"slot":slot,"priority":priority,"policy":policy})
+	return true
+
+
+func set_floor_mana(value: int) -> bool:
+	if not d.has("supply") or d.result or value < 0 or value > d.city.mana_cap:
+		return false
+	d.city.mana_floor = value
+	_city_action("mana_floor",{"value":value})
+	return true
+
+
+func preview_dispatch(slot: int, card_id: String, count: int, lane: int, x := C.GATE_X, teleport := false) -> Dictionary:
+	if not d.has("supply") or d.result or lane not in [0,1] or slot < 0 or slot >= d.city.barracks.size():
+		return _reject("无效派遣")
+	var b: Dictionary = d.city.barracks[slot]
+	if count < 1 or b.stock.get(card_id,0) - Supply.locked(d,slot,card_id) < count:
+		return _reject("储兵不足")
+	var cost := count * C.TELEPORT_PER_UNIT if teleport else 0
+	if teleport and not _open():
+		return _reject("生产窗已关闭")
+	if teleport and not _controlled(lane,x):
+		return _reject("落点不在本路控制区")
+	if d.city.mana - d.reserved < cost:
+		return _reject("可用灵力不足")
+	var card := City.resolve_card(d.city,d.city.cards[card_id])
+	var p := _landing(slot,card,lane,x if teleport else C.GATE_X,cost)
+	p.merge({"ticket":d.supply.ticket,"slot":slot,"instance_id":b.instance_id,"count":count,"teleport":teleport})
+	if not teleport:
+		p.due_tick = d.tick+C.COURTYARD_TICKS
+		p.eta_sec += C.COURTYARD_TICKS*C.STEP
+	return p
+
+
+func issue_dispatch(ticket: int, slot: int, card_id: String, count: int, lane: int, x := C.GATE_X, teleport := false) -> Dictionary:
+	var p := preview_dispatch(slot,card_id,count,lane,x,teleport)
+	if not p.ok:
+		return p
+	if ticket != d.supply.ticket:
+		return _reject("订单已变更")
+	d.supply.ticket += 1
+	if teleport:
+		_reserve(p)
+	else:
+		Supply.take(d.city.barracks[slot],card_id,count)
+		Supply.march(d,slot,card_id,lane,count)
+		p.seq = _record("march",p.duplicate())
+	return p
+
+
+func cancel_dispatch(seq: int) -> bool:
+	if not d.has("supply"):
+		return false
+	for order in d.orders:
+		if order.seq == seq and order.status == "pending":
+			order.status = "cancelled"
+			order.reason = "撤销传送"
+			d.reserved -= order.cost
+			_record("cancel_dispatch",{"order":seq})
+			d.pending_events.append({"type":"summon_cancel","tick":d.tick,"seq":seq,"cost":order.cost,"reason":order.reason,"lane":order.lane,"x":order.x})
+			return true
+	return false
+
+
 func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
+	if d.has("supply"):
+		return _reject("请派遣储兵")
 	if not _open():
 		return _reject("生产窗已关闭")
 	var slot := Forge.slot_of(d.city, card_id)
@@ -355,6 +441,11 @@ func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
 		return _reject("超过灵力上限")
 	if card.cost > d.city.mana - d.reserved:
 		return _reject("可用灵力不足")
+	return _landing(slot,card,lane,x,card.cost)
+
+
+func _landing(slot: int, card: Dictionary, lane: int, x: float, cost: int) -> Dictionary:
+	var card_id: String = card.id
 	var channel := 0 if x <= C.NEAR_END else (C.MID_CHANNEL if x <= C.MID_END else C.FAR_CHANNEL)
 	var base_channel := channel
 	var lamp: bool = channel > 0 and lane != d.city.barracks[slot].lane \
@@ -363,20 +454,24 @@ func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
 		channel = ceili(channel * Relics.DEFS.lantern_path.channel)
 	var walk: float = maxf(0.0, d.lanes[lane].front_x - x) / card.speed
 	return {"ok": true, "reason": "", "lane": lane, "x": x, "card_id": card_id,
-		"cost": card.cost, "channel_ticks": channel, "due_tick": d.tick + channel,
+		"cost": cost, "channel_ticks": channel, "due_tick": d.tick + channel,
 		"eta_sec": channel * C.STEP + walk, "base_channel_ticks":base_channel, "lantern_path":lamp}
 
 
 func issue_summon(card_id: String, lane: int, x: float) -> Dictionary:
 	var p := preview_summon(card_id, lane, x)
 	if p.ok:
-		p.seq = _record("summon_start", p.duplicate())
-		p.status = "pending"
-		d.reserved += p.cost
-		if p.lantern_path:
-			d.roguelike.battle_used.lantern_path = p.seq
-		d.orders.append(p.duplicate())
+		_reserve(p)
 	return p
+
+
+func _reserve(p: Dictionary) -> void:
+	p.seq = _record("summon_start", p.duplicate())
+	p.status = "pending"
+	d.reserved += p.cost
+	if p.lantern_path:
+		d.roguelike.battle_used.lantern_path = p.seq
+	d.orders.append(p.duplicate())
 
 
 func _orders(closing := false) -> void:
@@ -400,7 +495,12 @@ func _orders(closing := false) -> void:
 			d.city.mana -= order.cost
 			d.report.mana_spent += order.cost
 			_emit("summon_land", order.duplicate())
-			_produce(order.card_id, order.lane, order.x, "active")
+			if d.has("supply"):
+				d.report.teleport_mana += order.cost
+				Supply.take(d.city.barracks[order.slot],order.card_id,order.count)
+				_depart_batch(order.card_id,order.lane,order.x,"active",order.count,order.instance_id)
+			else:
+				_produce(order.card_id, order.lane, order.x, "active")
 
 
 func _bridge_x(u: Dictionary) -> float:
@@ -464,6 +564,10 @@ func pending_count() -> int:
 
 
 func _produce(id: String, lane: int, x: float, source: String, camp_id := "") -> int:
+	return _depart_batch(id,lane,x,source,0,camp_id)
+
+
+func _depart_batch(id: String, lane: int, x: float, source: String, count: int, camp_id: String) -> int:
 	var card := City.resolve_card(d.city, d.city.cards[id])
 	var r: Dictionary = d.roguelike
 	if source == "auto" and r.pending.get("event_id") == "fog_lantern" and r.pending.due_wave == d.wave.wave_index:
@@ -473,7 +577,11 @@ func _produce(id: String, lane: int, x: float, source: String, camp_id := "") ->
 			var fog: Dictionary = Relics.EVENTS.fog_lantern
 			card.fog_speed = fog.light if lane == r.pending.lane else fog.dark
 			card.fog_until = d.tick + fog.ticks
-	_batch(card, lane, x, source, card.batch)
+	_batch(card, lane, x, source, count if count else card.batch)
+	if d.has("supply"):
+		var batch: Dictionary = d.batches.back()
+		batch.instance_id = camp_id
+		batch.cost = float(card.cost) * count / card.batch
 	return card.interval_ticks
 
 
@@ -516,7 +624,9 @@ func _spawn(card: Dictionary, lane: int, x: float, enemy: bool, batch_id: int, p
 
 
 func _dispatch() -> void:
-	if _open():
+	if d.has("supply"):
+		Supply.advance(self)
+	elif _open():
 		for slot in d.city.barracks.size():
 			var b: Dictionary = d.city.barracks[slot]
 			if b.card_id != "" and b.next_tick <= d.tick:
@@ -1022,6 +1132,10 @@ func _finish(result: String) -> void:
 	d.result = result
 	d.city.phase = "end"
 	_orders(true)
+	if d.has("supply"):
+		d.supply.marches.clear()
+		for b in d.city.barracks:
+			b.stock.clear()
 	for row in d.wave.plan:
 		if row.actual_tick < 0:
 			row.cancelled = true
@@ -1073,8 +1187,9 @@ func step() -> Array:
 			d.regen = 0
 		else:
 			d.regen += d.city.regen_pct
-			if d.regen >= C.MANA_PERIOD * 100:
-				d.regen -= C.MANA_PERIOD * 100
+			var period := C.SUPPLY_PERIOD if d.has("supply") else C.MANA_PERIOD
+			if d.regen >= period * 100:
+				d.regen -= period * 100
 				d.city.mana += 1
 	_orders()
 	_dispatch()

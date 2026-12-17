@@ -36,20 +36,20 @@ static func pick_random_seed(exclude_seed: int = -1) -> int:
 
 
 func _init(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal") -> void:
-	start(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty)
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.SUPPLY_RULES) -> void:
+	start(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty, rules)
 
 
 static func start_chapter(chapter_id: String, run_seed: int = C.DEFAULT_SEED, starter_id := "default",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal") -> RefCounted:
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.SUPPLY_RULES) -> RefCounted:
 	if not Chapters.playable(chapter_id) or not C.DIFFICULTIES.has(difficulty) or not Lords.DEFS.has(lord_id):
 		return null
-	return new(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty)
+	return new(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty, rules)
 
 
 func retry() -> bool:
 	return start(d.run_seed, d.starter_id, d.chapter_id, d.lord_id if d.lord_id != Lords.LEGACY else Lords.DEFAULT,
-		d.roguelike.enabled, d.get("difficulty","normal"))
+		d.roguelike.enabled, d.get("difficulty","normal"), d.rules_version)
 
 
 static func _empty_log() -> Dictionary:
@@ -72,7 +72,9 @@ static func _classic_position(wave_index: int) -> Dictionary:
 
 
 func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal") -> bool:
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.SUPPLY_RULES) -> bool:
+	if rules not in [8,9,10,C.SUPPLY_RULES] or (rules < 10 and difficulty != "normal"):
+		return false
 	if not C.DIFFICULTIES.has(difficulty) or (chapter_id == "" and difficulty != "normal"):
 		return false
 	if chapter_id != "" and not Chapters.playable(chapter_id):
@@ -86,13 +88,16 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 	var run_id := "r_" + Crypto.new().generate_random_bytes(16).hex_encode()
 	d = {"schema_version":VERSION, "phase":PREP, "run_seed":run_seed, "wave_index":1,
 		"run_id":run_id, "starter_id":starter_id, "meta_log":_empty_log(),
-		"rules_version":9 if chapter_id == "" else 10, "lord_id":lord_id,
+		"rules_version":mini(rules,9) if chapter_id == "" else rules, "lord_id":lord_id,
 		"city":City.initial_state(starter_id, lord_id, chapter_id != "", difficulty), "reward":{},
 		"history":[], "report":{}}
 	if chapter_id == "":
 		d.merge(_classic_position(1))
 	else:
-		d.difficulty = difficulty
+		if rules >= 10:
+			d.difficulty = difficulty
+		if rules >= C.SUPPLY_RULES:
+			City.prepare_supply(d.city)
 		var chapter_map := Chapters.generate_map(chapter_id, run_seed, d.rules_version)
 		d.merge({"mode":CHAPTER, "chapter_id":chapter_id, "chapter_map":chapter_map,
 			"current_node":chapter_map.start_node, "visited_nodes":[chapter_map.start_node],
@@ -749,7 +754,11 @@ func restore(data: Dictionary) -> bool:
 	next.get_or_add("rules_version", 8)
 	next.get_or_add("lord_id", next.city.lord_id)
 	next.get_or_add("roguelike", Rogue.initial(false))
-	if next.rules_version not in [8,9,10] or not next.rules_version is int:
+	if next.rules_version not in [8,9,10,C.SUPPLY_RULES] or not next.rules_version is int:
+		return false
+	if (next.rules_version >= C.SUPPLY_RULES) != next.city.has("mana_floor"):
+		return false
+	if next.city.has("mana_floor") and not City.valid_supply(next.city):
 		return false
 	if next.rules_version >= 10:
 		if next.get("mode") != CHAPTER or not C.DIFFICULTIES.has(next.get("difficulty")) \
