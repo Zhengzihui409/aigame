@@ -23,9 +23,12 @@ const INK := Color("091528")
 const LANE_HALF := 55.0
 const RANK_OFFSETS := [0,34,55,77]
 const MELEE_SLOTS := [Vector2(46,22),Vector2(46,-22),Vector2(70,13),Vector2(70,-13)]
-const EXIT_X := 48.0
 const LANDMARKS := {"wolf_valley":"wolf","silk_forest":"silk","iron_fortress":"iron",
 	"bone_tomb":"tomb","blood_moon":"king"}
+var gate_road_min := 96.0
+var _exiting := {}
+var _visual_variants := {}
+var _march_fraction := 0.0
 var _smooth_feet := {}
 var _dirty := true
 var _cached_tick := -1
@@ -82,8 +85,7 @@ static func projection(width: float) -> Transform2D:
 
 
 func _city_projection() -> Transform2D:
-	var sx := _width/(C.GATE_X-Landscape.CITY_LEFT)
-	return Transform2D(Vector2(sx,0),_projection.y,Vector2(-C.GATE_X*sx,_projection.origin.y))
+	return Landscape.city_projection(_width,_projection)
 
 
 func _map(p: Vector2) -> Vector2:
@@ -116,6 +118,9 @@ func set_viewport_size(size: Vector2) -> void:
 	_zoom = size.y/720.0
 	_width = size.x/_zoom
 	_projection = projection(_width)
+	gate_road_min = 96.0*(_width/1280.0)
+	_exiting.clear()
+	_march_fraction = 0.0
 	_ground.queue_redraw()
 	_street.queue_redraw()
 	_position_layers()
@@ -191,6 +196,13 @@ func view_zoom() -> float:
 func reset_view_zoom() -> void:
 	_cam_y = 0
 	set_view_zoom(1.0)
+
+
+func set_visual_variants(map: Dictionary) -> void:
+	_visual_variants = map.duplicate(true)
+	if _actors.has_method("set_visual_variants"):
+		_actors.call("set_visual_variants",_visual_variants)
+	_field.queue_redraw()
 
 
 func set_hp_bar_mode(mode: String) -> void:
@@ -394,10 +406,13 @@ func bind(battle) -> void:
 	_dirty = true
 	_by_id.clear()
 	_smooth_feet.clear()
+	_exiting.clear()
+	_march_fraction = 0.0
 	_fx = Effects.new()
 	_state = {}
 	_preview = false
 	_actors.reset()
+	set_visual_variants(_visual_variants)
 	_citadel = Citadel.new()
 	_repaired = false
 	_pressure = 0.0
@@ -424,14 +439,19 @@ func _snapshot_changed(d: Dictionary) -> bool:
 
 func _refresh(delta := 0.0) -> void:
 	if _battle != null:
+		# consume_events can refresh several ticks before the corresponding
+		# visual delta arrives. Keep the remainder for smooth street movement.
 		if _snapshot_changed(_battle.d):
+			var previous := _state
 			_state = _battle.ui_state()
-			_formation_targets()
+			_formation_targets(previous)
+			_march_fraction -= (_state.tick-previous.get("tick",_state.tick))*C.STEP
 			_cached_tick = _state.tick
 			_cached_unit_count = _state.units.size()
 			_cached_result = _state.result
 			_dirty = false
 		if delta > 0:
+			_march_fraction = clampf(_march_fraction+delta,0,C.STEP)
 			_glide(delta)
 		_fx.remember(_state.units)
 		var hover = _overlay.get("hover_world")
@@ -449,7 +469,7 @@ func _refresh(delta := 0.0) -> void:
 
 # Feet are in unzoomed plate pixels. The simulation's nearest opponent can
 # be across the entire map, even under RETREAT. Only close ranks make contact.
-func _formation_targets() -> void:
+func _formation_targets(previous: Dictionary) -> void:
 	var units: Array = _state.units
 	_by_id.clear()
 	for u in units:
@@ -457,11 +477,13 @@ func _formation_targets() -> void:
 	for id in _smooth_feet.keys():
 		if not _by_id.has(id):
 			_smooth_feet.erase(id)
+			_exiting.erase(id)
 	for u in units:
 		var target: Dictionary = _by_id.get(u.target,{})
-		u.visual_engaged = u.to_lane < 0 and u.queue == 0 and u.reach <= 45 and not target.is_empty() \
-			and Vector2(target.x-u.x,target.y-u.y).length() <= u.reach+1
+		u.target_in_reach = not target.is_empty() and Vector2(target.x-u.x,target.y-u.y).length() <= u.reach+1
+		u.visual_engaged = u.to_lane < 0 and u.queue == 0 and u.reach <= 45 and u.target_in_reach
 		u.backline = not u.is_boss and u.kind in ["archer","spider","enemy_spider","necromancer","enemy_mage"]
+	_handoff(previous)
 	units.sort_custom(func(a,b):
 		if a.is_boss != b.is_boss:
 			return a.is_boss
@@ -489,6 +511,8 @@ func _formation_targets() -> void:
 			p = _bridge_feet(u,p,team)
 		elif not u.is_boss:
 			p = _rank_feet(u,p,_by_id.get(u.target,{}),team,bosses)
+		else:
+			p.x = clampf(p.x,_road_start(u.lane),_east_road_max(u.lane))
 		if not u.enemy and not _fx.warnings.is_empty():
 			p = _respect_warnings(u,p)
 		# Resolve the entire file even on a zero-time event refresh. Neither
@@ -496,7 +520,12 @@ func _formation_targets() -> void:
 		u.target_feet = p
 		u.feet = _smooth_feet.get(u.uid,last.get("feet",p))
 		if not u.enemy and not _fx.warnings.is_empty():
-			u.feet = _respect_warnings(u,u.feet)
+			var aligned := _respect_warnings(u,u.feet)
+			if aligned != u.feet:
+				# A true slam can pull a newly spawned unit onto the road.
+				# Never send it back to an earlier waypoint on the next step.
+				_exiting.erase(u.uid)
+			u.feet = aligned
 			if _smooth_feet.has(u.uid):
 				_smooth_feet[u.uid] = u.feet
 		u.display_pos = _unmap(u.feet)
@@ -512,12 +541,97 @@ func _formation_targets() -> void:
 		u.bar_offset = u.bar-u.feet
 
 
+# Only newly appended auto batches can inherit a march. Look up the old
+# slot because the simulation may already have switched to its pending card.
+# A cold bind (including restore) has no prior schedule to replay.
+func _handoff(previous: Dictionary) -> void:
+	if previous.is_empty():
+		return
+	var batches: Array = _state.batches
+	for index in range(previous.batches.size(),batches.size()):
+		var batch: Dictionary = batches[index]
+		if batch.source != "auto" or batch.x != C.GATE_X:
+			continue
+		for slot in previous.city.barracks:
+			if slot.card_id != batch.card_id or slot.lane != batch.lane or slot.next_tick != batch.tick:
+				continue
+			var members: Array = _state.units.filter(func(u):
+				return u.batch_id == batch.id and u.parent_uid < 0 and not u.enemy and u.id == batch.card_id)
+			members.sort_custom(func(a,b): return a.uid < b.uid)
+			var spot := Citadel.anchor(slot.instance_id,previous.city)
+			var info := Citadel.route(slot,spot,_city_projection())
+			for i in members.size():
+				_start_exit(members[i],batch,info,i,maxf(0,_march_fraction) if slot.remaining_ticks == 0 else 0.)
+			break
+	# A gate assault can begin after dispatch, while the tail is still inside.
+	for uid in _exiting:
+		var u: Dictionary = _by_id[uid]
+		var exit: Dictionary = _exiting[uid]
+		if not exit.urgent and _gate_alarm(u):
+			exit.urgent = true
+			exit.step_idx = exit.path.size()-1
+
+
+func _gate_alarm(u: Dictionary) -> bool:
+	return u.visual_engaged or _state.units.any(func(other):
+		return other.enemy and other.lane == u.lane and other.x < C.GATE_X+70)
+
+
+func _start_exit(u: Dictionary, batch: Dictionary, info: Dictionary, index: int, fraction: float) -> void:
+	var path: PackedVector2Array = info.path.duplicate()
+	var arch_y: float = path[-1].y
+	# Seed from the last displayed sub-tick before advancing this frame.
+	var entry := Citadel.member(info,index,-fraction)
+	if batch.tick == 0:
+		entry.feet = Vector2(-12-index*34,arch_y)
+		entry.distance = 0.0
+		entry.step_idx = path.size()
+	var urgent := _gate_alarm(u)
+	if urgent:
+		if batch.tick == 0:
+			entry.feet = Vector2(-6,arch_y+index*12)
+		entry.step_idx = path.size()+2
+	var s := _width/1280.0
+	var lane_y := _map(Vector2(C.GATE_X,C.LANE_Y[batch.lane])).y
+	path.append(Vector2(0,arch_y))
+	path.append(Vector2(52*s,arch_y))
+	path.append(Vector2(_road_start(batch.lane),lane_y))
+	_smooth_feet[u.uid] = entry.feet
+	_exiting[u.uid] = {"path":path,"step_idx":entry.step_idx,"lane_y":lane_y,
+		"urgent":urgent,"pace":maxf(info.pace,u.speed*_width*0.24/(C.NEAR_END-C.GATE_X))}
+	if _actors.has_method("seed_motion"):
+		_actors.call("seed_motion",u.uid,entry.feet,entry.distance,entry.dir,_fx.clock,1.0)
+	else:
+		_actors.motion[u.uid] = {"last":entry.feet,"distance":entry.distance,"dir":entry.dir,
+			"last_step":_fx.clock,"weight":1.0}
+
+
+func _exit_step(u: Dictionary, prior: Vector2, delta: float) -> Vector2:
+	var exit: Dictionary = _exiting[u.uid]
+	var path: PackedVector2Array = exit.path
+	var remaining: float = (1650*_width/1280.0 if exit.urgent else exit.pace)*delta
+	while exit.step_idx < path.size():
+		var goal: Vector2 = path[exit.step_idx]
+		if exit.urgent and u.visual_engaged:
+			goal = u.target_feet
+		var span := prior.distance_to(goal)
+		if span > remaining:
+			return prior.move_toward(goal,remaining)
+		remaining -= span
+		prior = goal
+		exit.step_idx += 1
+	_exiting.erase(u.uid)
+	return prior
+
+
 func _glide(delta: float) -> void:
 	for u in _state.units:
 		var prior: Vector2 = u.feet
 		var p: Vector2 = u.target_feet
 		var distance := prior.distance_to(p)
-		if distance <= 180:
+		if _exiting.has(u.uid):
+			p = _exit_step(u,prior,delta)
+		else:
 			var pace := maxf(32,u.speed*_projection.x.x)
 			var catch_up := clampf((distance-pace*C.STEP)*8,0,280)
 			p = prior.move_toward(p,(pace+catch_up)*delta)
@@ -536,6 +650,9 @@ func _glide(delta: float) -> void:
 
 func _face_targets() -> void:
 	for u in _state.units:
+		if _exiting.has(u.uid):
+			u.facing_hint = 1.0
+			continue
 		var target: Dictionary = _by_id.get(u.target,{})
 		if target.is_empty():
 			continue
@@ -565,39 +682,76 @@ func _bridge_feet(u: Dictionary, p: Vector2, team: Array) -> Vector2:
 			p.y -= direction*(32-gap)
 	var start := _map(Vector2(u.x,C.LANE_Y[u.lane]))
 	p.y = start.y+direction*maxf(-38,(p.y-start.y)*direction)
+	p.x = clampf(p.x,_road_start(u.lane),_east_road_max(u.lane))
+	if approach > 64:
+		var spread := (24.0 if p.x < _width*0.5 else 26.0)*_width/1280.0
+		p.y = clampf(p.y,start.y-spread,start.y+spread)
 	return p
 
 
 func _respect_warnings(u: Dictionary, p: Vector2) -> Vector2:
-	# Test AND constrain in world space after smoothing. Width, the gate
-	# remap and the camera make a screen-space circle incorrect here.
+	# Preserve real circle membership in world space. Project a displaced file
+	# back along the road first: radial correction alone can push a foot off
+	# the shoulder, or even back through the gate.
+	var world := _unmap(p)
+	var actual := Vector2(u.x,u.y)
 	for id in _fx.warnings:
 		var warning: Dictionary = _fx.warnings[id]
 		var origin := Vector2(warning.x,warning.y)
-		var rel := _unmap(p)-origin
-		var actual := Vector2(u.x,u.y)-origin
 		var radius: float = warning.radius
-		if actual.length() <= radius:
-			if rel.length() > radius-1:
-				p = _map(origin+rel.limit_length(radius-1))
-		elif rel.length() <= radius:
-			p = _map(origin+(actual if rel.is_zero_approx() else rel).normalized()*(radius+1))
-	# Overlapping telegraphs can have conflicting visual offsets. The real
-	# foot is always a valid fallback for their intersection.
+		var inside := actual.distance_to(origin) <= radius
+		if inside == (world.distance_to(origin) <= radius):
+			continue
+		var west := _unmap(Vector2(gate_road_min,0)).x
+		var east := _unmap(Vector2(_east_road_max(u.lane),0)).x
+		if inside and absf(world.y-origin.y) >= radius:
+			world.y = actual.y
+		var half := sqrt(maxf(0,radius*radius-pow(world.y-origin.y,2)))
+		if inside:
+			world.x = clampf(world.x,origin.x-half,origin.x+half)
+			world.x = move_toward(world.x,origin.x,0.5)
+		else:
+			var left := origin.x-half-0.5
+			var right := origin.x+half+0.5
+			world.x = left if right > east or (left >= west and world.x < origin.x) else right
+		world.x = clampf(world.x,west,east)
+		p = _map(world)
+	# Overlapping warnings may demand incompatible visual offsets.
 	if _fx.warnings.size() > 1:
 		for warning in _fx.warnings.values():
 			var origin := Vector2(warning.x,warning.y)
-			var inside: bool = Vector2(u.x,u.y).distance_to(origin) <= warning.radius
-			if inside != (_unmap(p).distance_to(origin) <= warning.radius):
-				return _map(Vector2(u.x,u.y))
+			if (actual.distance_to(origin) <= warning.radius) != (world.distance_to(origin) <= warning.radius):
+				return _map(actual)
 	return p
+
+
+# The upper road skirts the outer tower. The lower road meets the apron
+# earlier, but both waiting files must clear the west HUD button.
+func _road_start(lane: int) -> float:
+	return gate_road_min+(96.0 if lane == 0 else 22.0)*(_width/1280.0)
+
+
+func _east_road_max(lane: int) -> float:
+	var s := _width/1280.0
+	if _state.camp_hp <= 0:
+		return _width-68*s
+	return _map(Vector2(C.CAMP_X,C.LANE_Y[lane])).x-(56.0 if lane == 0 else 44.0)*s
 
 
 func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, bosses: Array) -> Vector2:
 	var home := 1 if u.enemy else -1
 	var center := _map(Vector2(u.x,C.LANE_Y[u.lane]))
 	var side := -1 if p.y < center.y or (p.y == center.y and u.uid%2 == 0) else 1
-	var gate: bool = not u.enemy and p.x < EXIT_X+75 and not u.visual_engaged
+	var s := _width/1280.0
+	var west := _road_start(u.lane)
+	var east := _east_road_max(u.lane)
+	var post := _map(Vector2(C.BARRACKS_X,C.LANE_Y[u.lane])).x
+	if not u.enemy and _state.lanes[u.lane].post_hp > 0 and u.x <= C.BARRACKS_X and _state.camp_hp > 0:
+		east = minf(east,post-42*s)
+	var gate: bool = p.x <= west+38*s
+	var siege: bool = p.x >= east-76*s or (not u.enemy and p.x >= east-u.reach*s)
+	var retreat: bool = not u.enemy and _state.lanes[u.lane].command == Battle.RETREAT
+	var file_line: bool = (gate or siege) and not u.visual_engaged
 	var contact := Vector2.ZERO
 	if u.visual_engaged:
 		contact = _map(Vector2(target.x,target.y))
@@ -609,7 +763,12 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 			# Assign the first of a reciprocal pair about their true midpoint.
 			contact = (p+contact)*0.5-MELEE_SLOTS[0]*Vector2(home,side)*0.5
 		p = contact+MELEE_SLOTS[0]*Vector2(home,side)
-	elif u.backline and not gate:
+	elif file_line:
+		# Units at the same siege distance must share a common file origin.
+		# Projecting individual simulation file offsets here skews the pitch.
+		if siege and p.x >= east-12*s:
+			p.x = east
+	elif u.backline:
 		p.y = center.y+side*31
 		for other in team:
 			if other.lane != u.lane or other.to_lane >= 0 or other.backline:
@@ -624,37 +783,51 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 	else:
 		var dy: float = u.y-C.LANE_Y[u.lane]
 		p += Vector2(-dy*0.62,dy*1.55)
-	p.x = clampf(p.x,EXIT_X,_width-49)
+	if gate and u.enemy and u.visual_engaged:
+		# Leave room for the defending melee rank between attacker and gate.
+		p.x = maxf(p.x,west+46)
+	p.x = clampf(p.x,west,east)
 	# Both factions yield the shoulder line to a boss, including guards
 	# summoned on its own exact simulation point.
 	for boss in bosses:
 		var shoulder: Vector2 = boss.target_feet
 		if absf(shoulder.y-p.y) < 64 and absf(shoulder.x-p.x) < 45:
 			home = (1 if u.enemy else -1) if absf(shoulder.x-p.x) < 12 else int(signf(p.x-shoulder.x))
-			if shoulder.x-55 < EXIT_X:
+			if shoulder.x-55 < west:
 				home = 1
-			elif shoulder.x+55 > _width-49:
+			elif shoulder.x+55 > east:
 				home = -1
 			p.x = shoulder.x+home*55
 			if not u.visual_engaged:
 				p.y = center.y+side*24
 	var best := p
 	var score := INF
-	for rank in (MELEE_SLOTS.size() if u.visual_engaged else (9 if gate else 12)):
+	var slots := MELEE_SLOTS.size() if u.visual_engaged else 12
+	if file_line:
+		slots = maxi(12,team.size()+4)
+	for rank in slots:
 		var trial := p
 		var file := floori(rank/3.0)
 		if u.visual_engaged:
 			trial += (MELEE_SLOTS[rank]-MELEE_SLOTS[0])*Vector2(home,side)
-		elif gate:
-			trial.x = lerpf(EXIT_X,p.x,0.45)+file*47+(15 if rank%3 == 2 else 0)
-			trial.y = center.y+side*[37,-37,0][rank%3]
+		elif file_line:
+			# Keep two clear rows and extend the formation down the road,
+			# even when three barracks send more than twelve waiting troops.
+			file = floori(rank/2.0)
+			trial.x += (1 if gate else -1)*(file*44+9*(rank%2))*s
+			trial.y = center.y+(20 if rank%2 == 0 else -20)*s
 		elif rank > 0:
 			trial.x += home*RANK_OFFSETS[file]
 			trial.y = center.y+side*[34,-34,0][rank%3]
-		trial.x = clampf(trial.x,EXIT_X,_width-49)
+		trial.x = clampf(trial.x,west,east)
+		if gate or siege or retreat:
+			var spread := (24.0 if gate or retreat else 26.0)*s
+			trial.y = clampf(trial.y,center.y-spread,center.y+spread)
 		if not u.enemy and not _fx.warnings.is_empty():
 			trial = _respect_warnings(u,trial)
 		var cost := trial.distance_to(p)*0.16
+		if file_line and cost >= score and _fx.warnings.is_empty():
+			break
 		for other in team:
 			var diff: Vector2 = (other.target_feet-trial).abs()
 			if diff.y > 90 or diff.x > 70:
@@ -662,7 +835,7 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 			var heavy: bool = other.is_boss or other.kind in ["brute","enemy_brute"] or u.kind in ["brute","enemy_brute"]
 			var gap := 68.0 if heavy else 54.0
 			cost += maxf(0,gap-diff.x-diff.y*0.65)
-			cost += maxf(0,30-diff.length())*3
+			cost += maxf(0,30-diff.length())*(10 if file_line else 3)
 		if cost < score:
 			score = cost
 			best = trial
@@ -738,10 +911,10 @@ func _paint() -> void:
 	if _state.is_empty():
 		return
 	if visible_area.position.x < -60:
-		var queue := _citadel.paint(c,_city_projection(),_state,_overlay,time,visible_area)
-		Citadel.march(c,queue,time,visible_area)
-	if visible_area.position.x < _width*0.22 and visible_area.end.x > -_width*0.21:
-		_castle()
+		_citadel.paint(c,_city_projection(),_state,_overlay,time,visible_area,_visual_variants)
+	var gate_visible := visible_area.position.x < _width*0.22 and visible_area.end.x > -_width*0.21
+	if gate_visible:
+		_castle_back()
 	if visible_area.end.x >= _width*0.77:
 		_camp()
 	for lane in 2:
@@ -750,6 +923,8 @@ func _paint() -> void:
 		if not _preview:
 			_lane_marks(lane)
 	if _preview:
+		if gate_visible:
+			_castle_arch_front()
 		Landscape.motes(c,visible_area,time)
 		return
 	_orders()
@@ -767,7 +942,15 @@ func _paint() -> void:
 	if _cam_x != 0 or _view > 1:
 		units = units.filter(func(u): return visible_area.grow(90 if not u.is_boss else 190).has_point(u.feet))
 	var rims := _fx.ground(c,_map,units,_state.tick)
-	_actors.render_army(c,units,_state.tick,_fx)
+	var actors := units
+	if visible_area.position.x < 130:
+		var queue := Citadel.rally(_state,_city_projection(),maxf(0,_march_fraction))
+		if not queue.is_empty():
+			actors = units+Citadel.march(queue,_fx,_state.tick,visible_area,_visual_variants)
+			actors.sort_custom(func(a,b): return a.feet.y < b.feet.y)
+	_actors.render_army(c,actors,_state.tick,_fx)
+	if gate_visible:
+		_castle_arch_front()
 	# Persistent frost is independent of transient hit FX, webs and poison.
 	for u in units:
 		if u.frost_until > _state.tick:
@@ -825,7 +1008,7 @@ func _gate_rect(kind: String) -> Rect2:
 	return _footprint(kind,foot,380)
 
 
-func _castle() -> void:
+func _castle_back() -> void:
 	var s := _width/1280.0
 	var health := clampf(float(_state.city.gate_hp)/_state.get("gate_max_hp",C.GATE_HP),0,1)
 	var kind := _gate_kind(health)
@@ -836,6 +1019,38 @@ func _castle() -> void:
 		var lamp := r.position+r.size*Vector2(0.61,0.61)
 		_glow(_field,lamp,Vector2(104,118)*s,Color("ffb156",0.58+0.08*sin(_fx.clock*7)))
 		_glow(_field,lamp,Vector2(28,34)*s,Color("ffe2a2bd"))
+
+
+# The upper file turns behind the eastern tower. Carry the foreground all
+# the way to its outer silhouette so feet cannot reappear on the masonry.
+# Follow the stone base above the lower road and keep the arch open.
+const ARCH_FRONT := {
+	"gatehouse_intact":[Vector2(234,174),Vector2(491,174),Vector2(491,343),
+		Vector2(451,349),Vector2(425,364),Vector2(361,378),
+		Vector2(334,377),Vector2(321,371),Vector2(321,287),Vector2(317,265),
+		Vector2(307,246),Vector2(290,231),Vector2(274,241),Vector2(259,260),
+		Vector2(251,286),Vector2(236,292)],
+	"gatehouse_breached":[Vector2(767,685),Vector2(1003,685),Vector2(1003,845),
+		Vector2(949,858),Vector2(887,876),
+		Vector2(861,884),Vector2(851,864),Vector2(851,790),Vector2(845,770),
+		Vector2(832,751),Vector2(818,742),Vector2(799,757),Vector2(786,779),
+		Vector2(781,801),Vector2(767,801)]}
+
+
+func _castle_arch_front() -> void:
+	var s := _width/1280.0
+	var health := clampf(float(_state.city.gate_hp)/_state.get("gate_max_hp",C.GATE_HP),0,1)
+	var kind := _gate_kind(health)
+	var r := _gate_rect(kind)
+	var tex := ArmyTheme.atlas("structures_wc")
+	var src: Rect2 = ArmyTheme.CELLS.structures_wc[kind][0]
+	var points := PackedVector2Array()
+	var uv := PackedVector2Array()
+	for point: Vector2 in ARCH_FRONT[kind]:
+		var t := (point-src.position)/src.size
+		points.append(r.position+r.size*t)
+		uv.append(point/tex.get_size())
+	_field.draw_polygon(points,[Color("d5d8e4")],uv,tex)
 	# Both cuts share the same threshold and only the battlements collapse.
 	var sill := r.end-Vector2(157,83)*s
 	_damage(sill,health,1.4*s)

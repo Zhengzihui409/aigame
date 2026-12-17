@@ -6,6 +6,7 @@ Run Godot --headless --path game --import afterwards.
 """
 import argparse
 from collections import defaultdict
+from io import BytesIO
 from pathlib import Path
 import re
 import sys
@@ -30,6 +31,8 @@ GRIDS = {
     "relics_wc": "empty_coffin_drum stitch_needle soul_bell lantern_path blank_deed vigil_candle shield map hourglass",
     "wings_wc": "bat_wing web_silk",
     "graft_parts_wc": "thorn_shell giant_heart venom_sac iron_plate keen_eye soul_siphon",
+    "fusion_parts_wc": ("bone_marrow wolf_fang leech_fang frost_touch volatile_core web_silk_body "
+                        "cuirass_heart rib_heart plate_beast rib_venom combo_silk_heart combo_shell_silk"),
     "landmarks_wc": "king wolf silk iron tomb",
 }
 
@@ -81,6 +84,8 @@ def dilate(mask, size=3):
 # Explicit passages through strings, chain loops and gaps between limbs. The
 # two archer paintings have different proportions. Coordinates are in-cell.
 PASSAGES = {
+    "fusion_wolf_fang": [(144, 150), (179, 254), (158, 199)],
+    "fusion_web_silk_body": [(318, 328), (329, 295)],
     "graft_venom_sac": [(123, 89), (99, 133)],
     "graft_soul_siphon": [(267,137)],
     "landmark_silk": [(167,119), (379,154), (106,353), (76,332), (126,313), (390,309)],
@@ -218,16 +223,28 @@ def matte(cell, name, png=False):
             margin.polygon([70,342, 96,348, 99,357, 80,369], 1)
             margin.polygon([117,151, 155,152, 155,162, 127,162], 1)
             tolerance = np.where(np.asarray(shadows), 18, tolerance)
-        if name.startswith(("graft_", "landmark_")) or name in GRIDS["structures_wc"].split() or (not png and name in GRIDS["units_foe"].split()+["red_archer"]):
+        if name.startswith(("graft_", "landmark_", "fusion_")) or name in GRIDS["structures_wc"].split() or (not png and name in GRIDS["units_foe"].split()+["red_archer"]):
             # Suppress JPEG chroma ringing along the ink, keeping the deep
             # shadows of the arch, windows and rubble behind the contour.
             lo, hi, tolerance = 12, 24, 15
+        if name == "fusion_plate_beast":
+            # Preserve the underside of the last rolled steel plate.
+            lo, hi, tolerance = 8, 16, 9
         flood = connected((distance <= tolerance) | gate | light)
+        if name in ("fusion_rib_heart", "fusion_rib_venom", "fusion_combo_silk_heart"):
+            # Each crossing thread splits the paper between ribs again. Seed
+            # enclosed runs only on these three open cages, never on steel.
+            flood |= connected(distance <= 11, 9)
         outside = dilate(flood & (distance <= tolerance))
         ramp = np.clip((distance-lo)/(hi-lo), 0, 1)
         if name == "archer":
             ramp = np.where(tolerance > hi, np.clip((distance-15)/10, 0, 1), ramp)
         alpha = np.where(outside, ramp*ramp*(3-2*ramp), 1)
+        if name == "fusion_web_silk_body":
+            # Beyond the nozzle the thin silver filaments are the only ink.
+            y, x = np.indices(alpha.shape)
+            threads = (x >= 299) & (y >= 271) & (x+y > 596)
+            alpha[threads] = np.clip((delta.max(2)[threads]-6)/145, 0, 1)
         if name == "red_archer":
             # The dark rim of the lower bowstring runs through the key
             # color every few pixels. Follow the continuous pale strand.
@@ -275,7 +292,7 @@ def bleed(img, depth=6):
     return Image.fromarray(pixels)
 
 
-def finish_ink(img, refinement=False):
+def finish_ink(img, refinement=False, fusion=False):
     """Recover clipped JPEG edge pigments before the six-pixel extrusion."""
     pixels = np.array(img)
     rgb, alpha = pixels[:, :, :3], pixels[:, :, 3]
@@ -286,6 +303,9 @@ def finish_ink(img, refinement=False):
     paper = np.max(np.abs(rim.astype('int16')-[11, 23, 35]), axis=1) < 6
     if refinement:
         for key in ([11, 23, 35], [16, 29, 42], [15, 28, 41]):
+            paper |= np.max(np.abs(rim.astype('int16')-key), axis=1) <= 6
+    if fusion:
+        for key in ([14, 29, 43], [13, 25, 37], [14, 26, 38]):
             paper |= np.max(np.abs(rim.astype('int16')-key), axis=1) <= 6
     rim[paper] = [20, 19, 24]
     rgb[edge] = rim
@@ -557,6 +577,15 @@ def wide_departure(im):
     return Image.fromarray(rgb.round().astype("uint8"))
 
 
+def save_plate(img, path, **opts):
+    # Keep identical resources untouched so a new sheet does not invalidate
+    # the entire Android import cache.
+    data = BytesIO()
+    img.save(data, format=path.suffix[1:].upper(), **opts)
+    if not path.exists() or path.read_bytes() != data.getvalue():
+        path.write_bytes(data.getvalue())
+
+
 def scene_plates(root, bridge, studio, gen):
     hub = root / "home-design-v11"
     expedition = root / "expedition-design-v11"
@@ -588,9 +617,9 @@ def scene_plates(root, bridge, studio, gen):
             im = ImageOps.fit(Image.open(src).convert("RGB"), size, LANCZOS)
         if key.startswith("migrate_"):
             empty_terrace(im, departure, key.split("_")[1], key.endswith("_wide"))
-        im.save(OUT/(key+".webp"), quality=89, method=6)
-    departure.save(OUT/"victory_departure.webp", quality=89, method=6)
-    wide_departure(departure).save(OUT/"victory_departure_wide.webp", quality=89, method=6)
+        save_plate(im, OUT/(key+".webp"), quality=89, method=6)
+    save_plate(departure, OUT/"victory_departure.webp", quality=89, method=6)
+    save_plate(wide_departure(departure), OUT/"victory_departure_wide.webp", quality=89, method=6)
     return list(plates)+["victory_departure", "victory_departure_wide"]
 
 
@@ -664,6 +693,7 @@ def grid_plates(root, bridge, studio, gen):
         dest.paste(piece, (i*512+(512-piece.width)//2, (1024-piece.height)//2))
     save_grid(dest, "wings_wc", 512, ["bat_wing", "web_silk"])
     refinement_grids(root/"v11-refinement-raw")
+    fusion_grid(root/"v11-refinement-raw")
     return plates
 
 
@@ -684,6 +714,20 @@ def refinement_grids(raw):
         save_grid(atlas, key, 512, names)
 
 
+def fusion_grid(raw):
+    sources = [Image.open(raw/f"fusion_{study}_3x2_v1.jpg").convert("RGB")
+               for study in ("companion_grafts", "host_specials")]
+    names = GRIDS["fusion_parts_wc"].split()
+    atlas = Image.new("RGBA", (2048, 1536))
+    for i, name in enumerate(names):
+        src = sources[i//6]
+        assert src.size == (1248, 832)
+        x, y = i % 3 * 416, i % 6 // 3 * 416
+        art = fit_rgba(matte(src.crop((x, y, x+416, y+416)), "fusion_"+name), (472, 472))
+        atlas.paste(art, (i%4*512+(512-art.width)//2, i//4*512+(512-art.height)//2))
+    save_grid(atlas, "fusion_parts_wc", 512, names)
+
+
 def save_grid(dest, key, cell, names):
     cols = dest.width // cell
     tile_h = dest.height if key == 'wings_wc' else cell
@@ -702,7 +746,7 @@ def save_grid(dest, key, cell, names):
             for who, start, end in (("ghost", 0, split), ("cart_skeleton", split, cell)):
                 l, t, r, b = tight(tile.crop((start, 0, end, cell)))
                 rows.append((who, x+start+l, y+t, r-l, b-t))
-    if key in ("structures_wc", "units_foe", "graft_parts_wc", "landmarks_wc"):
+    if key in ("structures_wc", "units_foe", "graft_parts_wc", "landmarks_wc", "fusion_parts_wc"):
         # Unmixing and Lanczos can clip translucent ink to black. Recover its
         # pigment from nearby opaque paint *before* the six-texel RGB bleed.
         pixels = np.array(dest)
@@ -711,10 +755,10 @@ def save_grid(dest, key, cell, names):
         pigment = np.asarray(dest.convert("RGBa").filter(ImageFilter.BoxBlur(1)).convert("RGBA"))
         rgb[clipped] = np.maximum(pigment[:, :, :3][clipped], [8, 9, 12])
         dest = Image.fromarray(pixels)
-    if key in ("units_foe", "graft_parts_wc", "landmarks_wc"):
-        dest = finish_ink(dest, refinement=key != "units_foe")
+    if key in ("units_foe", "graft_parts_wc", "landmarks_wc", "fusion_parts_wc"):
+        dest = finish_ink(dest, refinement=key != "units_foe", fusion=key == "fusion_parts_wc")
     dest = bleed(dest)
-    dest.save(OUT/(key+".png"), compress_level=7)
+    save_plate(dest, OUT/(key+".png"), compress_level=7)
     # Godot pixel coordinates, anchor relative to the tight region's top left.
     # Use sole center, not weapon / cape center, for asymmetric standing poses.
     centers = {
@@ -826,7 +870,7 @@ def rig_sheet(plates):
         lines.append(f'\t"{name}": [Rect2({x}, {y}, {w}, {h}), Rect2({l:g}, {t:g}, {w/factor:g}, {h/factor:g})],')
         row_h = max(row_h, h)
         x += w+24
-    bleed(finish_ink(atlas)).save(OUT/"bridge_pieces_wc.png", compress_level=7)
+    save_plate(bleed(finish_ink(atlas)), OUT/"bridge_pieces_wc.png", compress_level=7)
     print("rig", len(lines), y+row_h)
     return lines
 

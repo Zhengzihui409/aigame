@@ -2,6 +2,7 @@ extends RefCounted
 ## Coordinates refer to the open cobbled areas of the courtyard, in the
 ## same world frame as marching troops. The hearth is not a production timer.
 const C = preload("res://army/data/config.gd")
+const Landscape = preload("res://army/view/army_landscape.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const ArmyTheme = preload("res://army/view/army_theme.gd")
 const Ink = preload("res://army/view/army_ink.gd")
@@ -18,8 +19,11 @@ const RIM := Color("ab9e89")
 const EMPTY := Color("8593a8a8")
 const ROWS := [282.0,484.0]
 const ALLEY := -427.0
-const CROSS := -82.0
-const PATHS := [[Vector2(-621,ROWS[0]),Vector2(-105,ROWS[0])],
+const CROSS := -183.0
+const ARCH := Vector2(C.GATE_X,350)
+const SPACING := 38.0
+const INNER_X := -14.0
+const PATHS := [[Vector2(-621,ROWS[0]),Vector2(CROSS,ROWS[0])],
 	[Vector2(-590,ROWS[1]),Vector2(-122,ROWS[1])],
 	[Vector2(ALLEY,ROWS[0]),Vector2(ALLEY,ROWS[1])]]
 const FLARE_SECONDS := 1.52
@@ -158,11 +162,25 @@ static func footprint(kind: String) -> Rect2:
 		_: return Rect2(-73,-127,146,147)
 
 
+static func _approach(row: float) -> PackedVector2Array:
+	# Follow the foot of the painted wall, then meet the existing cobbles
+	# just before the gate. No road is laid across the vertical stone face.
+	var path := PackedVector2Array([Vector2(CROSS,row)])
+	if row == ROWS[0]:
+		path.append_array([Vector2(-142,326),Vector2(-93,378)])
+	else:
+		path.append_array([Vector2(-122,474),Vector2(-86,426)])
+	path.append_array([Vector2(-51,400),Vector2(-24,377),Vector2(0,ARCH.y),ARCH])
+	return path
+
+
 static func road_segments() -> Array:
 	var roads := []
 	for y in ROWS:
 		roads.append([Vector2(-656,y),Vector2(CROSS,y)])
-		roads.append([Vector2(CROSS,y),Vector2(0,383)])
+		var path := _approach(y)
+		for j in range(1,path.size()):
+			roads.append([path[j-1],path[j]])
 	for x in [-626,ALLEY]:
 		roads.append([Vector2(x,ROWS[0]),Vector2(x,ROWS[1])])
 	for spot in FIXED.values()+PLOTS:
@@ -170,54 +188,104 @@ static func road_segments() -> Array:
 	return roads
 
 
-static func street(c: Node2D, xf: Transform2D) -> void:
-	# Retained by Stage's ground layer. Broken curbs and staggered pavers
-	# share the paper underneath; no tile map or per-frame street rebuild.
-	var scale := xf.x.x*900/1280
+static func _roads(xf: Transform2D) -> Array:
+	var roads := []
+	var scale := Landscape.city_scale(xf)
 	for segment in road_segments():
 		var a: Vector2 = xf*segment[0]
 		var b: Vector2 = xf*segment[1]
-		var along := a.direction_to(b)
-		var n := along.orthogonal()
-		var half := scale*lerpf(21,34,absf(along.y))
-		var count := maxi(2,roundi(a.distance_to(b)/(scale*lerpf(24,13,absf(along.y)))))
-		var step := (b-a)/count
-		var fade := Color(NIGHT,0)
-		Ink.line(c,a,b,Color("1b213052"),half*2)
-		for s in [-1,1]:
-			var side: Vector2 = n*s*half
-			c.draw_primitive([a+side,b+side,b+side*1.48,a+side*1.48],
-				[Color(NIGHT,0.29),Color(NIGHT,0.29),fade,fade],[])
-			for i in range(1,count-1):
-				var q := a+step*i+side*(1+0.046*sin(i*4+s))
-				Ink.line(c,q,q+step*0.93,Color("22253487"),5*scale)
-				Ink.line(c,q,q+step*0.86,Color("b1a49265"),2*scale)
-		for row in 4:
-			var offset := n*half*(row*0.5-1)
-			for i in count:
-				var seed := sin(i*6.71+row*13.4+a.x)
-				var q := a+offset+step*(i+0.42*(row%2)+0.06*seed)
-				var d := step*0.93
-				var h := n*half*(0.44+0.033*seed)
-				var light := Color("aea595",0.09+0.05*seed)
-				var dark := Color("212738",0.19-0.1*seed)
-				c.draw_primitive([q,q+d,q+d+h,q+h-step*0.07],[light,light,dark,dark],[])
+		var spur: bool = segment[0] in FIXED.values() or segment[0] in PLOTS
+		roads.append([a,b,(15 if spur else 22)*scale])
+	return roads
 
 
-static func _plinth(c: Node2D, p: Vector2, kind: String, level: int) -> void:
-	var width := 80 if kind in ["hall","workshop"] else 68
-	var a := p+Vector2(-width,-11)
-	var b := p+Vector2(width,-11)
-	var left := p+Vector2(-width*0.54,7)
-	var right := p+Vector2(width*0.54,7)
-	Ink.polyline(c,[a,left,right,b],Color("161e2ce0"),9,true)
+# Signed distance to the union, so a crossroad has exactly the same wash
+# as a straight run. All strips and stones share this single coverage mask.
+static func _road_edge(roads: Array, p: Vector2) -> float:
+	var edge := INF
+	for road in roads:
+		var nearest := Geometry2D.get_closest_point_to_segment(p,road[0],road[1])
+		edge = minf(edge,p.distance_to(nearest)-road[2])
+	return edge
+
+
+static func _wash(edge: float, p: Vector2) -> Color:
+	var wear := sin(p.x*0.036+p.y*0.16)*2+cos(p.y*0.063-p.x*0.074)*2
+	var moss := smoothstep(-6,5,edge+wear)
+	var color := Color("695e52").lerp(Color("646044"),moss)
+	color.a = 0.32*(1.0-smoothstep(-5,15,edge+wear))*smoothstep(0,124,-p.x)
+	return color
+
+
+static func street(c: Node2D, xf: Transform2D) -> void:
+	# Retained, just once per projection. Shared vertices feather the bed
+	# into soil without a second translucent stroke through a junction.
+	var roads := _roads(xf)
+	var s := Landscape.city_scale(xf)
+	var top := (xf*Vector2(0,ROWS[0])).y-74*s
+	var prev := PackedColorArray()
+	for row in 43:
+		var colors := PackedColorArray()
+		var y := top+row*8*s
+		for col in 102:
+			var p := Vector2((col-101)*11*s,y)
+			var color := _wash(_road_edge(roads,p)/s,p/s)
+			colors.append(color)
+			if row == 0 or col == 0 or (color.a+prev[col].a+prev[col-1].a+colors[col-1].a) == 0:
+				continue
+			c.draw_primitive([p-Vector2(11,8)*s,p-Vector2(0,8)*s,p,p-Vector2(11,0)*s],
+				[prev[col-1],prev[col],color,colors[col-1]],[])
+		prev = colors
+	# One staggered lattice across all branches, including both T junctions.
+	for row in 33:
+		for col in 48:
+			var seed := sin(col*6.71+row*13.4)
+			var q := Vector2((col-48)*23+10*(row%2)+seed,top/s+row*10)*s
+			var fade := smoothstep(0,96,-q.x/s)*(1-smoothstep(-8,3,_road_edge(roads,q)/s))
+			if fade <= 0.01:
+				continue
+			var d := Vector2(20+seed,0.8*seed)*s
+			var h := Vector2(seed*1.8,8+seed*0.7)*s
+			var light := Color("e6cfaa",(0.10+0.05*seed)*fade)
+			var dark := Color("40394a",(0.14-0.05*seed)*fade)
+			c.draw_primitive([q,q+d,q+d+h,q+h-d*0.04],[light,light,dark,dark],[])
+			if seed > 0.78:
+				Ink.line(c,q+d*0.16,q+d*0.75,Color("f1cd95",0.22*fade),1.15*s,true)
+
+
+static func _grounding(c: Node2D, p: Vector2, kind: String, level: int) -> void:
+	var width := (76.0 if kind in ["hall","workshop"] else 61.0)*(0.94+level*0.045)
+	# A broken contact beneath the near stones and a longer cool shadow
+	# carried to the left. Feather all four sides into the original paper.
+	for i in 2:
+		var center := p+Vector2(-17,2) if i == 0 else p+Vector2(-5,-4)
+		var size := Vector2(width*(1.24 if i == 0 else 1.04),24 if i == 0 else 15)
+		var ink := Color("292633",0.14 if i == 0 else 0.22)
+		var clear := Color(ink,0)
+		var last := Vector2.RIGHT*size
+		for j in range(1,17):
+			var edge := Vector2.from_angle(TAU*j/16)*size
+			edge.x -= edge.y*0.72
+			edge.y *= 1+0.11*sin(j*3.7+width)
+			c.draw_primitive([center,center+last*0.54,center+edge*0.54,center],[ink],[])
+			c.draw_primitive([center+last*0.54,center+last,center+edge,center+edge*0.54],
+				[ink,clear,clear,ink],[])
+			last = edge
+	var door := p+Vector2({"hall":23,"workshop":-28,"barrack":-21,"mine":-9}.get(kind,0),-8)
+	for i in 3:
+		var a := door.lerp(p+Vector2(0,17),float(i)/2)-Vector2(12+i*2,0)
+		var b := a+Vector2(24+i*4,-1)
+		var step := Vector2(-2,7)
+		c.draw_primitive([a,b,b+step,a+step],[Color("bc9977a1"),Color("c6ad8e99"),
+			Color("71675d82"),Color("75675874")],[])
+		Ink.line(c,a,b,Color("edcd9e80"),1.2,true)
 	if level >= 3:
-		for span in [[a,left],[left,right],[right,b]]:
-			for i in 4:
-				var start: Vector2 = span[0].lerp(span[1],i*0.25)
-				var end: Vector2 = span[0].lerp(span[1],i*0.25+0.23)
-				Ink.line(c,start,end,SLATE,6,true)
-				Ink.line(c,start+Vector2.UP*2,end+Vector2.UP*2,RIM,1.3,true)
+		for side in [-1,1]:
+			for j in 2:
+				var a := p+Vector2(side*(width*0.61+j*13),2-j*4)
+				var b := a+Vector2(side*11,-3)
+				Ink.line(c,a,b,Color("b2a995b0"),5,true)
+				Ink.line(c,a+Vector2.UP*2,b+Vector2.UP*2,Color("e2d3b79e"),1.2,true)
 
 
 static func facade(c: CanvasItem, p: Vector2, kind: String, level: int, light := 0.0) -> void:
@@ -258,7 +326,7 @@ static func _fire(c: Node2D, base: Vector2, h: float, time: float) -> void:
 	c.draw_texture_rect(FLAME,Rect2(base-Vector2(h*0.37,height),Vector2(h*0.74,height)),false)
 
 
-static func _portraits(c: Node2D, p: Vector2, b: Dictionary) -> void:
+static func _portraits(c: Node2D, p: Vector2, b: Dictionary, variants: Dictionary) -> void:
 	var tint := GOLD if b.lane == 1 else ICE
 	var point := p+Vector2(51,-33)
 	var next: Dictionary = b.get("pending_card",{})
@@ -270,38 +338,102 @@ static func _portraits(c: Node2D, p: Vector2, b: Dictionary) -> void:
 		Ink.arc(c,point,r,-PI/2,TAU-PI/2,32,Color(tint,0.55),1.25,true)
 		if card == b.card and b.get("progress",0) > 0:
 			Ink.arc(c,point,r,-PI/2,TAU*b.progress-PI/2,32,tint,3,true)
-		Actors.draw_portrait(c,card.kind,card.get("organs",[]),Rect2(point-Vector2.ONE*(r-3),Vector2.ONE*(r-3)*2))
+		var box := Rect2(point-Vector2.ONE*(r-3),Vector2.ONE*(r-3)*2)
+		var api: Script = Actors
+		if variants.is_empty() or not api.has_method("_unit_variants"):
+			Actors.draw_portrait(c,card.kind,card.get("organs",[]),box)
+		else:
+			var unit := {"kind":card.kind,"organs":card.organs,"enemy":false}
+			var selected: Dictionary = api.call("_unit_variants",unit,variants)
+			api.call("draw_portrait",c,card.kind,card.organs,box,false,false,selected)
 		point += Vector2(5,-39)
 
 
-static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D) -> void:
+# Plate pixels throughout. The last straight accommodates the whole tail
+# before the two files split on the *outside* of the arch.
+static func route(b: Dictionary, spot: Vector2, xf: Transform2D) -> Dictionary:
 	var row := _row(spot)
-	var path := PackedVector2Array([xf*spot+Vector2(-20,-13),xf*Vector2(spot.x,row),
-		xf*Vector2(CROSS,row),xf*Vector2(0,383)+Vector2(0,8 if b.lane else -8)])
-	var distance := 0.0
+	var path := PackedVector2Array([xf*spot,xf*Vector2(spot.x,row)])
+	# Simultaneous barracks can be ordered onto the same lane. Keep
+	# separate tracks on the shared approach until they clear the jamb.
+	var track: float = {"barrack_0":-12.0,"barrack_1":12.0}.get(b.instance_id,0.0)
+	var offset := Vector2.DOWN*(track+(5 if b.lane else -5))*Landscape.city_scale(xf)
+	for point in _approach(row):
+		path.append(xf*point+offset*smoothstep(CROSS,-16,point.x))
+	path[-1].x = INNER_X
+	var length := 0.0
 	for j in range(1,path.size()):
-		distance += path[j-1].distance_to(path[j])
-	for i in mini(3,b.card.batch):
-		var length: float = (b.progress-0.62)/0.38*distance-i*34
-		if length < 0:
+		length += path[j-1].distance_to(path[j])
+	var speed := maxf(42.0,b.card.speed*xf.x.x)
+	var cycle := maxi(1,b.get("cycle_ticks",b.interval_ticks))*C.STEP
+	var lead := minf(length/speed,0.90*cycle)
+	return {"path":path,"length":length,"lead":lead,"pace":length/lead}
+
+
+static func member(route_info: Dictionary, i: int, remaining := 0.0) -> Dictionary:
+	var distance: float = route_info.length-i*SPACING-remaining*route_info.pace
+	if distance < 0:
+		return {}
+	var path: PackedVector2Array = route_info.path
+	var left := distance
+	for j in range(1,path.size()):
+		var span := path[j-1].distance_to(path[j])
+		if left <= span or j == path.size()-1:
+			var dir := path[j-1].direction_to(path[j])
+			# A dispatch at tick T is consumed on T -> T+1. Continue down
+			# the straight under the arch during that final partial tick.
+			var past := maxf(0,left-span)
+			return {"feet":path[j-1].move_toward(path[j],left)+dir*past,"distance":distance,
+				"dir":dir,"step_idx":j+int(past>0),"weight":1.0}
+		left -= span
+	return {}
+
+
+static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D, fraction := 0.0) -> void:
+	var info := route(b,spot,xf)
+	var remaining: float = b.remaining_ticks*C.STEP-fraction
+	if remaining > info.lead:
+		return
+	for i in b.card.batch:
+		var entry := member(info,i,remaining)
+		if entry.is_empty():
 			break
-		var left := length
-		for j in range(1,path.size()):
-			var span := path[j-1].distance_to(path[j])
-			if left <= span or j == path.size()-1:
-				queue.append([b.card,path[j-1].move_toward(path[j],left),length])
-				break
-			left -= span
+		entry.card = b.card
+		entry.barrack = b.instance_id
+		entry.index = i
+		entry.lane = b.lane
+		entry.tick = b.next_tick
+		queue.append(entry)
 
 
-static func march(c: Node2D, queue: Array, time: float, visible: Rect2) -> void:
-	for entry in queue:
-		var q: Vector2 = entry[1]
-		if not visible.grow(40).has_point(q):
+static func rally(state: Dictionary, xf: Transform2D, fraction: float) -> Array:
+	var queue := []
+	if state.window_open:
+		for b in state.city.barracks:
+			if not b.card.is_empty() and b.next_tick > 0 and b.next_tick < state.wave.time_limit_ticks:
+				_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction)
+	return queue
+
+
+# Draw-only entries join render_army for the same rig, graft ordering, shadow
+# and light batching. Negative IDs never enter picking, effects or the battle.
+static func march(queue: Array, fx, tick: int, visible: Rect2, variants: Dictionary) -> Array:
+	var units := []
+	for i in queue.size():
+		var entry: Dictionary = queue[i]
+		if not visible.grow(130).has_point(entry.feet):
 			continue
-		var card: Dictionary = entry[0]
-		Ink.line(c,q-Vector2(10,0),q+Vector2(10,0),Color(NIGHT,0.54),5,true)
-		Actors.draw_live_preview(c,card.kind,card.organs,Rect2(q-Vector2(26,41),Vector2(52,45)),time+entry[2]*0.01)
+		var card: Dictionary = entry.card
+		var u := {"uid":-2-i,"kind":card.kind,"organs":card.organs,"enemy":false,
+			"feet":entry.feet,"facing_hint":1.0,"is_boss":false,"is_summoned_minion":false,
+			"target":-1,"root_until":0,"slow_until":0,"poison_until":0,"stable_ticks_left":1}
+		Actors.prepare(u,[])
+		u.pose = Actors.pose_for(u,tick,entry,fx)
+		var api: Script = Actors
+		if not variants.is_empty() and api.has_method("_unit_variants"):
+			u.pose.variants = api.call("_unit_variants",u,variants)
+		units.append(u)
+	return units
 
 
 # Local offsets follow the doors, windows and chimneys of buildings_wc.
@@ -491,15 +623,9 @@ func _hearth(c: Node2D, p: Vector2, level: int, time: float) -> void:
 
 
 func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
-		time: float, visible: Rect2) -> Array:
+		time: float, visible: Rect2, variants := {}) -> void:
 	var city: Dictionary = state.city
-	var marches := []
 	for place in _display_sites(city):
-		if place.get("slot",-1) >= 0:
-			var camp: Dictionary = city.barracks[place.slot]
-			if state.window_open and not camp.card.is_empty() and camp.progress >= 0.62 \
-					and camp.next_tick > 0 and camp.next_tick < state.wave.time_limit_ticks:
-				_rally(marches,camp,place.spot,xf)
 		var key := key_of(place)
 		var kind: String = place.get("kind","")
 		var spot: Vector2 = place.spot
@@ -509,8 +635,7 @@ func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
 		if not visible.intersects(Rect2(p-Vector2(108,258),Vector2(216,304))):
 			continue
 		if kind != "":
-			c.draw_texture_rect(Actors.SHADOW,Rect2(p-Vector2(92,30),Vector2(184,56)),false,Color("242232c0"))
-			_plinth(c,p,kind,level)
+			_grounding(c,p,kind,level)
 		facade(c,p,kind,level,plot_light[place.plot] if kind == "" else 0.0)
 		if kind != "":
 			var lane: int = city.barracks[place.slot].lane if place.slot >= 0 else 0
@@ -518,7 +643,7 @@ func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
 		if place.get("slot",-1) >= 0:
 			var b: Dictionary = city.barracks[place.slot]
 			if not b.get("card",{}).is_empty():
-				_portraits(c,p,b)
+				_portraits(c,p,b,variants)
 		if kind == "morgue":
 			_niches(c,p,building.capacity,place.occupied,time)
 		if kind == "furnace":
@@ -548,4 +673,3 @@ func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
 				continue
 		var flip: bool = not resident.out if ghost else resident.out
 		ArmyTheme.draw_resident_wc(c,resident.kind,Rect2(p-size*Vector2(0.5,1),size),flip)
-	return marches

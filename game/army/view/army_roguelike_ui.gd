@@ -103,13 +103,11 @@ func act(u, action: String) -> bool:
 	if not p.ok:
 		u.tell(p.reason)
 		return false
-	if key in ["enemy","keep"]:
-		u.workshop.page = "scout"
-		u.travel(false)
-	elif p.has("organ") and id!="skip":
+	if p.has("organ") and id!="skip":
 		# The exchanged stock item may still be in a preview slot.
 		if u.workshop.mat == target:
 			u.workshop.mat = ""
+			u.workshop.clear_draft()
 		u.tell(("已入库 · " if id=="take" else "换得 ")+Organs.DEFS[p.organ].name)
 	if id and id != "skip":
 		u.sound.play("relic")

@@ -31,7 +31,7 @@ const MUTED := ArmyTheme.MUTED
 const ICE := ArmyTheme.ICE
 const GOLD := ArmyTheme.GOLD
 const RED := Color("ff9386")
-const LANES := ["上路", "下路"]
+const LANES := Hud.LANES
 const BATTLE := Campaign.BATTLE
 const PREP := Campaign.PREP
 const HUB := "HUB"
@@ -60,6 +60,8 @@ var confirm_reset := false
 var reward := RewardUI.new()
 var skip_guard_frame := -1
 var visual_time := 0.0
+var actors_script: Script = Actors
+var visual_variants := {}
 var reveal := {}
 var reveal_left := 0.0
 var finale_left := 0.0
@@ -125,6 +127,11 @@ func _ready() -> void:
 	if saved.ok and run.restore(saved.snapshot):
 		has_run = true
 		sound.muted = saved.snapshot.get("muted", sound.muted)
+		# Campaign.restore retains unknown top-level fields. Keep appearance out of its snapshots.
+		run.d.erase("visual_variants")
+		var choices = saved.snapshot.get("visual_variants",{})
+		if choices is Dictionary:
+			visual_variants = choices.duplicate(true)
 		if saved.snapshot.get("prep_page")=="forge":
 			workshop.page = "forge"
 		if battle and battle.d.result != "":
@@ -176,6 +183,7 @@ func save_run() -> bool:
 	var data := run.snapshot()
 	data.muted = sound.muted
 	data.prep_page = workshop.page
+	data.visual_variants = visual_variants.duplicate(true)
 	if Store.save(data, slot):
 		return true
 	tell("未能保存进度")
@@ -240,6 +248,7 @@ func _depart(record := {}, retry := false) -> void:
 	world = null
 	in_hub = false
 	has_run = true
+	visual_variants = {}
 	hub = Hub.new()
 	transition()
 
@@ -247,6 +256,7 @@ func _depart(record := {}, retry := false) -> void:
 func _home() -> void:
 	if not checkpoint():
 		return
+	workshop.clear_draft()
 	workshop.modal = ""
 	reward.modal = ""
 	route.menu = false
@@ -300,6 +310,8 @@ func transition() -> void:
 
 
 func refresh(sync_stage := true) -> void:
+	if stage.has_method("set_visual_variants"):
+		stage.set_visual_variants(visual_variants)
 	stage.visible = phase in [PREP,BATTLE,Campaign.REWARD] or finale_left>0
 	if phase == BATTLE:
 		view = battle.ui_state()
@@ -1004,15 +1016,35 @@ func glow(p: Vector2, span: float, color: Color) -> void:
 	draw_texture_rect(HALO, Rect2(p - Vector2.ONE * span / 2, Vector2.ONE * span), false, color)
 
 
-func face(card: Dictionary, x: float, y: float, w: float) -> void:
-	portrait(card,Rect2(x-w/2,y-w*.56,w,w*1.12))
+func face(card: Dictionary, x: float, y: float, w: float, choices := {}) -> void:
+	portrait(card,Rect2(x-w/2,y-w*.56,w,w*1.12),false,[],0.0,choices)
 
 
-func portrait(card: Dictionary,box: Rect2,live := false) -> void:
+func variant_options(kind: String, organs: Array) -> Array:
+	if actors_script.has_method("available_variants"):
+		return actors_script.call("available_variants",kind,organs)
+	return []
+
+
+func creation_variants(kind: String, organs: Array) -> Dictionary:
+	if not visual_variants:
+		return {}
+	var choices = visual_variants.get(Profile.creation_key(kind,organs))
+	return choices if choices is Dictionary else {}
+
+
+func portrait(card: Dictionary,box: Rect2,live := false,highlight_organs := [],
+		highlight_strength := 0.0,override_variants := {},attack_pulse := 0.0) -> void:
 	var kind: String = card.kind
 	var organs: Array = card.get("organs",[])
-	if live:
-		Actors.draw_live_preview(self,kind,organs,box,visual_time)
+	var choices := override_variants if override_variants else creation_variants(kind,organs)
+	if choices and actors_script.has_method("available_variants"):
+		if live:
+			actors_script.call("draw_live_preview",self,kind,organs,box,visual_time,attack_pulse,highlight_organs,highlight_strength,choices)
+		else:
+			actors_script.call("draw_portrait",self,kind,organs,box,false,false,choices)
+	elif live:
+		Actors.draw_live_preview(self,kind,organs,box,visual_time,attack_pulse,highlight_organs,highlight_strength)
 	else:
 		Actors.draw_portrait(self,kind,organs,box)
 

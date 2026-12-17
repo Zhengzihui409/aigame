@@ -19,6 +19,28 @@ var screen := 0
 var renders := DisplayServer.get_name() != "headless"
 
 
+# Exercise the optional renderer API even in a checkout without variant artwork.
+class VariantFixture:
+	static var live := {}
+	static var still := {}
+
+	static func available_variants(kind: String,organs: Array) -> Array:
+		var groups := []
+		if kind=="skeleton":
+			for id in ["web_silk","bat_wing"]:
+				if id in organs:
+					groups.append({"organ":id,"options":[{"id":"a","label":"上"},{"id":"b","label":"下"}]})
+		return groups
+
+	static func draw_live_preview(canvas,kind,organs,rect,time,pulse,highlight,strength,choices) -> void:
+		live = choices.duplicate()
+		Main.Actors.draw_live_preview(canvas,kind,organs,rect,time,pulse,highlight,strength)
+
+	static func draw_portrait(canvas,kind,organs,rect,enemy,enraged,choices) -> void:
+		still = choices.duplicate()
+		Main.Actors.draw_portrait(canvas,kind,organs,rect,enemy,enraged)
+
+
 # Record actual draw calls, including non-interactive text which has no hit region.
 class WorkshopProbe extends Main:
 	var labels := {}
@@ -129,7 +151,14 @@ func run() -> void:
 		root.size = Vector2i(width, 720)
 		await frame()
 		var legacy_slot := slot
-		slot += "_forge"
+		slot += "_v114"
+		await mount(true)
+		await _normal_objective()
+		await _enemy_camera()
+		await _variants()
+		u.free()
+		cleanup(slot)
+		slot = legacy_slot+"_forge"
 		await workshop_previews()
 		u.free()
 		cleanup(slot)
@@ -190,7 +219,7 @@ func _workshop_layout(caption: String,product: String,cost: String,conflicts: in
 	var seen := {}
 	for key: String in areas:
 		var r: Rect2 = areas[key]
-		if key.get_slice("/",0) in ["name","ability","cost","swap","part","remove","fuse","cancel"] or key in ["info/product","info/face"]:
+		if key.get_slice("/",0) in ["name","ability","cost","swap","part","remove","variant","fuse","cancel"] or key in ["info/product","info/face"]:
 			check(center.encloses(r),"between wood panels "+key)
 		if key.begins_with("part/") or key.begins_with("remove/"):
 			check(pill.end.y<r.position.y and r.end.y<banner.position.y,"organ between caption and cost")
@@ -349,6 +378,145 @@ func _workshop_effects() -> void:
 	await click("discard")
 	await skip_reveal()
 	check(s.barracks[1].card_id=="" and s.mana==C.START_MANA and u.run.d.meta_log.created.size()==1,"empty only donor camp once")
+
+
+func _variant_flow(kind: String,organ: String,group: Dictionary) -> void:
+	var c := _workshop_stock(2)
+	var s: Dictionary = c.d.city
+	s.cards.s1 = Units.card("s1",kind)
+	s.materials.m3.organ = organ
+	await _show_run(c)
+	await page("forge")
+	check(not u.regions.keys().any(func(key): return key.begins_with("variant/")),"no switch on a plain host")
+	await click("pool/1")
+	await click("select/m3")
+	var p := Forge.preview_fusion(s,"s1","m3")
+	var key := Main.Profile.creation_key(kind,p.after.organs)
+	var button: String = "variant/"+group.organ
+	var chosen: Dictionary = {group.organ:group.options[1].id}
+	var original := c.snapshot()
+	var r: Rect2 = u.regions.get(button,Rect2())
+	check(r.size.y>=48 and not r.intersects(u.regions["info/face"]),"separate switch hit area")
+	_check_preview()
+	if u.actors_script == Main.Actors:
+		check("外形 · "+group.options[0].label in u.labels,"default appearance label")
+		await shot("v114-"+organ+"-default")
+	await click(button,true)
+	if u.actors_script == Main.Actors:
+		check("外形 · "+group.options[1].label in u.labels,"chosen appearance label")
+		await shot("v114-"+organ+"-alternate")
+	check(u.workshop.draft_variants==chosen and u.visual_variants.is_empty() and c.snapshot()==original,
+		"preview leaves campaign and inventory untouched")
+	if u.actors_script==VariantFixture:
+		check(VariantFixture.live==chosen,"draft reaches live preview")
+		await click("info/product")
+		check(VariantFixture.still==chosen,"draft reaches product detail")
+		await click("close")
+	u.interrupt()
+	check(Store.load_run(slot).snapshot.visual_variants.is_empty(),"background save excludes draft")
+	await click("cancel")
+	check(not u.workshop.draft_variants and not u.visual_variants and c.snapshot()==original,"cancel restores default")
+	await click("host/s1")
+	await click("select/m3")
+	await click(button)
+	await click("fuse")
+	check(u.creation_variants(kind,p.after.organs)==chosen and not u.workshop.draft_variants and
+		Store.load_run(slot).snapshot.visual_variants=={key:chosen},"confirmed variant saved with fusion")
+	var id: String = u.workshop.base
+	var detach := Forge.preview_detach(s,id,organ)
+	var card := City.resolve_card(s,s.cards[id])
+	var before := c.snapshot()
+	await click(button,true)
+	var next: Dictionary = {group.organ:group.options[2%group.options.size()].id}
+	check(u.creation_variants(kind,p.after.organs)==next and Store.load_run(slot).snapshot.visual_variants=={key:next},
+		"existing host cycles and immediately saves")
+	check(before==c.snapshot() and s.gold==original.city.gold and s.mana==original.city.mana and
+		City.resolve_card(s,s.cards[id])==card and card==p.after and Forge.preview_detach(s,id,organ)==detach,
+		"free switch preserves stats, load, costs and detach result")
+	u.free()
+	await mount(true)
+	await click("continue")
+	check(u.workshop.page=="forge" and u.visual_variants=={key:next} and not u.run.d.has("visual_variants"),
+		"cold resume keeps appearance outside simulation")
+	await page("city")
+	await click("start")
+	u._process(C.STEP)
+	await click("pause")
+	var digest := u.battle.state_hash()
+	u.free()
+	await mount(true)
+	await click("continue")
+	check(u.visual_variants=={key:next} and u.battle.paused and digest==u.battle.state_hash(),"paused battle restores unchanged")
+	await click("resume")
+	u.battle.d.camp_hp = 0
+	u._process(C.STEP)
+	check(u.phase==Campaign.REWARD and Store.load_run(slot).snapshot.visual_variants=={key:next},"reward save")
+	check(u.run.finish_reward(true),"advance to second wave")
+	_breach(u.run)
+	u.transition()
+	await frame()
+	await click("node/n1a")
+	await click("migrate")
+	check(u.migration_left>0 and Store.load_run(slot).snapshot.visual_variants=={key:next},"migration save")
+	u._depart({},true)
+	check(not u.visual_variants and not Store.load_run(slot).snapshot.visual_variants,"new run resets appearance")
+
+
+func _variants() -> void:
+	var start := checks
+	var expected := {"web_silk":["身后丝囊","挥手放丝"],"bat_wing":["身后蝠翼","双手连翼"],
+		"keen_eye":["额骨鹰瞳","手心骨眼"]}
+	var live := u.actors_script == Main.Actors
+	check(live,"production appearance registry")
+	for organ in expected:
+		var groups := u.variant_options("skeleton",["bone_marrow",organ])
+		check(groups.size()==1 and groups[0].organ==organ and
+			groups[0].options.map(func(option): return option.label)==expected[organ],"registered choices "+organ)
+		if groups:
+			await _variant_flow("skeleton",organ,groups[0])
+	var heart := _workshop_stock(2)
+	heart.d.city.materials.m3.organ = "giant_heart"
+	await _show_run(heart)
+	await page("forge")
+	var plain: Rect2 = u.regions["info/face"]
+	await click("pool/1")
+	await click("select/m3")
+	check(not u.regions.keys().any(func(key): return key.begins_with("variant/"))
+		and plain == u.regions["info/face"],"heart and plain host reserve no switch area")
+	await shot("v114-giant-heart")
+	u.actors_script = VariantFixture
+	await _variant_flow("skeleton","web_silk",u.variant_options("skeleton",["bone_marrow","web_silk"])[0])
+	u.actors_script = VariantFixture
+	var c := _workshop_stock(2)
+	c.d.city.cards.p2.grafts = {"bone_marrow":"fixture","bat_wing":"fixture"}
+	await _show_run(c)
+	await page("forge")
+	await click("select/p2")
+	for action in ["swap","host/p2","select/p2","page/city"]:
+		await click("variant/web_silk")
+		await click(action)
+		check(not u.workshop.draft_variants and not u.visual_variants,"forget draft on "+action)
+		if action=="swap":
+			await click("swap")
+		else:
+			await page("forge")
+			await click("host/s1")
+			await click("select/p2")
+	await click("variant/web_silk")
+	await click("variant/bat_wing")
+	await click("fuse")
+	check(u.workshop.modal=="conflict" and not u.visual_variants,"conflict is not a commit")
+	await click("discard")
+	var key := Main.Profile.creation_key("skeleton",["web_silk","bat_wing"])
+	check(u.visual_variants=={key:{"web_silk":"b","bat_wing":"b"}} and not u.workshop.draft_variants and
+		Store.load_run(slot).snapshot.visual_variants==u.visual_variants,"discard confirms both choices")
+	for legacy in [Campaign.new(1214),Campaign.new(1214,"default","fog_valley")]:
+		u.free()
+		check(Store.save(legacy.snapshot(),slot) and not Store.load_run(slot).snapshot.has("visual_variants"),"old save fixture")
+		await mount(true)
+		check(u.has_run and not u.visual_variants and u.run.d.rules_version==legacy.d.rules_version and
+			u.run.d.run_id==legacy.d.run_id,"missing appearance map defaults to empty")
+	print("V11.4 VARIANTS ",screen," checks=",checks-start," live registry=",live)
 
 
 func workshop_previews() -> void:
@@ -1828,6 +1996,92 @@ func roguelike() -> void:
 	print("V09 UI ",screen," choices, discounts, lords, 35 entries and passive HUD complete")
 
 
+# Reproduce the upper-only opening from the V0.11.3 review, including real dispatch delays.
+func _normal_objective() -> void:
+	var c := Campaign.new(84203205,"default","fog_valley")
+	check(c.confirm_fusion("s1","p2").ok and c.start_battle(),"upper lane web skeleton")
+	await _show_run(c)
+	var b := c.battle
+	var before := {}
+	while b.pending_count()>0 and not b.d.result:
+		if b.pending_count()==1:
+			before = b.ui_state()
+		b.step()
+	check(before.tick+1==b.d.tick and before.summary.pending==1 and
+		Main.Hud.objective_label(before)=="敌营    %d / %d"%[before.camp_hp,before.wave.camp_hp],"before last dispatch")
+	u.refresh()
+	await frame()
+	var alive: int = u.view.units.filter(func(unit): return unit.enemy).size()
+	var label := Main.Hud.objective_label(u.view)
+	check(u.view.window_open and u.view.summary.pending==0 and alive>0 and
+		label=="清场 · 剩余 %d 敌"%alive and label in u.labels,"last batch changes goal")
+	var meter := Main.Hud._objective_state(u.view)
+	check(meter.value==alive and meter.cap==u.view.summary.plan_total,"enemy count drives meter")
+	while b.d.camp_hp>0 and not b.d.result:
+		b.step()
+	u.refresh()
+	await frame()
+	alive = u.view.units.filter(func(unit): return unit.enemy).size()
+	label = Main.Hud.objective_label(u.view)
+	check(not b.d.result and u.view.camp_hp==0 and u.view.window_open and alive>0 and
+		label=="清场 · 剩余 %d 敌"%alive and label in u.labels,"broken camp still needs cleanup")
+	await shot("v114-cleanup")
+	# Finish the losing replay with controlled casualties, preserving the actual victory check.
+	var enemies: Array = b.d.units.filter(func(unit): return unit.enemy)
+	var last: Dictionary = enemies.pop_back()
+	var damage := {}
+	for unit in enemies:
+		damage[unit.uid] = unit.hp
+	b._casualties(damage)
+	check(Main.Hud.objective_label(b.ui_state())=="清场 · 剩余 1 敌","one enemy left")
+	b._casualties({last.uid:last.hp})
+	b.step()
+	check(b.d.result==B.VICTORY_DEFEND and Main.Hud.objective_label(b.ui_state())=="清场 · 剩余 0 敌","final kill")
+
+	var v := {"wave":{"wave_type":"timed_siege","time_limit_ticks":100,"camp_hp":800},"units":[],
+		"tick":50,"summary":{"pending":0},"window_open":true,"camp_hp":210}
+	check(Main.Hud.objective_label(v)=="破垒  2.5s    210 / 800","siege still shows timed camp")
+	v.wave.wave_type = "timed_hold"
+	check(Main.Hud.objective_label(v)=="坚守   3 秒","hold rounds up")
+	v.wave = {"wave_type":"boss_hunt","boss_lane":1,"plan":[{"kind":"boss_monarch","due_tick":100}]}
+	check(Main.Hud.objective_label(v)=="无冕骨王  3s · 下路","boss arrival")
+	v.units = [{"kind":"boss_monarch","is_boss":true,"hp":410,"initial_max_hp":1850,"enraged":true,"slam_tick":60}]
+	check(Main.Hud.objective_label(v)=="无冕骨王 · 狂怒 · 重击   410 / 1850","boss health and warnings")
+
+
+func _enemy_camera() -> void:
+	var choice := _event_run("fog_lantern")
+	_breach(choice)
+	var before := choice.snapshot()
+	for action in ["rogue/keep","rogue/enemy/"+choice.extra_choice().options[1].option_id]:
+		check(choice.restore(before),"reset pending enemy choice")
+		await _show_run(choice)
+		u.stage.set_camera_x(u._limit(true)+125)
+		var camera := u._camera()
+		check(u.phase==Main.PREP and choice.d.wave_index==4 and u.is_in_city(),"wave four courtyard")
+		for key in ["rogue/close","rogue/show",action]:
+			await click(key,true)
+			u._process(.3)
+			await frame()
+			check(u.is_in_city() and u.workshop.page=="city" and u._camera()==camera and
+				u.pan_elapsed==Main.PAN_SECONDS,"stay in city "+key)
+			if key=="rogue/show" or key.begins_with("rogue/enemy/"):
+				await shot("v114-choice-open" if key=="rogue/show" else "v114-choice-done")
+		await page("scout")
+		check(not u.is_in_city() and u._camera()!=camera,"manual scout after choice")
+	check(choice.restore(before),"reset for manual scouting")
+	await _show_run(choice)
+	await click("rogue/close")
+	await swipe(false)
+	u.stage.set_camera_x(u._limit(false)-130)
+	var scout := u._camera()
+	await click("rogue/show")
+	await click("rogue/keep")
+	u._process(.3)
+	await frame()
+	check(not u.is_in_city() and u.workshop.page=="scout" and u._camera()==scout,"preserve current scouting position")
+
+
 # Isolate choice receipts from the two complete V0.10 campaigns.
 func _v10_choices() -> void:
 	for id in ["lost_quiver","lost_fang","lost_silk"]:
@@ -1983,8 +2237,9 @@ func _v10_offer(blood: bool) -> void:
 			await frame()
 			var saved := Campaign.new()
 			check(saved.restore(Store.load_run(slot).snapshot) and saved.d.wave==selected.wave,"locked plan persisted")
-			check(u.run.d.wave==selected.wave and u.workshop.page=="scout" and "rogue/show" not in u.regions,
-				"fresh scout after pick")
+			check(u.run.d.wave==selected.wave and u.is_in_city() and u.workshop.page=="city" and "rogue/show" not in u.regions,
+				"stay in the courtyard after pick")
+			await page("scout")
 			for row in selected.wave.plan:
 				check("enemy/%s/%d"%[row.kind,row.lane] in u.regions,"scout roster "+row.kind)
 			await shot("v10-scout-standard" if blood else "v10-scout-elite")

@@ -6,6 +6,7 @@ const Ink = preload("res://army/view/army_ink.gd")
 const GLOW := preload("res://art/halo.svg")
 const C = preload("res://army/data/config.gd")
 const CITY_LEFT := -820.0
+const CITY_SPAN := C.GATE_X-CITY_LEFT
 const BLEED := 0.22
 const AIR := {
 	"fog_crossing":[Color("292f4f12"),Color("98c2d342")],
@@ -22,6 +23,17 @@ const THEMES := {"wolf_gorge":"wolf_valley","spider_nest":"silk_forest",
 static func plate(width: float) -> Rect2:
 	var height := width*0.5625
 	return Rect2(0,minf(0,(720-height)*0.66),width,height)
+
+
+# The courtyard painting ends at GATE_X, not world zero. Streets, picking
+# and the approach to the arch must use exactly this same transform.
+static func city_projection(width: float, field: Transform2D) -> Transform2D:
+	var sx := width/CITY_SPAN
+	return Transform2D(Vector2(sx,0),field.y,Vector2(-C.GATE_X*sx,field.origin.y))
+
+
+static func city_scale(xf: Transform2D) -> float:
+	return xf.x.x*CITY_SPAN/1280.0
 
 
 static func plates(width: float) -> Array[Rect2]:

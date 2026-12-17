@@ -142,12 +142,16 @@ class _Pose:
 	var anchors: Variant
 	var draw_layer := Callable()
 	var winged := false
+	var membrane := false
+	var laced := false
+	var replace_torso := false
 	var running := false
 	var enemy := false
 	var release := false
 	# Scratch buffers are owned by this render slot, including giant legs.
 	var feet := [{}, {}]
 	var bones := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+	var far_wing := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 	var joint_l := [[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]]
 	var nearhand := Vector2.ZERO
 	var bowarm := Vector2.ZERO
@@ -196,8 +200,12 @@ class _Pose:
 		archer = kind == "archer"
 		iron = kind == "iron_guard" or axe
 		winged = kind == "winged_skeleton"
-		running = kind == "skeleton" or thrall or spear
+		var variants: Dictionary = p.get("variants",{})
+		membrane = winged and variants.get("bat_wing") == "arm_membrane"
+		laced = winged and "web_silk" in p.get("mounts",EMPTY_ORGANS)
+		running = kind == "skeleton" or membrane or thrall or spear
 		draw_layer = p.get("draw_layer", Callable())
+		replace_torso = draw_layer.is_valid() and not p.get("torso","").is_empty()
 		anchors = p.get("anchors")
 		if anchors == null and draw_layer.is_valid():
 			anchors = {}
@@ -257,15 +265,21 @@ class _Pose:
 				arachnid()
 			_:
 				walk_pose()
+				if not membrane and variants.get("keen_eye") == "palm":
+					# Keep the elbow hinged while turning the eye toward the target.
+					var lift := .74-.39*move+.18*wind
+					nearhand = bones[1]+(nearhand-bones[1]).rotated(-lift*(1.-hit))
+					bones[2] = nearhand
 				if anchors != null:
 					var skull := chest + Vector2(-1, -32) if iron else head
 					var rot := neckangle + (.53 * angle if iron else 0.0)
 					var eye := Vector2(31,-29) if iron else (Vector2(21,-35) if archer else Vector2(16,-49))
 					sockets(hip, chest, angle, skull, rot, eye, Vector2(47,11 if iron else -6),
 						bones[1], nearhand)
-					if winged:
+					if winged and not membrane:
 						wings()
-					layer("back")
+					if not membrane:
+						layer("back")
 				if iron:
 					plated()
 				else:
@@ -453,6 +467,13 @@ class _Pose:
 			+ .05 * pressure
 		)
 		head = hip + Vector2(-4 + 4. * rate, -103).rotated(angle)
+		if membrane:
+			# Open the shoulders into a glide. The leading wrist carries the
+			# palm and silk sockets through the same wind-up and downstroke.
+			wing_arm(bones, 1.)
+			wing_arm(far_wing, -1.)
+			nearhand = bones[2]
+			return
 		var axis = chest + Vector2(-12 - 2. * arm_cycle, -16).rotated(angle)
 		var shoulder = (
 			.093 - .12 * brace + rate * .12 + .82 * arm_cycle + .84 * wind - 1.23 * hit + .34 * recoil - .27 * waiting
@@ -591,6 +612,27 @@ class _Pose:
 			dot(eye, 5, Color("ffb17d"))
 			dot(p + (Vector2(31, -46) if archer else Vector2(58, -57)).rotated(ang), 6, Color("ff6251"))
 
+	# Wing-local distances are fractions of the painted cut. All strands use
+	# the parent wing's own texture, rotation and opacity, including the far wing.
+	static func lace_wing(canvas: CanvasItem, xf: Transform2D, texture: Texture2D,
+			flat: PackedVector2Array, tint: Color, bat := false) -> void:
+		var knuckle := Vector2(.60,.13) if bat else Vector2(.71,.10)
+		var tips := [Vector2(.14,.20),Vector2(.19,.79),Vector2(.55,.95),Vector2(.90,.64)] if bat else [
+			Vector2(.10,.38),Vector2(.14,.84),Vector2(.54,.93),Vector2(.91,.79)]
+		var silk := Color("d3eaf5c7")*tint
+		for i in 3:
+			var start: Vector2 = tips[i]
+			var end: Vector2 = tips[i+1]
+			for depth in [.39,.68]:
+				var p := xf*knuckle.lerp(start,depth)
+				var q := xf*knuckle.lerp(end,depth)
+				var n := (q-p).orthogonal().normalized()*xf.x.length()*.0065
+				canvas.draw_primitive([p+n,q+n,q-n,p-n],[silk],flat,texture)
+			var a := xf*knuckle.lerp(start,.39)
+			var b := xf*knuckle.lerp(end,.68)
+			var normal := (b-a).orthogonal().normalized()*xf.x.length()*.004
+			canvas.draw_primitive([a+normal,b+normal,b-normal,a-normal],[silk],flat,texture)
+
 	func wings():
 		var f = sin(phase * TAU - .44)
 		var flap = (.35 * f - .18) * move - .2 * wind + .10 * hit
@@ -605,9 +647,73 @@ class _Pose:
 				Vector2(sz, sz),
 				Color("c5cde1") if i == 0 else Color.WHITE
 			)
+			var surface := Transform2D(flap+.26*i,Vector2.ONE*sz,0,base)
+			surface = surface.translated_local(Vector2(-93,-72)).scaled_local(Vector2(99,93))
+			if laced:
+				var uv := (CUTS.alpha_mane[0].position+Vector2(97.5,116.5))/SHEET.get_size()
+				lace_wing(canvas,surface,SHEET,PackedVector2Array([uv,uv,uv,uv]),body_tint)
+			if anchors != null:
+				anchors.wing = world*(surface*Vector2(.65,.58))
 		for i in 3:
 			var p = base + Vector2(-4 + 4 * i, -9 + 7 * i)
 			line(p, p + Vector2(-9, 9), TEAL, 3.3)
+
+	func wing_arm(joints: Array, side: float):
+		var beat := move * sin(TAU * phase + .35) * side
+		var sweep := move * cos(TAU * phase) * side + .25 * rest
+		var upper := .20 + .14 * beat + .32 * wind - .16 * hit + .15 * recoil
+		var fore := -.39 + .16 * sweep - .35 * wind + .47 * hit
+		if side < 0:
+			upper = -.21 + .13 * beat + .16 * wind - .05 * hit
+			fore = .18 + .23 * sweep + .22 * wind - .44 * hit
+		joints[0] = chest + Vector2(13 * side, -13).rotated(angle)
+		joints[1] = joints[0] + Vector2(57 * side * cos(upper), 57 * sin(upper))
+		joints[2] = joints[1] + Vector2(56 * side * cos(fore), 56 * sin(fore))
+
+	# Fan the original watercolor panels from the elbow. The two finger
+	# bones follow the wrist with softer motion at their trailing tips.
+	func arm_web(shoulder: Vector2, elbow: Vector2, wrist: Vector2, near: bool):
+		var side := 1. if near else -1.
+		var flank := hip + Vector2(13 * side, 1).rotated(angle)
+		var flutter := 7 * move * sin(TAU * phase - .5) * side + 3 * rest
+		var inner := flank.lerp(wrist, .33) + Vector2(-4, 60 + flutter)
+		var outer := flank.lerp(wrist, .81) + Vector2(6 * side, 73 + flutter)
+		var tips := [flank, inner, outer, wrist]
+		var coords := [Vector2(126,125), Vector2(94,129), Vector2(44,127), Vector2(48,53)]
+		var src: Vector2 = CUTS.wing[0].position
+		var scale := SHEET.get_size()
+		var center := (src+Vector2(115,28))/scale
+		var tint := body_tint * (Color(1.18, .99, 1.24) if near else Color("d4c3f3"))
+		var last := shoulder
+		var uv := (src+Vector2(132,65))/scale
+		var rim := PackedVector2Array([shoulder])
+		for i in 4:
+			var end: Vector2 = tips[i]
+			var start := last
+			var start_uv := uv
+			var end_uv: Vector2 = (src+coords[i])/scale
+			var steps := 1 if i == 0 else 4
+			for j in range(1,steps+1):
+				var u := float(j)/steps
+				var curve := u * (1.-u)
+				var point := start.lerp(end,u).lerp(elbow, .83 * curve)
+				var sample_uv := start_uv.lerp(end_uv,u).lerp(center, .40 * curve)
+				canvas.draw_primitive([elbow,last,point,elbow],[tint],[center,uv,sample_uv,center],SHEET)
+				rim.append(point)
+				last = point
+				uv = sample_uv
+		lines(rim,Color("302134"),4.)
+		for tip: Vector2 in [inner,outer]:
+			line(elbow,tip,Color("39283e"),5.)
+			line(elbow,elbow.lerp(tip,.94),Color("c29eb5") if near else Color("9b829e"),2.4)
+		if laced:
+			for i in 3:
+				line(elbow.lerp(tips[i],.48),elbow.lerp(tips[i+1],.53),Color("c9e6f0cb"),1.8)
+		for i in 3:
+			var seam := shoulder.lerp(elbow,.27+.19*i)
+			line(seam+Vector2(-3,9),seam+Vector2(3,15),TEAL,2.6)
+		if near and anchors != null:
+			anchors.wing = world*elbow.lerp(inner,.43)
 
 	func scarf(p):
 		var flap = sin(t * 7 + move * 1.2) * (7 + 8 * move) - 12*hit
@@ -637,26 +743,41 @@ class _Pose:
 		var upper = .09 - .65 * alt + .29 * hit
 		var e = far + Vector2(0, 55).rotated(upper)
 		var hand = e + Vector2(0, 50).rotated(upper - .85 - .3 * alt)
-		if running:
+		if membrane:
+			far = far_wing[0]
+			e = far_wing[1]
+			hand = far_wing[2]
+			arm_web(far,e,hand,false)
+			arm_web(bones[0],bones[1],bones[2],true)
+		elif running:
 			var amp = cos(TAU * phase + .16) * move
 			upper = .09 - .55 * brace + .12 * move - .82 * amp + .29 * hit
 			e = far + Vector2(0, 55).rotated(upper)
 			hand = (
 				e + Vector2(0, 50).rotated(upper - .85 - .61 * brace - .44 * move + .19 * sin(TAU * phase + .21) * move)
 			)
-		if winged and anchors == null:
+		if winged and not membrane and anchors == null:
 			wings()
 		if archer or spear:
 			hand = bowarm
 			e = hinge(far, hand, 64, 67, 1)
-		arm(far, e, hand, Color("c4bec1"))
+		if not (archer and replace_torso):
+			arm(far, e, hand, Color("c4bec1"))
+		if membrane and anchors != null:
+			# The silk sac and shell must remain visible over the trailing web.
+			layer("back")
 		skeleton_leg(0)
 		cut("pelvis", Vector2(210, 245), hip, angle * .36)
 		skeleton_leg(1)
 		# The motion follows the silhouette of the source study, including the small jaw.
-		cut("ribs", Vector2(211, 245), hip, angle)
+		if replace_torso:
+			layer("torso")
+		else:
+			cut("ribs", Vector2(211, 245), hip, angle)
 		if anchors != null:
 			layer("chest")
+		if archer and replace_torso:
+			arm(far,e,hand,Color("c4bec1"))
 		if spear:
 			scarf(head + Vector2(0, 7))
 		headbone(head, neckangle)
@@ -701,7 +822,10 @@ class _Pose:
 		if axe:
 			hand = nearhand + Vector2(85, 0).rotated(cleave - .39)
 		metal(far, hinge(far, hand, 74, 78, 1), hand, tint * .9)
-		cut("cuirass", Vector2(1046, 676), hip, angle, Vector2.ONE, tint)
+		if replace_torso:
+			layer("torso")
+		else:
+			cut("cuirass", Vector2(1046, 676), hip, angle, Vector2.ONE, tint)
 		if anchors != null:
 			layer("chest")
 		var helmet = q + Vector2(-1, -32)

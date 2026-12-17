@@ -11,6 +11,7 @@ const STEEL := ArmyTheme.HAIRLINE
 const CYAN := ArmyTheme.ICE
 const CRIMSON := ArmyTheme.DANGER
 const TRAY_Y := 618
+const LANES := ["上路", "下路"]
 const HEALTH := {"smart":"智能","always":"常显","minimal":"极简"}
 var inspected := {}
 const ORDERS := {Battle.ATTACK: "进攻", Battle.HOLD: "驻守", Battle.RETREAT: "撤退"}
@@ -274,7 +275,7 @@ func _mark(u, p: Vector2, action: String, color: Color, scale := 1.0) -> void:
 	u.draw_set_transform(Vector2.ZERO)
 
 
-func hold_seconds(v: Dictionary) -> int:
+static func hold_seconds(v: Dictionary) -> int:
 	return ceili(maxi(0,v.wave.time_limit_ticks-v.tick)/float(C.TICK_HZ))
 
 
@@ -284,12 +285,14 @@ func _meter(u,left: float,w: float,text: String,value: float,cap: float,tint: Co
 	u.draw_rect(Rect2(left,45,w*clampf(value/maxf(cap,1),0,1),4),tint)
 
 
-func _objective(u,v: Dictionary,x: float) -> void:
-	var secs := hold_seconds(v)
+static func objective_label(v: Dictionary) -> String:
+	return _objective_state(v).text
+
+
+static func _objective_state(v: Dictionary) -> Dictionary:
 	if v.wave.wave_type=="timed_hold":
-		u.icon("hourglass",Vector2(x-100,30),40)
-		u.label("坚守   %d 秒"%secs,x+8,30,24,u.RED if secs<=10 else u.ICE,true)
-		return
+		var secs := hold_seconds(v)
+		return {"text":"坚守   %d 秒"%secs,"seconds":secs}
 	if v.wave.wave_type=="boss_hunt":
 		var title: String = v.wave.get("boss_name","无冕骨王")
 		for unit in v.units:
@@ -302,19 +305,42 @@ func _objective(u,v: Dictionary,x: float) -> void:
 				title += " · 狂怒"
 			if warning:
 				title += " · 重击"
-			_meter(u,x-163,326,"%s   %d / %d"%[title,unit.hp,unit.initial_max_hp],unit.hp,unit.initial_max_hp,CRIMSON)
-			if enrage_left>0:
-				u.panel(Rect2(x-138,75,276,47),Color("411824de"),u.RED)
-				u.label("血月狂怒 · 双路禁卫",x,98,21,u.RED,true)
-			return
+			return {"text":"%s   %d / %d"%[title,unit.hp,unit.initial_max_hp],
+				"value":unit.hp,"cap":unit.initial_max_hp}
 		for row in v.wave.plan:
 			if row.kind in Units.BOSSES:
-				u.label("%s  %ds · %s"%[title,ceili((row.due_tick-v.tick)*C.STEP),u.LANES[v.wave.boss_lane]],x,30,21,u.RED,true)
-				return
-	var objective := "敌营" if v.window_open else "清场"
+				return {"text":"%s  %ds · %s"%[title,ceili((row.due_tick-v.tick)*C.STEP),LANES[v.wave.boss_lane]]}
+	var objective := "敌营"
 	if v.wave.wave_type=="timed_siege":
 		objective = "破垒  %.1fs"%maxf(0,(v.wave.time_limit_ticks-v.tick)*C.STEP)
-	_meter(u,x-136,272,"%s    %d / %d"%[objective,v.camp_hp,v.wave.camp_hp],v.camp_hp,v.wave.camp_hp,CRIMSON)
+	elif v.wave.wave_type=="normal":
+		# The last dispatch ends breach victory even while the production window is open.
+		var summary: Dictionary = v.get("summary",{})
+		var pending: int = summary.get("pending",1 if v.window_open else 0)
+		if pending==0:
+			var alive := 0
+			for unit in v.units:
+				if unit.enemy:
+					alive += 1
+			return {"text":"清场 · 剩余 %d 敌"%alive,"value":alive,"cap":maxi(1,summary.get("plan_total",alive))}
+	return {"text":"%s    %d / %d"%[objective,v.camp_hp,v.wave.camp_hp],"value":v.camp_hp,"cap":v.wave.camp_hp}
+
+
+func _objective(u,v: Dictionary,x: float) -> void:
+	var goal := _objective_state(v)
+	if v.wave.wave_type=="timed_hold":
+		u.icon("hourglass",Vector2(x-100,30),40)
+		u.label(goal.text,x+8,30,24,u.RED if goal.seconds<=10 else u.ICE,true)
+	elif v.wave.wave_type=="boss_hunt":
+		if not goal.has("value"):
+			u.label(goal.text,x,30,21,u.RED,true)
+			return
+		_meter(u,x-163,326,goal.text,goal.value,goal.cap,CRIMSON)
+		if enrage_left>0:
+			u.panel(Rect2(x-138,75,276,47),Color("411824de"),u.RED)
+			u.label("血月狂怒 · 双路禁卫",x,98,21,u.RED,true)
+	else:
+		_meter(u,x-136,272,goal.text,goal.value,goal.cap,CRIMSON)
 
 
 func _top(u,v: Dictionary,w: float) -> void:

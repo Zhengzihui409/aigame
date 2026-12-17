@@ -106,6 +106,20 @@ const CELLS := {
 		"iron": [Rect2(20, 542, 472, 452), Vector2(236.0, 451)],
 		"tomb": [Rect2(532, 559, 472, 418), Vector2(236.0, 418)],
 	},
+	"fusion_parts_wc": {
+		"bone_marrow": [Rect2(20, 42, 472, 428), Vector2(236.0, 428)],
+		"wolf_fang": [Rect2(532, 73, 472, 365), Vector2(236.0, 364)],
+		"leech_fang": [Rect2(1044, 53, 472, 406), Vector2(236.0, 405)],
+		"frost_touch": [Rect2(1556, 57, 472, 397), Vector2(236.0, 397)],
+		"volatile_core": [Rect2(30, 532, 451, 472), Vector2(225.5, 470)],
+		"web_silk_body": [Rect2(532, 573, 472, 389), Vector2(236.0, 378)],
+		"cuirass_heart": [Rect2(1060, 532, 439, 472), Vector2(219.5, 472)],
+		"rib_heart": [Rect2(1570, 532, 444, 472), Vector2(222.0, 472)],
+		"plate_beast": [Rect2(20, 1150, 472, 260), Vector2(236.0, 260)],
+		"rib_venom": [Rect2(567, 1044, 401, 472), Vector2(200.5, 471)],
+		"combo_silk_heart": [Rect2(1079, 1044, 402, 472), Vector2(201.0, 472)],
+		"combo_shell_silk": [Rect2(1556, 1070, 472, 420), Vector2(236.0, 420)],
+	},
 }
 
 ## Shared palette, fonts and paint helpers. Atlas regions and feet above are
@@ -313,19 +327,29 @@ static func draw_organ_wc(canvas: CanvasItem, organ_id: String, rect: Rect2, sil
 	_cell(canvas, "organs_wc", organ_id, rect, INK if silhouette else Color.WHITE)
 
 
+static func _body_piece(id: String) -> String:
+	return "web_silk_body" if id == "web_silk" else id
+
+
 static func _graft_key(id: String) -> String:
+	id = _body_piece(id)
+	if CELLS.fusion_parts_wc.has(id):
+		return "fusion_parts_wc"
 	if CELLS.graft_parts_wc.has(id):
 		return "graft_parts_wc"
-	return "wings_wc" if CELLS.wings_wc.has(id) else "organs_wc"
+	return "wings_wc" if CELLS.wings_wc.has(id) else ""
 
 
 static func graft_region(id: String) -> Rect2:
-	return CELLS[_graft_key(id)][id][0]
+	var key := _graft_key(id)
+	return CELLS[key][_body_piece(id)][0] if not key.is_empty() else Rect2()
 
 
 static func draw_graft_wc(canvas: CanvasItem, organ_id: String, rect: Rect2, flip_x := false,
 		tint := Color.WHITE) -> void:
-	_cell(canvas, _graft_key(organ_id), organ_id, rect, tint, flip_x)
+	var key := _graft_key(organ_id)
+	if not key.is_empty():
+		_cell(canvas, key, _body_piece(organ_id), rect, tint, flip_x)
 
 
 static func draw_landmark_wc(canvas: CanvasItem, id: String, rect: Rect2, tint := Color.WHITE) -> void:

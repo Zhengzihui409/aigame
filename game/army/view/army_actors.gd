@@ -11,6 +11,7 @@ const BONE := Color("f0efda")
 const SOUL := Color("39ffae")
 const RED := Color("ff3d35")
 const Units = preload("res://army/data/units.gd")
+const Profile = preload("res://army/sim/army_profile.gd")
 const ROWS := ["skeleton","bone_thrall","spider","wolf","bat","iron_guard","archer","brute",
 	"bone_guard","enemy_archer","armored","enemy_wolf","enemy_spider","enemy_brute","boss_monarch",
 	"necromancer","wraith","enemy_mage","enemy_wraith"] + Units.STAGE_BOSSES
@@ -23,6 +24,14 @@ const ArmyWcRig = preload("res://army/view/army_wc_rig.gd")
 const TILE := 192
 const PARTS := ["bat_wing","thorn_shell","bone_marrow","iron_plate","web_silk",
 	"venom_sac","giant_heart","wolf_fang","leech_fang","keen_eye","soul_siphon","frost_touch","volatile_core"]
+# First option is the fixed appearance, including on pre-variant saves.
+const FUSION_VARIANTS := {
+	"skeleton": {
+		"web_silk": [{"id":"back","label":"身后丝囊"}, {"id":"wrist","label":"挥手放丝"}],
+		"bat_wing": [{"id":"back","label":"身后蝠翼"}, {"id":"arm_membrane","label":"双手连翼"}],
+		"keen_eye": [{"id":"brow","label":"额骨鹰瞳"}, {"id":"palm","label":"手心骨眼"}],
+	},
+}
 const RELICS := ["empty_coffin_drum","stitch_needle","soul_bell","lantern_path","blank_deed","vigil_candle"]
 const LORDS := ["warden","stitcher","harbinger"]
 const ALIAS := {"enemy_bone":"bone_guard","enemy_armor":"armored"}
@@ -56,6 +65,19 @@ const BODY_SOCKETS := {
 	"wraith":[Vector2(-.115,-.40),Vector2(.055,-.51),Vector2(-.06,-.58),
 		Vector2(.215,-.70),Vector2(.247,-.62),Vector2(.22,-.46)],
 }
+# Per-host lengths in body heights, fitted to the shoulder, jaw and distal
+# limb on each painting. Columns: crest, muzzle, hooks, ice, core, spinneret.
+const GRAFT_FIT := {
+	"skeleton": [0., .153, .128, .202, .145, .292],
+	"spider": [.33, .26, .22, .236, .249, 0.],
+	"archer": [.21, .142, .124, .181, .138, .271],
+	"wolf": [.38, 0., .207, .275, .216, .372],
+	"bat": [.235, .177, .151, .173, .143, .245],
+	"iron_guard": [.273, .177, .148, .239, .191, .342],
+	"brute": [.284, .192, .165, .254, .222, .35],
+	"necromancer": [.193, .106, .098, .144, .137, .258],
+	"wraith": [.189, .121, .107, 0., .142, .241],
+}
 # Foreground sleeve / hand contours on the two unsplit caster paintings,
 # in pixels relative to each tight cell. Reuse the original paint when a
 # chest transplant reaches underneath the sleeve.
@@ -68,6 +90,7 @@ const SLEEVE := {
 		Vector2(260,327),Vector2(228,376),Vector2(203,391)],
 }
 const NO_GRAFTS := []
+const NO_VARIANTS := {}
 const LAYERS := {
 	"bat_wing":"back", "thorn_shell":"back", "bone_marrow":"back", "web_silk":"back",
 	"venom_sac":"back", "soul_siphon":"back", "iron_plate":"chest", "giant_heart":"chest",
@@ -85,6 +108,42 @@ var paused := false
 var bar_mode := "smart"
 var motion := {}
 var opacity := {}
+var visual_variants := {}
+var _variant_revision := 0
+
+
+static func available_variants(kind: String, organs: Array) -> Array:
+	var result := []
+	for id in FUSION_VARIANTS.get(kind,{}):
+		if id in organs and id != Units.DEFS[kind].native:
+			result.append({"organ":id,"options":FUSION_VARIANTS[kind][id]})
+	return result
+
+
+static func resolved_variants(kind: String, organs: Array, chosen := {}) -> Dictionary:
+	var result := {}
+	for entry in available_variants(kind,organs):
+		var id: String = entry.organ
+		result[id] = entry.options[0].id
+		for option in entry.options:
+			if chosen.get(id) == option.id:
+				result[id] = option.id
+				break
+	return result
+
+
+func set_visual_variants(map: Dictionary) -> void:
+	if visual_variants == map:
+		return
+	visual_variants = map.duplicate(true)
+	_variant_revision += 1
+
+
+static func _unit_variants(u: Dictionary, preferences: Dictionary) -> Dictionary:
+	if preferences.is_empty() or u.enemy or not FUSION_VARIANTS.has(u.kind):
+		return {}
+	var chosen = preferences.get(Profile.creation_key(u.kind,u.organs))
+	return resolved_variants(u.kind,u.organs,chosen) if chosen is Dictionary else {}
 
 
 static func _row(kind: String, enemy: bool) -> String:
@@ -118,7 +177,7 @@ static func _region(kind: String, enemy: bool, enraged: bool) -> Dictionary:
 
 # Envelope for the neutral pose, including bow tips, floating tails and
 # wing roots. The drawing itself shares the battlefield's layered path.
-static func _frame(kind: String, mounts: Array, part: Dictionary) -> Rect2:
+static func _frame(kind: String, mounts: Array, part: Dictionary, variants := NO_VARIANTS) -> Rect2:
 	var frame := Rect2(-part.foot/part.region.size.y,part.region.size/part.region.size.y)
 	match kind:
 		"skeleton": frame = Rect2(-.27,-1.02,.58,1.06)
@@ -131,7 +190,10 @@ static func _frame(kind: String, mounts: Array, part: Dictionary) -> Rect2:
 		# Leave room for the staff light and the three trailing wisps.
 		"necromancer": frame = Rect2(-.46,-1.04,1.05,1.02)
 		"wraith": frame = Rect2(-.62,-1.14,1.14,1.04)
-	if "bat_wing" in mounts:
+	if "bat_wing" in mounts and variants.get("bat_wing") == "arm_membrane":
+		# Leave the leading wrist room for a silk nozzle or a palm eye.
+		frame = frame.merge(Rect2(-.43,-1.02,.93,1.07))
+	elif "bat_wing" in mounts:
 		var large := kind in ["wolf","spider"]
 		var top := -1.47 if large else (-1.34 if kind == "brute" else -1.20)
 		frame = frame.merge(Rect2(-1.12 if large else -.80,top,1.25,1.15))
@@ -146,7 +208,7 @@ static func _frame(kind: String, mounts: Array, part: Dictionary) -> Rect2:
 
 
 static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2,
-		enemy := false, enraged := false) -> void:
+		enemy := false, enraged := false, variants := {}) -> void:
 	var part := _region(kind,enemy,enraged)
 	if part.is_empty() or not rect.has_area():
 		return
@@ -154,11 +216,12 @@ static func draw_portrait(canvas: CanvasItem, kind: String, organs: Array, rect:
 		ArmyTheme._paint(canvas,part.texture,part.region,rect,Color.WHITE)
 		return
 	var mounts := _mounts(kind,organs)
-	var frame := _frame(kind,mounts,part)
+	var selected := resolved_variants(kind,organs,variants)
+	var frame := _frame(kind,mounts,part,selected)
 	var h := minf(rect.size.x/frame.size.x,rect.size.y/frame.size.y)*.96
 	var pose := {"pos":rect.get_center()-frame.get_center()*h,"height":h,"organs":organs,
 		"time":.0,"move_weight":.0,"walk_phase":.0,"attack_hit":.0,"hurt":.0,
-		"attack_wind":.0,"enemy":false,"mounts":mounts}
+		"attack_wind":.0,"enemy":false,"mounts":mounts,"variants":selected}
 	_body_wc(canvas,kind,pose,part)
 
 
@@ -184,19 +247,22 @@ static func draw_lord_crest(canvas: CanvasItem, lord_id: String, rect: Rect2) ->
 
 
 static func draw_live_preview(canvas: CanvasItem, kind: String, organs: Array, rect: Rect2,
-		time: float, attack_pulse := 0.0, highlight_organs := NO_GRAFTS, highlight_strength := 0.0) -> void:
+		time: float, attack_pulse := 0.0, highlight_organs := NO_GRAFTS, highlight_strength := 0.0,
+		variants := {}) -> void:
 	var part := _region(kind,false,false)
 	if part.is_empty() or not rect.has_area():
 		return
 	var mounts := _mounts(kind,organs)
-	var frame := _frame(kind,mounts,part)
+	var selected := resolved_variants(kind,organs,variants)
+	var frame := _frame(kind,mounts,part,selected)
 	var h := minf(rect.size.y/(frame.size.y+.18),rect.size.x/maxf(1.25,frame.size.x+.38))
 	var p := rect.get_center()-frame.get_center()*h
 	var move := .52+.46*sin(time*1.45)
 	var args := {"pos":p,"height":h,"organs":organs,"time":time,"move_weight":move,
 		"walk_phase":ArmyWcRig.walk_phase(kind,time*h*.82,h,organs) if ArmyWcRig.has_rig(kind) else fposmod(time,1),
 		"attack_hit":attack_pulse,"hurt":0.0,"attack_wind":0.0,"enemy":false,"mounts":mounts,
-		"highlight_organs":highlight_organs,"highlight_strength":highlight_strength}
+		"highlight_organs":highlight_organs,"highlight_strength":highlight_strength,
+		"variants":selected}
 	_body_wc(canvas,kind,args,part)
 
 
@@ -219,18 +285,45 @@ static func _graft_layer(canvas: CanvasItem, layer: String, s: Dictionary, a: Di
 	if layer == "back":
 		a.graft_points.jaw = s.jaw.origin
 		a.graft_points.chest = s.chest.origin
+	elif layer == "torso":
+		_attachment(canvas,"venom_sac" if a.torso == "rib_venom" else "giant_heart",s,a,a.torso)
+		return
 	elif layer == "pre_near_arm":
 		# The cold reflected light falls behind the swinging wrist.
 		if a.get("graft_organ","") == "frost_touch" and "frost_touch" in a.mounts:
 			_light(canvas,s.near_arm.origin,.18*a.height,Color(ICE,.62*a.graft_pulse))
 		return
+	if layer == "front":
+		# The cuff goes on first. A palm eye and a nozzle lie on its outside.
+		if "frost_touch" in a.mounts:
+			_attachment(canvas,"frost_touch",s,a,"frost_touch")
+		if "web_silk" in a.mounts and a.variants.get("web_silk") == "wrist":
+			_attachment(canvas,"web_silk",s,a,"web_silk")
+		if "keen_eye" in a.mounts and a.variants.get("keen_eye") == "palm":
+			_attachment(canvas,"keen_eye",s,a,"keen_eye")
+		return
 	for id in a.mounts:
+		if id == "bat_wing" and a.host == "skeleton":
+			# The rig paints both wings (or both moving arm webs) and their seams.
+			continue
+		if (id == "giant_heart" and not a.torso.is_empty()) or (id == "venom_sac" and a.torso == "rib_venom"):
+			continue
+		if id == "web_silk" and (a.shell_silk or a.torso == "combo_silk_heart"):
+			continue
+		if (id == "web_silk" and a.variants.get(id) == "wrist") or (id == "keen_eye" and a.variants.get(id) == "palm"):
+			continue
 		# These grafts sit on the visible side of the wing or cloak.
 		var surface: String = LAYERS[id]
-		if (a.host=="bat" and id=="bone_marrow") or (a.host=="necromancer" and id in ["web_silk","venom_sac"]):
+		if (a.host == "bat" and id in ["bone_marrow","web_silk","thorn_shell","venom_sac"]) or (
+				a.host == "necromancer" and (id in ["bone_marrow","web_silk","venom_sac"] or (id == "thorn_shell" and a.shell_silk))):
 			surface = "chest"
 		if surface == layer:
-			_attachment(canvas,id,s,a)
+			var piece: String = id
+			if id == "thorn_shell" and a.shell_silk:
+				piece = "combo_shell_silk"
+			elif id == "iron_plate" and a.host in ["spider","wolf","bat"]:
+				piece = "plate_beast"
+			_attachment(canvas,id,s,a,piece)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 
@@ -238,8 +331,9 @@ static func _graft_layer(canvas: CanvasItem, layer: String, s: Dictionary, a: Di
 # samples a pale opaque highlight, so a suture needs no material switch.
 class GraftInk:
 	const PAPER := {"graft_parts_wc":Vector2(905.5,814.5),"wings_wc":Vector2(744.5,363.5),
-		"organs_wc":Vector2(348.5,62.5)}
+		"fusion_parts_wc":Vector2(1338.5,109.5)}
 	static var cuts := {}
+	static var reversed := {}
 	var texture: Texture2D
 	var uv: PackedVector2Array
 	var flat: PackedVector2Array
@@ -269,19 +363,24 @@ class GraftInk:
 		canvas.draw_primitive([p+n,q+n,q-n,p-n],[tint],flat,texture)
 
 
-static func _attachment(canvas: CanvasItem, id: String, s: Dictionary, a: Dictionary) -> void:
+static func _attachment(canvas: CanvasItem, id: String, s: Dictionary, a: Dictionary, piece: String) -> void:
 	var kind: String = a.host
 	var mounts: Array = a.mounts
+	var fit: Array = GRAFT_FIT[kind]
+	var shared_silk := piece in ["combo_shell_silk","combo_silk_heart"]
+	var trigger: String = a.get("graft_organ","")
 	var stride: float = sin(a.walk_phase*TAU)*a.move_weight
 	var wave := sin(a.time*4.2+.7)
-	var flash: float = a.graft_pulse if a.get("graft_organ","") == id else 0.
+	var flash: float = a.graft_pulse if trigger == id or (shared_silk and trigger == "web_silk") else 0.
 	var mark: float = a.get("highlight_strength",0.)
-	if mark > 0 and id not in a.highlight_organs:
+	if mark > 0 and id not in a.highlight_organs and not (shared_silk and "web_silk" in a.highlight_organs):
 		mark = 0.
 	var beast := kind in ["spider","wolf","bat"]
 	var wide := kind in ["iron_guard","brute"]
 	var factor := 1.39 if beast else (1.14 if wide else 1.)
 	var compact := .82 if mounts.size() >= 6 else 1.
+	var wrist: bool = a.variants.get("web_silk") == "wrist"
+	var palm: bool = a.variants.get("keen_eye") == "palm"
 	var joint: Transform2D = s.back
 	var offset := Vector2.ZERO
 	var pivot := Vector2(.5,.5)
@@ -292,40 +391,77 @@ static func _attachment(canvas: CanvasItem, id: String, s: Dictionary, a: Dictio
 	var tint: Color = a.get("exit_tint",Color.WHITE)
 	tint.a *= 1.-smoothstep(.55,1.,a.get("dead",0.))
 	var anchor := Vector2(.5,.5)
-	match id:
+	match piece:
+		"rib_heart","rib_venom","combo_silk_heart","cuirass_heart":
+			# Replace the original torso at its neck-to-pelvis pivot. Keep
+			# the shoulder and feet fixed while the cage expands with the beat.
+			joint = s.chest
+			var guard := piece == "cuirass_heart"
+			var beat := pow(maxf(.0,sin(a.time*8.1)),4.) if id == "giant_heart" else .28*wave
+			size *= (.592 if guard else .307)*(1.+.037*beat+.024*flash)
+			offset = Vector2(.016,.060) if guard else Vector2(.019,.019)
+			anchor = Vector2(.70,.57) if guard else Vector2(.56,.55)
+			if id == "venom_sac":
+				anchor = Vector2(.38,.53)
+			else:
+				hue = Color("fb4737")
+				tint *= Color(1.+.24*beat,1.,1.)
 		"bat_wing":
-			# The skeleton retains its two dedicated cuts in the rig.
 			size *= .57*factor
 			turn = .12*wave+.24*stride-.15*a.attack_wind+.1*a.attack_hit
 			pivot = Vector2(.94,.79)
 			anchor = Vector2(.66,.53)
+		"combo_shell_silk":
+			size *= (.368 if not beast else .50)*compact
+			if kind == "bat":
+				size *= .66
+			turn = -.12+.044*stride-.095*flash
+			pivot = Vector2(.84,.48)
+			anchor = Vector2(.39,.31)
+			offset = Vector2(.017,.047) if not beast else Vector2(.055,.044)
 		"thorn_shell":
 			size *= .274*factor*compact*(1.+.09*flash)
 			turn = -.19+.06*stride-.22*flash
 			pivot = Vector2(.74,.57)
 			anchor = Vector2(.32,.33)
 		"bone_marrow":
-			size *= .205*factor*compact
+			size *= fit[0]*compact
 			turn = -.14 if beast else -.40
 			mirror = true
 			pivot = Vector2(.83,.84)
-			offset = Vector2(0,-.05 if "thorn_shell" in mounts else -.01)
+			offset = Vector2(.016,-.025 if "thorn_shell" in mounts else .02)
+			if "thorn_shell" in mounts:
+				turn += .52
+				if kind == "necromancer":
+					# Keep the crest above the carapace on the near shoulder.
+					offset = Vector2(.022,-.094)
 		"web_silk":
-			joint = s.hip
 			var squeeze := maxf(flash,maxf(a.attack_wind*.82,a.attack_hit*.65))
-			size *= .30*factor*compact
+			joint = s.near_arm if wrist else s.hip
+			size *= (.193 if wrist else float(fit[5]))*compact
 			size *= Vector2(1.-.29*squeeze,1.+.09*squeeze)
-			turn = -.28+.08*stride+.035*wave
-			pivot = Vector2(.93,.46)
-			anchor = Vector2(.68,.74)
-			offset = Vector2(-.03,-.025) if beast else Vector2(-.012,-.009)
+			mirror = not wrist
+			# The brush faces right, nozzle at (0.82,0.76), root at (0.11,0.16).
+			pivot = Vector2(.11 if wrist else .89,.16)
+			anchor = Vector2(.82 if wrist else .18,.76)
+			turn = -.63+.09*stride if wrist else .38+.08*stride+.035*wave
+			offset = Vector2(-.099,-.036 if palm else -.017) if wrist else Vector2(-.012,-.076)
+			if wrist and "frost_touch" in mounts:
+				offset.y -= .041
+			if kind == "wolf":
+				turn = .79+.075*stride
+				offset = Vector2(-.023,-.085)
+			elif kind == "bat":
+				offset = Vector2(.017,-.07)
+			elif kind == "brute":
+				offset = Vector2(-.046,-.10)
 		"venom_sac":
 			joint = s.hip
 			mirror = true
 			pivot = Vector2(.89,.10)
 			offset = Vector2(-.03,-.098)*factor
-			if "web_silk" in mounts:
-				offset = Vector2(-.04,-.017)*factor
+			if "web_silk" in mounts and not wrist:
+				offset = Vector2(-.032,.014)*factor
 			turn = .14+.123*stride+.06*wave
 			size *= .228*factor*compact*(1.+.07*flash)
 			anchor = Vector2(.41,.61)
@@ -337,19 +473,33 @@ static func _attachment(canvas: CanvasItem, id: String, s: Dictionary, a: Dictio
 			turn = -.26+.07*wave+.075*stride
 			if "thorn_shell" in mounts:
 				turn += .34
-				size *= 1.14
-		"iron_plate":
+				offset = Vector2(0,.081)
+			if mounts.size() >= 6:
+				size *= .76
+				offset = Vector2(-.005,.125)*factor
+		"iron_plate","plate_beast":
 			joint = s.back if beast else s.chest
-			size *= .236 if not beast else .471
+			size *= .236 if not beast else .60
 			if wide:
 				size *= 1.25
 			if beast:
-				offset = Vector2(.038,.046) if kind == "bat" else Vector2(.07,.124)
-				turn = -.86
+				offset = Vector2(.01,.035)
+				turn = -.09
 				if kind == "bat":
-					size *= .64
+					size *= .55
+					offset = Vector2(-.04,.068)
+				elif kind == "wolf":
+					offset = Vector2(.015,.095)
+					turn = -.19
+				else:
+					size *= 1.14
+					offset = Vector2(.018,-.01)
 			else:
 				offset = Vector2(.018,.014)
+				if not a.torso.is_empty() or "giant_heart" in mounts:
+					size *= .64
+					offset = Vector2(-.077,-.028)
+					turn = -.33
 			offset.x += .015*flash*sin(flash*35.)
 			turn += .09*flash*sin(flash*27.)
 		"giant_heart","volatile_core":
@@ -359,69 +509,104 @@ static func _attachment(canvas: CanvasItem, id: String, s: Dictionary, a: Dictio
 				size *= .148*factor*(1.+.10*beat+.025*wave+.026*absf(stride))
 				offset = Vector2(.026,.002)
 			else:
-				size *= .132*factor*(1.+.037*wave)
-				offset = Vector2(-.059,.059) if "giant_heart" in mounts else Vector2(.018,.03)
+				size *= fit[4]*(1.+.037*wave)
+				offset = Vector2(-.052,.134) if not a.torso.is_empty() or "giant_heart" in mounts else Vector2(.018,.03)
+				if kind == "iron_guard":
+					offset = Vector2(.041,.211)
+				elif kind == "bat":
+					offset = Vector2(.071,.083)
 				hue = Color("ff6627")
 			if beast:
 				offset.x -= .075 if kind == "wolf" else .03
 			size *= compact
 		"keen_eye":
-			joint = s.brow
+			joint = s.near_arm if palm else s.brow
 			size *= .141 if kind in ["skeleton","archer"] else (.153 if beast else .095)
 			turn = -.09
+			if palm:
+				size *= .83+.05*wave
+				offset = Vector2(.021,.017)
+				turn = -.37
+				hue = Color("ffb041")
 		"wolf_fang","leech_fang":
 			joint = s.jaw
-			size *= (.101 if id == "wolf_fang" else .122)*factor
-			pivot = Vector2(.26,.16) if id == "wolf_fang" else Vector2(.50,.18)
-			mirror = id == "wolf_fang"
-			turn = -.09+.09*a.attack_hit
+			size *= fit[1] if id == "wolf_fang" else fit[2]
+			pivot = Vector2(.36,.30) if id == "wolf_fang" else Vector2(.22,.35)
+			turn = -.095+.16*a.attack_hit
+			anchor = Vector2(.78,.53)
 			if "leech_fang" in mounts and "wolf_fang" in mounts:
-				offset.x = .025 if id == "wolf_fang" else -.024
+				offset = Vector2(.012,-.01) if id == "wolf_fang" else Vector2(-.022,.029)
 				size *= .79
 		"frost_touch":
 			joint = s.near_arm
-			size *= .165*factor
-			turn = .8
-			pivot = Vector2(.48,.59)
+			size *= fit[3]
+			turn = -.52
+			pivot = Vector2(.50,.47)
+			anchor = Vector2(.81,.77)
 			if beast:
-				offset = Vector2(-.064,0)
+				offset = Vector2(-.051,0)
+			if kind == "brute":
+				turn = .89
+			elif kind == "necromancer":
+				turn = .29
+			elif wrist or palm:
+				offset = Vector2(-.028,.042)
+				size *= .82
 			hue = ICE
 	# Source bounds are tight, so the pivot and emitter always refer to
 	# the actual fitted ink, including non-square lantern and silk cuts.
 	var rig_scale: float = a.socket_scale
 	var bone := joint.scaled_local(Vector2.ONE*rig_scale)
 	var xf := bone*Transform2D(turn,Vector2.ONE,0,offset)
-	var region: Rect2 = ArmyTheme.graft_region(id)
+	var region: Rect2 = ArmyTheme.graft_region(piece)
 	var ink := region.size*minf(size.x/region.size.x,size.y/region.size.y)
-	if id == "web_silk":
+	if piece == "web_silk":
 		# Compress the silk along its own axis, holding its root stationary.
-		ink.y = size.y*region.size.y/region.size.x
+		ink = Vector2(size.x,size.y*region.size.y/region.size.x)
 	var dst := Rect2(-ink*pivot,ink)
 	var emitter := dst.position+ink*anchor
 	var point := xf*emitter
 	a.graft_points[id] = point
-	if a.has("graft_bounds") and (id != "bat_wing" or kind != "skeleton"):
+	# If both structures are worn, the hammock supports the heart and the
+	# outlet under the shell remains the single physical source of the cast.
+	if shared_silk and (piece == "combo_shell_silk" or not a.shell_silk):
+		var outlet := Vector2(.29,.85) if piece == "combo_shell_silk" else Vector2(.76,.63)
+		a.graft_points.web_silk = xf*(dst.position+ink*outlet)
+		if trigger == "web_silk":
+			point = a.graft_points.web_silk
+			hue = ICE
+	if a.has("graft_bounds"):
 		a.graft_bounds = a.graft_bounds.merge(xf*dst)
 	canvas.draw_set_transform_matrix(xf)
 	if flash > 0 or mark > 0:
 		tint *= Color.WHITE+Color(hue.r,hue.g,hue.b,0)*flash*.92+Color(.32,.77,.89,0)*mark
-	if not GraftInk.cuts.has(id):
-		GraftInk.cuts[id] = GraftInk.new(id,mirror)
-	var brush: GraftInk = GraftInk.cuts[id]
-	if id == "bat_wing" and kind != "skeleton":
-		canvas.draw_set_transform_matrix(xf*Transform2D(-.34,Vector2(.83,.81),0,Vector2.ZERO))
-		brush.paint(canvas,dst,tint*Color("b5c1da"))
-		canvas.draw_set_transform_matrix(xf)
-	if id != "bat_wing" or kind != "skeleton":
+	var cuts := GraftInk.reversed if mirror else GraftInk.cuts
+	if not cuts.has(piece):
+		cuts[piece] = GraftInk.new(piece,mirror)
+	var brush: GraftInk = cuts[piece]
+	if id == "bat_wing":
+		for side in 2:
+			var wing := xf*Transform2D(-.34,Vector2(.83,.81),0,Vector2.ZERO) if side == 0 else xf
+			canvas.draw_set_transform_matrix(wing)
+			brush.paint(canvas,dst,tint*Color("b5c1da") if side == 0 else tint)
+			if "web_silk" in a.organs or kind == "spider":
+				ArmyWcRig._Pose.lace_wing(canvas,Transform2D(0,dst.size,0,dst.position),
+					brush.texture,brush.flat,tint)
+	else:
 		brush.paint(canvas,dst,tint)
-	if id == "web_silk":
+	if piece == "web_silk":
 		brush.line(canvas,emitter-Vector2(.008,.009),emitter+Vector2(.009,-.008),INK*tint,.028*factor)
 		brush.line(canvas,emitter-Vector2(.008,.009),emitter+Vector2(.009,-.008),ICE*tint,.007)
-	if id in ["bat_wing","venom_sac","web_silk","soul_siphon","thorn_shell"]:
+	if piece in ["bat_wing","venom_sac","web_silk","soul_siphon","thorn_shell","combo_shell_silk","bone_marrow"]:
 		# Tendons bridge the ink to the joint, rather than swinging with
 		# the free end. Work in socket space so the stitch pitch stays fixed.
 		canvas.draw_set_transform_matrix(bone)
-		var root: Vector2 = offset+(-pivot+Vector2(.66,.38))*ink
+		var stitch := Vector2(.66,.38)
+		if piece == "web_silk":
+			stitch = Vector2(.17 if wrist else .83,.24)
+		elif piece == "bone_marrow":
+			stitch = Vector2(.80,.86)
+		var root: Vector2 = offset+(-pivot+stitch)*ink
 		root = offset+(root-offset).rotated(turn)
 		if id == "bat_wing":
 			root = Vector2(-.035,-.023).rotated(turn)
@@ -430,20 +615,9 @@ static func _attachment(canvas: CanvasItem, id: String, s: Dictionary, a: Dictio
 		for i in 2:
 			var seam := root.lerp(Vector2.ZERO,.24+.36*i)
 			brush.line(canvas,seam-Vector2(.006,-.012),seam+Vector2(.006,-.012),ICE*tint,.006)
-	elif id == "giant_heart" and kind in ["skeleton","archer"] and "iron_plate" not in mounts:
-		# Two foreground ribs tuck the lower lobe into the original chest.
-		for i in 2:
-			var start := Vector2(-.069,.026*i-.006)
-			brush.line(canvas,start,start+Vector2(.05,.014),Color("594840")*tint,.015)
-			brush.line(canvas,start,start+Vector2(.05,.014),Color("d4c5b2")*tint,.009)
-	elif id == "frost_touch":
-		for i in 3:
-			var base := Vector2(-.05+.033*i,0)
-			canvas.draw_primitive([base,base+Vector2(.019,-.079+.016*i),base+Vector2(.031,.011),base],
-				[ICE*tint],brush.flat,brush.texture)
 	canvas.draw_set_transform(Vector2.ZERO)
 	var glow := maxf(mark,flash)
-	if id == "soul_siphon" or id == "volatile_core":
+	if id == "soul_siphon" or id == "volatile_core" or (palm and id == "keen_eye"):
 		glow += .26+.09*wave
 	if glow > 0:
 		var radius: float = a.height*(.10+.13*glow)*factor
@@ -589,6 +763,10 @@ static func _bat_body(canvas: CanvasItem, a: Dictionary, flap: float, tint: Colo
 		var wing_scale := scale*Vector2(-side*(.94-.13*flap),.81+.13*flap)
 		_piece(canvas,a.body_xf,"bat_wing",Vector2(296,310),
 			Vector2(side*9,-51)*scale,side*(.57*flap-.52*a.attack_hit),wing_scale,tint)
+		if "web_silk" in a.get("mounts",NO_GRAFTS):
+			var cut: Rect2 = ArmyWcRig.CUTS.bat_wing[1]
+			var space := Transform2D(0,cut.size,0,cut.position-Vector2(296,310))
+			ArmyWcRig._Pose.lace_wing(canvas,space,ArmyWcRig.SHEET,BatchPose.flat,tint,true)
 	_piece(canvas,a.body_xf,"bat_body",Vector2(313,354),Vector2.ZERO,0,scale,tint)
 
 
@@ -675,17 +853,37 @@ static func _loose_front(canvas: CanvasItem, a: Dictionary, part := {}, tint := 
 		canvas.draw_polygon(vertices,PackedColorArray([tint]),uv,part.texture)
 
 
+static func _torso(kind: String, mounts: Array, back_silk: bool) -> String:
+	if kind in ["skeleton","archer"]:
+		if "giant_heart" in mounts:
+			return "combo_silk_heart" if back_silk else "rib_heart"
+		if "venom_sac" in mounts:
+			return "rib_venom"
+	if kind == "iron_guard" and "giant_heart" in mounts:
+		return "cuirass_heart"
+	return ""
+
+
 static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary) -> void:
 	a.root_xf = _root(a)
 	if a.get("mounts",NO_GRAFTS).is_empty():
 		_paint_body(canvas,kind,a,part)
 		return
 	a.host = kind
+	if not a.has("variants"):
+		a.variants = NO_VARIANTS
+	var back_silk: bool = "web_silk" in a.mounts and a.variants.get("web_silk") != "wrist"
+	a.torso = _torso(kind,a.mounts,back_silk)
+	a.shell_silk = back_silk and "thorn_shell" in a.mounts
 	a.socket_scale = ArmyWcRig.STRIDES[kind].x if ArmyWcRig.has_rig(kind) else 1.
 	a.anchors = {}
 	a.graft_points = {}
 	a.draw_layer = _graft_layer.bind(a)
 	_paint_body(canvas,kind,a,part)
+	if a.anchors.has("wing"):
+		a.graft_points.bat_wing = a.anchors.wing
+		if a.get("highlight_strength",0.) > 0. and "bat_wing" in a.highlight_organs:
+			_light(canvas,a.anchors.wing,.23*a.height,Color(ICE,.83*a.highlight_strength))
 	if a.anchors.has("near_arm"):
 		_graft_layer(canvas,"front",a.anchors,a)
 	# Do not retain a self-bound callable on a snapshot or an exit pose.
@@ -695,7 +893,8 @@ static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dict
 
 static func _paint_body(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary) -> void:
 	if uses_rig(kind,a.enemy):
-		if kind in ["spider","enemy_spider","boss_iron_colossus","archer","bone_guard"]:
+		if kind in ["spider","enemy_spider","boss_iron_colossus","archer","bone_guard"] or (
+				a.has("draw_layer") and kind in ["skeleton","iron_guard"]):
 			var pose := _shared_batch if _shared_batch.canvas == null else BatchPose.new()
 			pose.render(canvas,kind,a)
 			canvas.draw_set_transform(Vector2.ZERO)
@@ -1718,6 +1917,10 @@ func wants_bar(u: Dictionary) -> bool:
 		or u.hp < 0.45*u.initial_max_hp)
 
 
+func seed_motion(uid: int, feet: Vector2, distance: float, dir: Vector2, clock: float, weight := 1.0) -> void:
+	motion[uid] = {"last":feet,"distance":distance,"weight":weight,"dir":dir,"last_step":clock}
+
+
 func update_motion(units: Array, tick: int, delta: float, fx) -> void:
 	# The visible path is sampled once per visual tick, in unzoomed pixels.
 	# Multiple simulation updates between frames cannot advance a foot twice.
@@ -1730,30 +1933,49 @@ func update_motion(units: Array, tick: int, delta: float, fx) -> void:
 		if not paused and delta > 0:
 			var step: Vector2 = u.feet-state.last
 			var distance := step.length()
-			var engaged: bool = u.target >= 0
-			# A reassigned formation slot is a discontinuity. Consume its
-			# position, but don't play a rapid stride or turn to chase it.
-			if distance > 36.0:
-				state.last_step = -1.0
-			elif distance > (0.32 if engaged else 0.01):
+			var in_melee: bool = u.get("visual_engaged",false)
+			var attacking: bool = fx.attack.has(id)
+			var contact := in_melee or attacking
+			# delta and the FX clock are both in simulation seconds. A distant
+			# target must not turn subpixel travel into combat foot shuffling.
+			var speed_px := distance/maxf(delta,.0001)
+			var snap := distance > maxf(48.,float(u.get("speed",60.))*2.5*maxf(delta,.05))
+			var moving := not snap and distance > .0005 and speed_px >= (18. if contact else 4.)
+			if snap:
+				# A new slot contributes no phantom stride. Preserve the gait
+				# through a hitch, including the gate's first seeded frame.
+				if state.weight > 0. and fx.clock-delta-state.last_step <= .085:
+					state.last_step = fx.clock
+			elif moving:
 				state.dir = step.normalized()
 				state.distance += distance
 				state.last_step = fx.clock
-			state.last = u.feet
-			var walking: bool = fx.clock-state.last_step <= 0.065 and tick >= u.root_until
-			if engaged and (fx.attack.has(id) or u.ready_tick <= tick+6) and distance < .8:
+			elif not contact and distance > .0005 and fx.clock-state.last_step <= .085:
+				# Count the end of a stride while easing to a stop. Tiny slot
+				# corrections alone cannot renew the grace period or turn us.
+				state.distance += distance
+			if distance > .0005:
+				state.last = u.feet
+			var walking: bool = fx.clock-state.last_step <= .085 and tick >= u.root_until
+			if contact and speed_px < 18.:
 				walking = false
-			var rate := 11.0 if walking else (16.0 if engaged else 8.0)
-			state.weight = move_toward(state.weight,float(walking),delta*rate)
+			state.walking = walking
+			var rate := 11.0 if walking else (16.0 if contact else 8.0)
+			# A fast step out of contact may already cover half a foot length
+			# in the first sample. Let the legs catch up proportionally.
+			var blend := maxf(delta*rate,distance/(.15*u.height)) if moving and walking else delta*rate
+			state.weight = move_toward(state.weight,float(walking),blend)
 		next[id] = state
 		var target := float(wants_bar(u))
 		alphas[id] = target if paused or u.is_boss else move_toward(opacity.get(id,target),target,delta*8)
-		u.pose = pose_for(u,tick,state,fx)
+		u.pose = pose_for(u,tick,state,fx,visual_variants)
+		if u.pose.has("variants"):
+			u.pose.variant_revision = _variant_revision
 	motion = next
 	opacity = alphas
 
 
-static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx) -> Dictionary:
+static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx, preferences := {}) -> Dictionary:
 	var id: int = u.uid
 	var hit := clampf((fx.attack.get(id,fx.clock)-fx.clock)/0.28,0,1)
 	var hurt := clampf((fx.hurt.get(id,fx.clock)-fx.clock)/0.2,0,1)
@@ -1762,7 +1984,10 @@ static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx) -> Diction
 	if uses_rig(u.kind,u.enemy):
 		phase = ArmyWcRig.walk_phase(u.kind,state.distance,h,u.organs)
 	var wind := 0.0
-	if u.target >= 0 and u.ready_tick >= tick and hit == 0:
+	var in_melee: bool = u.get("visual_engaged",false)
+	var ranged: bool = u.get("reach",0.) > 45. and state.weight < .35 and not state.get("walking",false)
+	var in_reach: bool = in_melee or (u.target >= 0 and ranged and u.get("target_in_reach",true))
+	if in_reach and u.ready_tick >= tick and hit == 0:
 		wind = smoothstep(0,1,1-(u.ready_tick-tick)/6.0)
 	var rise := 0.0
 	if fx.warnings.has(id):
@@ -1790,12 +2015,15 @@ static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx) -> Diction
 		var event: Dictionary = triggers[id]
 		graft = event.organ
 		pulse = clampf((event.until-fx.clock)/event.get("span",.42),0.,1.)
-	return {"graft_organ":graft,"graft_pulse":pulse,"pos":u.feet,"height":h,"enemy":u.enemy,"organs":u.organs,"facing":facing,
+	var pose := {"graft_organ":graft,"graft_pulse":pulse,"pos":u.feet,"height":h,"enemy":u.enemy,"organs":u.organs,"facing":facing,
 		"arrival":arrival,"cast":cast,"enraged":u.get("enraged",false),
 		"time":fx.clock+id*0.43,"move_weight":state.weight,"travel_dir":state.dir,
 		"walk_phase":phase,"attack_wind":wind*(1.0-state.weight),"attack_hit":hit,"released":hit > 0,
-		"hurt":hurt,"brace":maxf(hurt,float(u.target >= 0)),"bump":hurt*0.55,
+		"hurt":hurt,"brace":maxf(hurt,float(in_reach or hit > 0.)),"bump":hurt*0.55,
 		"slam_rise":rise,"slam_pound":hit if fx.slam.has(id) else 0.0}
+	if not preferences.is_empty() and FUSION_VARIANTS.has(u.kind):
+		pose.variants = _unit_variants(u,preferences)
+	return pose
 
 
 static func _exit(canvas: CanvasItem, entry: Dictionary, clock: float) -> void:
@@ -1857,6 +2085,9 @@ func render_army(canvas: Node2D, units: Array, tick: int, fx) -> void:
 		var attached: bool = not u.mounts.is_empty()
 		if attached:
 			u.pose.mounts = u.mounts
+			if FUSION_VARIANTS.has(u.kind) and u.pose.get("variant_revision",0) != _variant_revision:
+				u.pose.variants = _unit_variants(u,visual_variants)
+				u.pose.variant_revision = _variant_revision
 		var lit: bool = attached or u.kind in ["necromancer","enemy_mage"]
 		if lit:
 			u.pose.lights = lights

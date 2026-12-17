@@ -618,6 +618,13 @@ func _torso(uid: int, feet: Vector2) -> Vector2:
 	return _socket(uid,"chest",feet-Vector2(0,.5*h))
 
 
+# Sample the nozzle after the actors draw, on every frame of a cast. The
+# forearm turns and the gland compresses between launch and impact.
+func _silk_origin(uid: int, feet: Vector2, target: Vector2) -> Vector2:
+	var fallback := feet-Vector2(signf(target.x-feet.x)*13,32)
+	return _socket(uid,"web_silk",fallback)
+
+
 func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true) -> void:
 	var lights := []
 	var webs := []
@@ -717,7 +724,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 					p = project.call(_at(f.source))
 				var dest: Vector2 = _at(f.seed_id) if last_seen.has(f.seed_id) else f.q
 				var b := _torso(f.seed_id,project.call(dest))
-				var a := _socket(f.source,"web_silk",p-Vector2(signf(b.x-p.x)*13,32))
+				var a := _silk_origin(f.source,p,b)
 				var tip := a.lerp(b,minf(1,t*5))
 				Ink.line(c,a,tip,Color("1a3245",fade),3.4,true)
 				Ink.line(c,a,tip,Color("e4eff2",1-t*t),1.7,true)

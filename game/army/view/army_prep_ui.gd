@@ -25,6 +25,8 @@ var page := "city"
 var host_page := 0
 var base := ""
 var mat := ""
+var draft_variants := {}
+var draft_creation := ""
 var modal := ""
 var detail := ""
 var camp := 0
@@ -35,12 +37,18 @@ var picker_start := 0
 var organ_page := 0
 
 
+func clear_draft() -> void:
+	draft_variants = {}
+	draft_creation = ""
+
+
 func back() -> bool:
 	if modal != "":
 		modal = ""
 	elif city.back():
 		pass
 	elif page=="forge":
+		clear_draft()
 		stitch_left = 0
 		if mat:
 			mat = ""
@@ -57,6 +65,7 @@ func act(u, key: String) -> bool:
 	var id := key.get_slice("/",1)
 	var action := key.get_slice("/",0)
 	if action in ["page","host","select","fill_card","swap","cancel","detach"]:
+		clear_draft()
 		stitch_left = 0
 	match action:
 		"workshop","regroup":
@@ -118,6 +127,7 @@ func act(u, key: String) -> bool:
 		"cancel":
 			base = ""
 			mat = ""
+		"variant": return _cycle_variant(u,id)
 		"enemy","info","part","remove":
 			organ_page = 0
 			modal = key.get_slice("/",0)
@@ -145,6 +155,9 @@ func act(u, key: String) -> bool:
 			modal = ""
 			base = result.product.id
 			var creation: String = u.Profile.creation_key(result.after.kind,result.after.organs)
+			if draft_variants and creation==draft_creation:
+				u.visual_variants[creation] = draft_variants
+			clear_draft()
 			stitch_left = STITCH_SECONDS
 			stitch_organs = []
 			for organ in result.after.organs:
@@ -308,6 +321,62 @@ func _stitch(u,frame: Rect2,t: float) -> void:
 	u.label("已收录 · 缝魂录" if stitch_recorded else "缝魂完成",center.x,442,20,Color(u.ICE,alpha),true)
 
 
+static func _variant_index(group: Dictionary, choices: Dictionary) -> int:
+	var current: String = choices.get(group.organ,"")
+	return maxi(0,group.options.find_custom(func(option): return option.id==current))
+
+
+func _cycle_variant(u,organ: String) -> bool:
+	if page!="forge" or not base or modal:
+		return false
+	var p := Forge.preview_fusion(u.prep,base,mat)
+	var c: Dictionary = p.after if p.ok else _resolved(u.prep,base)
+	var creation: String = u.Profile.creation_key(c.kind,c.organs)
+	if not creation:
+		return false
+	for group in u.variant_options(c.kind,c.organs):
+		if group.organ!=organ or group.options.size()<2:
+			continue
+		var choices: Dictionary = u.creation_variants(c.kind,c.organs).duplicate()
+		if p.ok and draft_creation==creation:
+			choices = draft_variants
+		var index: int = (_variant_index(group,choices)+1)%group.options.size()
+		choices[organ] = group.options[index].id
+		if p.ok:
+			draft_creation = creation
+			draft_variants = choices
+			return false
+		u.visual_variants[creation] = choices
+		return true # Main checkpoints only committed choices.
+	return false
+
+
+func _variant_buttons(u,x: float,c: Dictionary,choices: Dictionary) -> void:
+	var groups: Array = u.variant_options(c.kind,c.organs)
+	if not groups:
+		return
+	# Keep the full portrait scale. Only its circular backdrop needs to be tappable.
+	u.regions["info/face"] = Rect2(x-141,80,282,282)
+	if not choices:
+		choices = u.creation_variants(c.kind,c.organs)
+	for i in groups.size():
+		var group: Dictionary = groups[i]
+		if group.options.size()<2:
+			continue
+		var option: Dictionary = group.options[_variant_index(group,choices)]
+		var row := floori(i/2.0)
+		var y := 72+49*row if groups.size()>8 else 127+59*row
+		var r := Rect2(x+148 if i%2==0 else x-276,y,128,48)
+		u.regions["variant/"+group.organ] = r
+		ArmyTheme.thin_plate(u,r,Color("153142ee") if r.has_point(u.pointer) else Color("10232aee"),u.ICE,24)
+		var center := r.get_center()
+		if groups.size()>1:
+			u._draw_organ_badge(u,group.organ,Rect2(r.position+Vector2(6,7),Vector2(34,34)))
+			u.label(option.label,center.x+16,center.y,17,u.ICE)
+		else:
+			u.label("外形 · "+option.label,center.x,center.y,17,u.ICE)
+
+
 func _forge(u,x: float) -> void:
 	var s: Dictionary = u.prep
 	ArmyTheme.draw_scene(u,"forge_room",Rect2(0,0,u.width,720))
@@ -329,22 +398,24 @@ func _forge(u,x: float) -> void:
 		c = _resolved(s,s.cards.keys()[0])
 	var frame := Rect2(x-178,80,356,282)
 	if c:
+		var choices := draft_variants if p.ok else {}
 		u.draw_circle(frame.get_center(),141,Color("0b1724bf"),true,-1,true)
 		var t := 1-stitch_left/STITCH_SECONDS
 		var flash := sin(t*PI)
 		if stitch_left>0:
 			u.glow(frame.get_center(),345,Color(u.ICE,.38*flash))
 			var stitch_strength := 1.0-smoothstep(.46,.86,t)
-			u.Actors.draw_live_preview(u,c.kind,c.organs,frame,u.visual_time,flash*.45,stitch_organs,stitch_strength)
+			u.portrait(c,frame,true,stitch_organs,stitch_strength,{},flash*.45)
 			_stitch(u,frame,t)
 		else:
-			u.portrait(c,frame,true)
+			u.portrait(c,frame,true,[],0.0,choices)
 		var half_name: float = u.SERIF.get_string_size(c.name,HORIZONTAL_ALIGNMENT_LEFT,-1,27).x*.5
 		var baseline: float = 390+(u.SERIF.get_ascent(27)-u.SERIF.get_descent(27))*.5
 		u.draw_string_outline(u.SERIF,Vector2(x-half_name,baseline).round(),c.name,HORIZONTAL_ALIGNMENT_LEFT,-1,27,4,u.INK)
 		u.label(c.name,x,390,27,u.CREAM,true)
 		if base:
 			u.regions["info/face"] = frame
+			_variant_buttons(u,x,c,choices)
 			u.button("info/product",Rect2(x+half_name+12,366,48,48),"i")
 			if p.ok:
 				u.panel(Rect2(x-236,421,472,43),Color("10232aee"),u.ICE)
@@ -542,7 +613,7 @@ func _dialog(u,x: float) -> void:
 		else:
 			var p := Forge.preview_fusion(s,base,mat)
 			var c: Dictionary = _resolved(s,detail) if detail in s.cards else (p.after if p.ok else _resolved(s,base))
-			_details(u,x,c)
+			_details(u,x,c,draft_variants if p.ok and detail in ["product","face"] else {})
 		return
 	if modal in ["part","remove"]:
 		_part(u,x,detail)
@@ -634,9 +705,9 @@ func _part(u,x: float,id: String) -> void:
 	u.button("close",Rect2(x-220 if modal=="remove" else x-105,446,210,54),"返回")
 
 
-func _details(u,x: float,c: Dictionary) -> void:
+func _details(u,x: float,c: Dictionary,choices := {}) -> void:
 	u.dialog(1040,634)
-	u.face(c,x-363,197,157)
+	u.face(c,x-363,197,157,choices)
 	u.label(c.name,x+55,98,31,u.GOLD,true)
 	u.label("生命 %s     攻击 %s     攻间 %ss     射程 %s     移速 %s"%[c.hp,c.damage,c.cooldown*C.STEP,c.reach,c.speed],x+71,155,21)
 	u.label("每批 %d     间隔 %ss     增援 %d灵     稳定 %ds     衰败 %d%%/s"%[c.batch,c.interval_sec,c.cost,c.stable_ticks*C.STEP,c.decay_rate_per_sec*100],x+71,201,19,u.ICE)

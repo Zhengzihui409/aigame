@@ -131,15 +131,23 @@ func _structures(img: Image) -> void:
 
 func _refinement_atlases() -> void:
 	var ids := {
+		"fusion_parts_wc":["bone_marrow","wolf_fang","leech_fang","frost_touch","volatile_core","web_silk_body",
+			"cuirass_heart","rib_heart","plate_beast","rib_venom","combo_silk_heart","combo_shell_silk"],
 		"graft_parts_wc":["thorn_shell","giant_heart","venom_sac","iron_plate","keen_eye","soul_siphon"],
 		"landmarks_wc":["king","wolf","silk","iron","tomb"],
 	}
 	for key in ids:
-		var img := _texture(key,Vector2i(1536,1024),true)
+		var fusion: bool = key == "fusion_parts_wc"
+		var cols := 4 if fusion else 3
+		var img := _texture(key,Vector2i(2048,1536) if fusion else Vector2i(1536,1024),true)
 		_ink(img,key)
 		check(T.CELLS[key].keys() == ids[key],key+" cell count and order")
-		for i in 6:
-			var tile := Rect2i(i%3*512,floori(i/3.)*512,512,512)
+		if fusion:
+			for p in [Vector2i(512+160,128),Vector2i(512+240,256),Vector2i(1536+160,512+224),
+					Vector2i(512+304,1024+96),Vector2i(1024+128,1024+176),Vector2i(1024+128,1024+288)]:
+				check(img.get_pixelv(p).a8 == 0,"clear straps, ribs and silk "+str(p))
+		for i in (12 if fusion else 6):
+			var tile := Rect2i(i%cols*512,floori(float(i)/cols)*512,512,512)
 			var used := img.get_region(tile).get_used_rect()
 			if i >= ids[key].size():
 				check(not used.has_area(),"empty landmark slot")
@@ -149,7 +157,7 @@ func _refinement_atlases() -> void:
 			check(Rect2i(used.position+tile.position,used.size) == box and tile.encloses(box.grow(9)),
 				id+" tight cell inset")
 			_region(img,box,key+"/"+id,9)
-			if key == "graft_parts_wc":
+			if key == "graft_parts_wc" or fusion:
 				check(Rect2i(T.graft_region(id)) == box,id+" distinct from inventory")
 			var missing := 0
 			for x in range(box.position.x,box.end.x):
@@ -268,14 +276,14 @@ func _art() -> void:
 		_texture("lord_"+key, Vector2i(640, 360), false)
 	for key in T.BOSSES.values():
 		_texture("boss_"+key, Vector2i(640, 360), false)
-	check(DirAccess.get_files_at(T.DIR).size() == 82, "41 textures with 41 import records")
+	check(DirAccess.get_files_at(T.DIR).size() == 84, "42 textures with 42 import records")
 
 
 func _ink(img: Image, key: String) -> void:
 	var config := ConfigFile.new()
 	check(config.load(T.DIR+key+".png.import") == OK and
 		config.get_value("params","mipmaps/generate",false),key+" mipmap import")
-	var refinement := key in ["landmarks_wc","graft_parts_wc"]
+	var refinement := key in ["landmarks_wc","graft_parts_wc","fusion_parts_wc"]
 	var halo := 0
 	var missing := 0
 	for y in range(7,img.get_height()-7):
@@ -287,6 +295,9 @@ func _ink(img: Image, key: String) -> void:
 				var paper := absi(color.r8-11)<6 and absi(color.g8-23)<6 and absi(color.b8-35)<6
 				if refinement:
 					paper = paper or (absi(color.r8-16)<=6 and absi(color.g8-29)<=6 and absi(color.b8-42)<=6)
+				if key == "fusion_parts_wc":
+					paper = paper or (absi(color.r8-14)<=6 and absi(color.g8-29)<=6 and absi(color.b8-43)<=6)
+					paper = paper or (absi(color.r8-13)<=6 and absi(color.g8-25)<=6 and absi(color.b8-37)<=6)
 				if paper:
 					if img.get_pixel(x-1,y).a8 == 0 or img.get_pixel(x+1,y).a8 == 0 or (
 							refinement and (img.get_pixel(x,y-1).a8 == 0 or img.get_pixel(x,y+1).a8 == 0)):
@@ -304,6 +315,11 @@ func _contracts() -> void:
 		check(T.CELLS.units_foe.has(id) or T.BOSSES.has(id), "enemy " + id)
 	for id in Organs.DEFS:
 		check(T.CELLS.organs_wc.has(id), "organ " + id)
+		var key := T._graft_key(id)
+		check(key in ["fusion_parts_wc","graft_parts_wc","wings_wc"] and T.graft_region(id).has_area(),
+			id+" anatomical body material")
+	check(T.graft_region("web_silk") == T.CELLS.fusion_parts_wc.web_silk_body[0],"tapered spinneret")
+	check(T._graft_key("gold") == "" and T.graft_region("gold") == Rect2(),"never use inventory on body")
 	for id in Relics.DEFS:
 		check(T.CELLS.relics_wc.has(id), "relic " + id)
 	for id in Buildings.NAMES:
@@ -332,7 +348,7 @@ func _motion_contracts() -> void:
 	var fx := {"clock":.0,"attack":{},"hurt":{},"slam":{},"warnings":{},
 		"boss_arrive":{8:.68},"boss_summon_cast":{8:.78}}
 	var unit := {"uid":8,"kind":"archer","target":-1,"height":89.,"enemy":true,"organs":[],
-		"feet":Vector2.ZERO,"root_until":0,"ready_tick":10,"is_boss":false,
+		"feet":Vector2.ZERO,"root_until":0,"ready_tick":10,"is_boss":false,"reach":180.,
 		"hp":20,"current_max_hp":20,"initial_max_hp":20}
 	actors.update_motion([unit],0,.1,fx)
 	unit.feet.x += 12.
@@ -346,12 +362,14 @@ func _motion_contracts() -> void:
 	actors.update_motion([unit],3,.1,fx)
 	unit.target = 12
 	unit.feet.x += .09
-	actors.update_motion([unit],10,.1,fx)
+	fx.clock = .15
+	actors.update_motion([unit],10,.15,fx)
 	check(unit.pose.move_weight == 0. and unit.pose.attack_wind == 1.,"plant before draw")
 	fx.attack[8] = .28
 	actors.update_motion([unit],11,.1,fx)
 	check(unit.pose.released and unit.pose.attack_wind == 0.,"release once event arrives")
 	unit.kind = "boss_monarch"
+	fx.clock = 0.
 	unit.enraged = true
 	unit.is_boss = true
 	Actors.prepare(unit,[])
@@ -362,6 +380,123 @@ func _motion_contracts() -> void:
 	var soul := Actors._root({"pos":Vector2.ZERO,"height":80.,"recycle":.5})
 	check(ash.origin.y < 0 and ash.origin.x == 0 and ash.get_rotation() == 0.,"upright decay")
 	check(soul.origin.x < 0 and soul.origin.y < 0 and soul.x.length() < .6,"contract homeward")
+	_gait_contracts()
+
+
+func _runner(uid: int, organs: Array) -> Dictionary:
+	return {"uid":uid,"kind":"skeleton","target":7,"height":88.,"enemy":false,"organs":organs,
+		"feet":Vector2.ZERO,"root_until":0,"ready_tick":0,"is_boss":false,"reach":32.,"speed":60.,
+		"hp":20,"current_max_hp":20,"initial_max_hp":20}
+
+
+func _gait_contracts() -> void:
+	for organs in [[],["web_silk"],["bat_wing","web_silk"]]:
+		for mode in [[60.,1.,60.],[60.,2.,60.],[60.,.25,60.],[120.,1.,60.],[120.,.25,30.]]:
+			var actors := Actors.new()
+			var u := _runner(1,organs)
+			var fx := Effects.new()
+			actors.seed_motion(1,u.feet,13.,Vector2.RIGHT,0.)
+			var delta: float = mode[1]/mode[0]
+			var rate: float = mode[2]
+			var smooth := true
+			var phase := R.walk_phase("skeleton",13.,88.,organs)
+			for frame in 180:
+				u.feet.x = (frame+1)*delta*rate
+				fx.advance(delta)
+				actors.update_motion([u],0,delta,fx)
+				smooth = smooth and u.pose.move_weight == 1. and u.pose.attack_wind == 0. and (
+					fposmod(u.pose.walk_phase-phase,1.) > .0005)
+				phase = u.pose.walk_phase
+			check(smooth and is_equal_approx(actors.motion[1].distance,13.+u.feet.x),"seeded gait "+str(mode))
+			fx.advance(.22)
+			u.feet.x += 83.
+			actors.update_motion([u],4,.22,fx)
+			check(phase == u.pose.walk_phase and u.pose.move_weight == 1.,"hitch preserves planted gait")
+			actors.paused = true
+			actors.update_motion([u],4,0.,fx)
+			check(phase == u.pose.walk_phase and u.pose.move_weight == 1.,"freeze on pause")
+			actors.paused = false
+			u.visual_engaged = true
+			u.ready_tick = 5
+			fx.advance(.12)
+			actors.update_motion([u],5,.12,fx)
+			check(phase == u.pose.walk_phase and u.pose.move_weight == 0. and u.pose.attack_wind == 1.,"real contact")
+			u.visual_engaged = false
+			u.ready_tick = 6
+			fx.advance(.15)
+			actors.update_motion([u],6,.15,fx)
+			check(u.pose.attack_wind == 0. and u.pose.walk_phase == phase,"distant target, no idle stepping")
+			u.reach = 150.
+			u.target_in_reach = false
+			actors.update_motion([u],6,delta,fx)
+			check(u.pose.attack_wind == 0.,"ranged unit still out of reach")
+
+
+# Optional replay: append -- --gait-csv=<path to baseline gait_telemetry.csv>.
+# Keep the original interpolated 150 ms speed and unmodified displayed feet.
+# Keep the original flags. Count which flagged samples actually move with
+# no phase advance or with the legs blended almost entirely to idle.
+func _replay_gait(path: String) -> void:
+	var file := FileAccess.open(path,FileAccess.READ)
+	check(file != null,"telemetry CSV")
+	if file == null:
+		return
+	var columns := file.get_csv_line()
+	var idx := {}
+	for i in columns.size():
+		idx[columns[i]] = i
+	var samples := 0
+	var totals := {}
+	var tracks := {}
+	while not file.eof_reached():
+		var row := file.get_csv_line()
+		if row.size() != columns.size():
+			continue
+		var sc := row[idx.scenario]
+		var uid := int(row[idx.uid])
+		var key := sc+"/"+row[idx.variant]+"/"+str(uid)
+		if not tracks.has(key):
+			var parts := ["bone_marrow"]
+			if row[idx.variant] != "plain":
+				parts.append("web_silk")
+			if row[idx.variant] == "winged_web":
+				parts.append("bat_wing")
+			tracks[key] = {"actors":Actors.new(),"u":_runner(uid,parts),"fx":Effects.new(),
+				"phase":0.,"streak":0}
+		var trace: Dictionary = tracks[key]
+		var u: Dictionary = trace.u
+		u.feet = Vector2(float(row[idx.feet_x]),float(row[idx.feet_y]))
+		u.target = int(row[idx.target])
+		u.root_until = int(row[idx.root_until])
+		u.ready_tick = int(row[idx.ready_tick])
+		u.visual_engaged = int(row[idx.visual_engaged]) != 0
+		var tick := int(row[idx.tick])
+		var delta := float(row[idx.dt_ms])*.001*float(row[idx.speed_mode].trim_suffix("x"))
+		trace.fx.clock = float(row[idx.fx_clock])
+		trace.fx.attack.clear()
+		if int(row[idx.attack_active]):
+			trace.fx.attack[uid] = trace.fx.clock+float(row[idx.attack_hit])*.28
+		trace.actors.paused = delta == 0.
+		trace.actors.update_motion([u],tick,delta,trace.fx)
+		var dp := fposmod(u.pose.walk_phase-trace.phase,1.)
+		trace.phase = u.pose.walk_phase
+		var flag: bool = delta > 0 and tick >= u.root_until and not u.visual_engaged and (
+			float(row[idx.speed_150ms]) >= 15. and (u.pose.move_weight < .25 or absf(dp) < .0005))
+		var moving := float(row[idx.step_dist_px]) > .000001
+		trace.streak = trace.streak+1 if flag else 0
+		var tally: Dictionary = totals.get_or_add(sc,{"before":0,"window":0,"moved":0,"was_sliding":0,"sliding":0})
+		tally.before += int(row[idx.sliding_flag])
+		tally.window += int(trace.streak >= 3)
+		tally.moved += int(trace.streak >= 3 and moving)
+		tally.was_sliding += int(moving and int(row[idx.sliding_flag]) == 1 and (
+			float(row[idx.move_weight]) < .25 or float(row[idx.delta_phase]) == 0.))
+		tally.sliding += int(trace.streak >= 3 and moving and (u.pose.move_weight < .25 or dp == 0.))
+		samples += 1
+	print("GAIT samples=",samples," tracks=",tracks.size())
+	for sc in totals:
+		print("GAIT ",sc," ",totals[sc])
+		check(totals[sc].sliding == 0,sc+" frozen or low-weight moving frames")
+	check(samples == 41082 and totals.size() == 13,"baseline sample coverage")
 
 
 # Run actual draw callbacks on the dummy canvas too. This catches script
@@ -378,12 +513,17 @@ func _record_layer(_canvas: CanvasItem, layer: String, anchors: Dictionary) -> v
 # Measure the actual transformed plate corners even under the dummy driver.
 class FrameProbe extends R._Pose:
 	var box := Rect2()
+	var submitted := []
 
 	func cut(id: String, src: Vector2, dst: Vector2, ang := 0.0, sz := Vector2.ONE, _col := Color.WHITE):
+		submitted.append(id)
 		var rect: Rect2 = CUTS[id][1]
 		rect.position -= src
 		var bounds := world*Transform2D(ang,sz,0,dst)*rect
 		box = box.merge(bounds) if box.has_area() else bounds
+
+	func layer(id: String):
+		submitted.append(id)
 
 
 func _portrait_frames() -> void:
@@ -409,12 +549,48 @@ func _portrait_frames() -> void:
 			var frame := Actors._frame(kind,Actors._mounts(kind,organs),T.unit_region(kind))
 			check(frame.encloses(probe.box),kind+" fits card "+str(probe.box)+" in "+str(frame))
 			c.draw_set_transform(Vector2.ZERO)
+	for kind in ["skeleton","archer","iron_guard"]:
+		var torso := Actors._torso(kind,["giant_heart"],false)
+		probe.submitted.clear()
+		probe.render(c,kind,{"height":96.,"anchors":{},"torso":torso,"draw_layer":_record_layer,"attack_wind":.85})
+		var layers := probe.submitted
+		check(layers.count("torso") == 1 and "ribs" not in layers and "cuirass" not in layers,
+			kind+" once-only replacement")
+		var front := "steel_arm" if kind == "iron_guard" else "upper_arm"
+		check(layers.rfind(front) > layers.find("torso"),kind+" near arm passes over graft")
+		if kind == "archer":
+			check(layers.find(front) > layers.find("torso"),"bow arm passes over expanded ribs")
+		if kind == "iron_guard":
+			check(layers.find("pauldron") > layers.find("torso"),"steel shoulder in front")
+		c.draw_set_transform(Vector2.ZERO)
+	for membrane in [false,true]:
+		probe.submitted.clear()
+		probe.render(c,"skeleton",{"height":96.,"organs":["bat_wing"],"move_weight":1.,"walk_phase":.4,
+			"variants":{"bat_wing":"arm_membrane" if membrane else "back"}})
+		check(probe.submitted.count("wing") == (0 if membrane else 2),"arm web replaces both dorsal cuts")
+		c.draw_set_transform(Vector2.ZERO)
+	var opts := {"bat_wing":"arm_membrane","web_silk":"wrist","keen_eye":"palm"}
+	var ids := ["bat_wing","web_silk","keen_eye"]
+	for step in 8:
+		var pose := {"height":1.,"organs":ids,"mounts":ids,"variants":opts,
+			"move_weight":0. if step == 0 else 1.,"walk_phase":step/8.,
+			"attack_wind":1. if step == 6 else 0.,"attack_hit":.64 if step == 7 else 0.}
+		probe.box = Rect2()
+		probe.render(c,"skeleton",pose)
+		if step == 0:
+			var frame := Actors._frame("skeleton",ids,T.unit_region("skeleton"),opts)
+			check(frame.encloses(probe.box),"spread arms fit portrait")
+		check(probe.nearhand.x > probe.head.x + 85 and probe.bones[1].y > probe.head.y + 10,
+			"leading arm clears the jaw and eye sockets")
+		check(probe.nearhand.x - probe.far_wing[2].x > 210,"both wrists stretch the membranes")
+		c.draw_set_transform(Vector2.ZERO)
 
 
-func _transplant_pose(kind: String, organs: Array) -> Dictionary:
+func _transplant_pose(kind: String, organs: Array, chosen := {}) -> Dictionary:
 	var pose := {"pos":Vector2(250,250),"height":153.,"organs":organs,"time":1.3,
 		"enemy":false,"move_weight":.71,"walk_phase":.21,"attack_hit":.0,
-		"attack_wind":.8,"hurt":.13,"mounts":Actors._mounts(kind,organs)}
+		"attack_wind":.8,"hurt":.13,"mounts":Actors._mounts(kind,organs),
+		"variants":Actors.resolved_variants(kind,organs,chosen)}
 	Actors._body_wc(c,kind,pose,T.unit_region(kind))
 	return pose
 
@@ -430,6 +606,8 @@ func _nested_draw(canvas: CanvasItem, layer: String, sockets: Dictionary) -> voi
 func _grafts() -> void:
 	_portrait_frames()
 	var box := Rect2(0,0,128,128)
+	for id in Organs.DEFS:
+		T.draw_graft_wc(c,id,box)
 	for kind in Units.PLAYABLE:
 		var organs := Actors.PARTS.duplicate()
 		for id in Actors.PARTS:
@@ -444,17 +622,36 @@ func _grafts() -> void:
 		var reverse := _transplant_pose(kind,organs)
 		check(combo.graft_points == reverse.graft_points and combo.mounts == reverse.mounts
 			and combo.mounts.size() == 12,kind+" canonical order")
+		for count in range(6,12):
+			var loaded: Array = combo.mounts.slice(0,count)
+			var partial := _transplant_pose(kind,loaded)
+			loaded.reverse()
+			var rooted := true
+			for id in loaded:
+				rooted = rooted and partial.graft_points.has(id) and (
+					partial.graft_points[id].distance_to(partial.pos) < 1.45*partial.height)
+			check(rooted and partial.graft_points == _transplant_pose(kind,loaded).graft_points,kind+" overload "+str(count))
+		for id in combo.mounts:
+			check(combo.graft_points.has(id) and combo.graft_points[id].distance_to(combo.pos) < 1.45*combo.height,
+				kind+" anchored under overload "+id)
 		check(not combo.has("draw_layer") and not combo.has("anchors"),kind+" released layer callback")
 		var plain := _transplant_pose(kind,[Units.DEFS[kind].native])
 		check(not plain.has("anchors") and not plain.has("graft_points"),kind+" no extra sockets")
 	var duo := _transplant_pose("skeleton",["web_silk","thorn_shell"])
-	check(duo.graft_points.thorn_shell.y+20 < duo.graft_points.web_silk.y,"upper shoulder and lumbar sac")
+	check(duo.shell_silk and duo.graft_points.thorn_shell.y+12 < duo.graft_points.web_silk.y,
+		"separate shell and emitter in one hood")
 	var solo := _transplant_pose("skeleton",["web_silk"])
-	check(duo.graft_points.web_silk == solo.graft_points.web_silk and not solo.graft_points.has("thorn_shell"),
-		"removing the shoulder leaves the spinneret in place")
+	check(not solo.shell_silk and solo.graft_points.has("web_silk") and not solo.graft_points.has("thorn_shell"),
+		"removing the shell restores the standalone spinneret")
 	for kind in ["skeleton","archer"]:
+		var hammock := _transplant_pose(kind,["giant_heart","web_silk"])
+		check(hammock.torso == "combo_silk_heart" and hammock.graft_points.has("web_silk"),kind+" silk hammock")
+		check(_transplant_pose(kind,["giant_heart"]).torso == "rib_heart",kind+" detach silk restores heart")
+		check(_transplant_pose(kind,["venom_sac"]).torso == "rib_venom",kind+" gland in ribs")
 		var outer := {"pos":Vector2.ZERO,"height":70.,"enemy":false,"draw_layer":_nested_draw,"anchors":{}}
 		Actors._body_wc(c,kind,outer,T.unit_region(kind))
+	check(_transplant_pose("iron_guard",["giant_heart"]).torso == "cuirass_heart","open breastplate")
+	_variants()
 	check(Actors._shared_batch.canvas == null and R._shared_pose.canvas == null,"render slots released")
 	for i in 3:
 		T.thin_plate(c,box)
@@ -464,6 +661,63 @@ func _grafts() -> void:
 		T.thin_plate(c,box)
 		check(T._style_cache.size() == n,"cached parchment and plate")
 	_graft_events()
+
+
+func _variants() -> void:
+	var options := {"web_silk":"wrist","bat_wing":"arm_membrane","keen_eye":"palm"}
+	var ids := ["bone_marrow","giant_heart","web_silk","keen_eye","thorn_shell","bat_wing"]
+	var visible := Actors.available_variants("skeleton",ids)
+	check(visible.size() == 3 and visible[0].organ == "web_silk","three designed variants")
+	for kind in Units.PLAYABLE:
+		check(Actors.available_variants(kind,[Units.DEFS[kind].native]).is_empty(),kind+" no native variant")
+		if kind != "skeleton":
+			check(Actors.available_variants(kind,Actors.PARTS).is_empty(),kind+" no empty options")
+	var defaults := {"web_silk":"back","bat_wing":"back","keen_eye":"brow"}
+	check(Actors.resolved_variants("skeleton",ids,{"web_silk":"invalid"}) == defaults,"default fixed choices")
+	check(Actors.resolved_variants("skeleton",["keen_eye"],options) == {"keen_eye":"palm"},"installed only")
+	var chosen := _transplant_pose("skeleton",ids,options)
+	check(chosen.torso == "rib_heart" and not chosen.shell_silk,"wrist clears both dorsal composites")
+	ids.reverse()
+	check(visible == Actors.available_variants("skeleton",ids),"stable option order")
+	check(chosen.graft_points == _transplant_pose("skeleton",ids,options).graft_points,"variant order independence")
+	var base := _transplant_pose("skeleton",ids)
+	check(base.torso == "combo_silk_heart" and base.shell_silk,"both silk structures retained")
+	var hood := _transplant_pose("skeleton",["thorn_shell","web_silk","bat_wing","keen_eye"])
+	check(hood.graft_points.web_silk == base.graft_points.web_silk,"hood feeds thread when hammock is also present")
+	var detachable := ["giant_heart","web_silk","thorn_shell"]
+	var start := _transplant_pose("skeleton",detachable)
+	detachable.erase("web_silk")
+	var removed := _transplant_pose("skeleton",detachable)
+	check(not removed.shell_silk and removed.torso == "rib_heart" and not removed.graft_points.has("web_silk"),
+		"remove web from both structures")
+	detachable.append("web_silk")
+	check(start.graft_points == _transplant_pose("skeleton",detachable).graft_points,"exact reinstall")
+	for id in options:
+		check(chosen.graft_points[id].distance_to(base.graft_points[id]) > 5.,id+" changed visual origin")
+		var rect := Rect2(0,0,200,220)
+		Actors.draw_portrait(c,"skeleton",[id],rect,false,false,options)
+		Actors.draw_live_preview(c,"skeleton",[id],rect,1.2,.7,[id],1.,options)
+	var actors := Actors.new()
+	var fx := Effects.new()
+	var u := _runner(1,ids)
+	u.merge({"x":.0,"y":.0,"is_summoned_minion":false,"slow_until":0,"poison_until":0,"stable_ticks_left":10})
+	Actors.prepare(u,[])
+	actors.set_visual_variants({Actors.Profile.creation_key("skeleton",ids):options})
+	fx.remember([u,{"uid":7,"x":240.,"y":100.}])
+	fx.consume([{"type":"hit","uid":1,"tick":1,"target":7},{"type":"web_root","uid":1,"tick":1,"target":7}])
+	var last := Vector2.INF
+	for i in 2:
+		actors.update_motion([u],1,.06,fx)
+		actors.render_army(c,[u],1,fx)
+		var nozzle := fx._silk_origin(1,Vector2.INF,Vector2.ZERO)
+		check(u.pose.variants == options and nozzle == u.graft_points.web_silk and nozzle != last,"moving wrist origin")
+		check(nozzle.distance_to(u.graft_points.keen_eye) < u.height*.16,"palm and wrist on near hand")
+		fx.draw(c,func(p): return p,Rect2(-240,-240,640,480))
+		last = nozzle
+		fx.advance(.06)
+	actors.set_visual_variants({})
+	actors.render_army(c,[u],1,fx)
+	check(u.pose.variants.is_empty() and u.pose.shell_silk,"restore default without advancing time")
 
 
 func _graft_events() -> void:
@@ -540,6 +794,9 @@ func _run() -> void:
 	OS.add_logger(log_hook)
 	_art()
 	_contracts()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--gait-csv="):
+			_replay_gait(arg.trim_prefix("--gait-csv="))
 	root.add_child(c)
 	c.draw.connect(_smoke_poses,CONNECT_ONE_SHOT)
 	c.queue_redraw()

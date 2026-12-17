@@ -264,6 +264,7 @@ func _recycle() -> void:
 	stage.bind(b)
 	stage.set_overlay({})
 	var saw_damage := false
+	var gate_file := {}
 	for i in C.WINDOW:
 		stage.consume_events(b.step())
 		stage.tick_visual(C.STEP,false)
@@ -284,7 +285,10 @@ func _recycle() -> void:
 				if not u.enemy and u.x < C.GATE_X+10:
 					fresh += 1
 					var exit_point := stage.world_to_screen(Vector2(C.GATE_X,C.LANE_Y[u.lane]))
-					check(stage.world_to_screen(u.display_pos).x >= exit_point.x-6,"feet outside gate")
+					var foot_x := stage.world_to_screen(u.display_pos).x-exit_point.x
+					gate_file[u.uid] = foot_x
+					check(foot_x >= -6 or (stage._exiting.has(u.uid) and foot_x > Citadel.INNER_X-Citadel.SPACING
+						and u.pose.move_weight == 1.),"last marcher still stepping through arch")
 			check(fresh == 3,"both live spawn lanes")
 			stage.set_overlay({"show_world_bars":false})
 			var hidden := await _frame()
@@ -296,6 +300,12 @@ func _recycle() -> void:
 			stage.set_overlay({"show_world_bars":true})
 			var shown := await _frame()
 			check(live.get_data() == shown.get_data(),"bars shown by default")
+		if i == 252:
+			for id in gate_file:
+				var unit: Dictionary = stage._by_id[id]
+				var exit_point := stage.world_to_screen(Vector2(C.GATE_X,C.LANE_Y[unit.lane]))
+				var foot_x := stage.world_to_screen(unit.display_pos).x-exit_point.x
+				check(foot_x >= -6 and foot_x > gate_file[id],"entire file clears the gate in order")
 		if b.d.result != "":
 			break
 	check(saw_damage,"critical health before breach")
@@ -723,7 +733,7 @@ func _measure(tag: String) -> void:
 			samples.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_CANVAS,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 	samples.sort()
 	print("DRAWS ",tag," ",viewport.size.x," units=",stage._state.units.size()," median=",samples[4]," samples=",samples)
-	var limit := 100 if tag in ["v10-dense-32","v112-danger-32"] else 145 # Including articulated pieces and all HP bars.
+	var limit := 100 if tag in ["v10-dense-32","v112-danger-32","v114-ground"] else 145 # Including articulated pieces and all HP bars.
 	check(samples[0] > 0 and samples[-1] <= limit,"canvas draw budget "+tag)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -753,7 +763,7 @@ func _paint_buildings(c: Node2D) -> void:
 		for level in range(1,4):
 			var p := Vector2(145+i*284,240+(level-1)*264)
 			var kind: String = Citadel.KINDS[i]
-			Citadel._plinth(c,p,kind,level)
+			Citadel._grounding(c,p,kind,level)
 			Citadel.facade(c,p,kind,level)
 			Citadel._growth(c,p,level,kind,0)
 			if kind == "morgue":
@@ -2239,13 +2249,269 @@ func _regions(render: bool) -> void:
 	stage.bind(null)
 
 
+func _road_crowd(render: bool) -> void:
+	var s := viewport.size.x/1280.0
+	for spec in [["n1a",1,3],["n2a",1,6],["n2a",2,7],["n3",1,9]]:
+		var b := _chapter_battle(spec[0],spec[1])
+		var west: bool = spec[2] == 3
+		var city: Dictionary = b.d.city
+		city.gold = 300
+		city.cards.guard = U.card("guard","iron_guard")
+		check(b.d.wave.wave_index == spec[2] and b.confirm_build(1,"barrack").ok
+			and b.confirm_assign_barrack(2,"guard",0).ok,"three-barrack wave "+str(spec[2]))
+		for lane in 2:
+			if west:
+				check(b.set_lane_command(lane,Battle.RETREAT),"order retreat")
+			else:
+				b.d.lanes[lane].post_hp = 0
+			for j in 16:
+				var kind: String = ["skeleton","iron_guard","archer"][j%3]
+				_friendly(b,kind,lane,C.GATE_X if west else C.CAMP_X-32,j%4*9-13.5,
+					["web_silk","bat_wing"] if kind == "skeleton" else [])
+		var before := b.state_hash()
+		stage.bind(b)
+		stage.tick_visual(0,true)
+		var feet := []
+		var front := [false,false]
+		for u in stage._state.units:
+			var center := stage._map(Vector2(C.CAMP_X,C.LANE_Y[u.lane]))
+			var limit := center.x-(56 if u.lane == 0 else 44)*s
+			check(u.feet.x >= 96*s and u.feet.x <= stage._east_road_max(u.lane)
+				and absf(u.feet.y-center.y) <= (24 if west else 26)*s
+				and is_equal_approx(stage._east_road_max(u.lane),limit),"bounded road file "+str(u.uid))
+			if west:
+				check(u.feet.x-40 > 107 or u.lane == 1,"upper bodies clear city button")
+			if absf(u.feet.x-(stage._road_start(u.lane) if west else limit)) < 1:
+				front[u.lane] = true
+			check(feet.all(func(p): return u.feet.distance_to(p) >= 36),"distinct dense road feet")
+			feet.append(u.feet)
+			var screen := stage.world_to_screen(u.display_pos)
+			check(screen.distance_to(u.feet) < 0.001 and stage.unit_at_screen(screen-Vector2(0,u.height*0.46)).get("id") == u.uid,
+				"pause inspection follows road rank")
+		check(front == [true,true] and b.state_hash() == before,"front touches apron without moving simulation")
+		for lane in 2:
+			var drop := Vector2(C.DROP_MIN,C.LANE_Y[lane])
+			var pixel := stage.world_to_screen(drop)
+			check(stage.pick_lane(pixel) == lane and stage.screen_to_world(pixel).distance_to(drop) < 0.001
+				and b.preview_summon("s1",lane,drop.x).ok,"road ranks leave summon zone intact")
+		if render:
+			await _capture("v114-road-"+str(spec[2]))
+		if west:
+			check(b.issue_transfer(0,"half").ok,"redirect half the retreat")
+			stage.sync_state()
+			stage.tick_visual(C.STEP,false)
+			check(stage._state.units.all(func(u): return u.feet.x >= stage.gate_road_min and \
+				absf(u.feet.y-stage._map(Vector2(u.x,C.LANE_Y[u.lane])).y) <= 24*s),
+				"transfer leaves along road")
+		else:
+			var boss := _place(b,"boss_monarch",0,C.CAMP_X-100,0)
+			boss.slam_tick = b.d.tick+9
+			stage.sync_state()
+			stage.tick_visual(C.STEP,false)
+			for u in stage._state.units:
+				if not u.enemy:
+					check(stage._fx.in_warning(u.display_pos) == stage._fx.in_warning(Vector2(u.x,u.y))
+						and u.feet.x <= stage._east_road_max(u.lane),"siege warning membership")
+			b.d.camp_hp = 0
+			stage.sync_state()
+			check(is_equal_approx(stage._east_road_max(0),viewport.size.x-68*s),"rubble apron opens")
+	stage.bind(null)
+
+
+func _marchers() -> Array:
+	return Citadel.rally(stage._state,stage._city_projection(),maxf(0,stage._march_fraction))
+
+
+func _dispatch_frame(b: Battle, opening: bool, expected: int) -> Array:
+	var queue := _marchers()
+	var preview := Citadel.march(queue,stage._fx,b.d.tick,stage._visible_area(),stage._visual_variants)
+	check(queue.size() == (0 if opening else expected) and preview.size() == queue.size(),
+		"all scheduled members visible once before dispatch")
+	var events := b.step()
+	var before := b.state_hash()
+	stage.consume_events(events)
+	var spawned: Array = stage._state.units.filter(func(u): return stage._exiting.has(u.uid))
+	spawned.sort_custom(func(a,b): return a.uid < b.uid)
+	check(spawned.size() == expected and stage._by_id.size() == b.d.units.size(),
+		"only new automatic UIDs inherit couriers")
+	for i in spawned.size():
+		var u: Dictionary = spawned[i]
+		var batch: Dictionary = stage._state.batches[u.batch_id]
+		var motion: Dictionary = stage._actors.motion[u.uid]
+		check(batch.source == "auto" and batch.tick == b.d.tick-1 and u.height == Actors.HEIGHT[u.kind]
+			and motion.weight == 1.0 and u.pose.facing == 1,"full-height seeded stride")
+		if opening:
+			check(u.feet.x == (-46 if i == 1 else -12) and motion.distance == 0,"opening file inside arch")
+		elif i < queue.size():
+			var prior: Dictionary = queue[i]
+			var body: Dictionary = preview[i]
+			check(is_equal_approx(body.pose.walk_phase,Rig.walk_phase(body.kind,prior.distance,body.height,body.organs))
+				and body.pose.move_weight == 1 and body.pose.facing == 1,"rig phase follows real travel")
+			check(batch.card_id == prior.card.id and batch.lane == prior.lane and batch.tick == prior.tick
+				and u.organs == body.organs and u.height == body.height,"card, lane, grafts and scale retained")
+			check(u.feet.distance_to(prior.feet) < 0.001 and absf(u.feet.x+14+prior.index*38) < 0.001
+				and motion.dir == prior.dir and is_equal_approx(motion.distance,prior.distance)
+				and is_equal_approx(u.pose.walk_phase,body.pose.walk_phase),"no jump or missing tail at handoff")
+			check(body.pose.get("variants",{}) == u.pose.get("variants",{}),"same graft variant on both sides")
+			if "web_silk" in u.organs and u.kind == "skeleton":
+				check(u.pose.variants.get("web_silk") == "wrist","registered wrist variant survives dispatch")
+	var frozen := stage._smooth_feet.duplicate()
+	var gait := stage._actors.motion.duplicate(true)
+	stage.tick_visual(1,true)
+	stage.sync_state()
+	check(frozen == stage._smooth_feet and gait == stage._actors.motion and _marchers().is_empty(),
+		"pause and duplicate refresh do not move, reseed or replay the batch")
+	stage.tick_visual(1.0/60,false)
+	for u in spawned:
+		var step: float = u.feet.distance_to(stage._by_id[u.uid].feet)
+		check(step > 0 and step < 8 and stage._actors.motion[u.uid].distance > gait[u.uid].distance,
+			"first running step advances stride continuously")
+	check(before == b.state_hash(),"handoff is view only")
+	return spawned
+
+
+func _dispatches(render: bool) -> void:
+	var b := Battle.new()
+	stage.set_camera_x(-456)
+	stage.bind(b)
+	stage.consume_events(b.step())
+	var due: int = b.d.city.barracks[0].next_tick
+	stage.tick_visual(C.STEP,false)
+	while b.d.tick < due:
+		stage.consume_events(b.step())
+		stage.tick_visual(C.STEP,false)
+	var prior := _marchers()
+	stage.tick_visual(C.STEP*.5,false)
+	var now := _marchers()
+	check(prior.size() == 3 and now.size() == 3,"whole file present during final partial tick")
+	stage.consume_events(b.step())
+	var spawned_file: Array = stage._state.units.filter(func(unit):
+		return not unit.enemy and stage._state.batches[unit.batch_id].tick == due)
+	spawned_file.sort_custom(func(a,b): return a.uid < b.uid)
+	check(spawned_file.size() == now.size(),"one UID per marcher")
+	for i in now.size():
+		var u: Dictionary = spawned_file[i]
+		check(u.id == now[i].card.id and now[i].feet.x > prior[i].feet.x and u.feet.is_equal_approx(now[i].feet)
+			and is_equal_approx(stage._actors.motion[u.uid].distance,now[i].distance),
+			"last fractional stride before dispatch continues into the matching UID")
+	b = Battle.new()
+	for row in b.d.wave.plan:
+		row.due_tick += 500
+	stage.set_camera_x(-456)
+	stage.bind(b)
+	for cycle in 3:
+		var spawned := _dispatch_frame(b,cycle == 0,3)
+		if spawned.size() != 3:
+			break
+		var ordered := false
+		var continuous := true
+		while b.d.tick < b.d.city.barracks[0].next_tick and b.d.result == "":
+			var previous := stage._smooth_feet.duplicate()
+			stage.consume_events(b.step())
+			stage.tick_visual(C.STEP,false)
+			for u in spawned:
+				var live: Dictionary = stage._by_id[u.uid]
+				continuous = continuous and live.feet.distance_to(previous[u.uid]) < 24 \
+					and stage._map(live.display_pos).distance_to(live.feet) < 0.001
+			if not stage._exiting.has(spawned[0].uid) and stage._exiting.has(spawned[1].uid):
+				ordered = true
+		check(continuous and ordered and stage._exiting.is_empty(),"head then tail take the lane without snapping")
+		if cycle == 0 and render:
+			await _capture("v114-arch")
+			await _measure("v114-arch")
+			stage.tick_visual(0,false)
+		if cycle == 1:
+			check(b.set_barrack_lane(0,1),"change road at threshold")
+			stage.sync_state()
+			var redirected := _marchers()
+			check(redirected.all(func(e): return e.lane == 1) and redirected.size() == 3
+				and redirected[0].feet.distance_to(redirected[2].feet) > 10,
+				"same-lane batches keep distinct tracks after redirect")
+	var restored := Battle.new()
+	check(restored.restore(b.snapshot()),"restore after dispatch")
+	stage.bind(restored)
+	check(stage._exiting.is_empty() and stage._smooth_feet.is_empty(),"no historical auto batches replayed")
+	for plot in 3:
+		b = _fixture()
+		b.d.city.gold = 300
+		b.d.city.cards.extra = U.card("extra","skeleton")
+		b.d.city.cards.extra.grafts.web_silk = "fixture"
+		b.d.city.cards.next = U.card("next","wolf")
+		check(b.confirm_build(plot,"barrack").ok and b.confirm_assign_barrack(2,"extra",1).ok
+			and b.confirm_upgrade("barrack_2").ok,"third barrack on each real plot")
+		var third: Dictionary = b.d.city.barracks[2]
+		b.d.tick = third.next_tick
+		check(b.confirm_assign_barrack(2,"next").ok,"switch card at next dispatch")
+		stage.set_camera_x(-735)
+		stage.set_visual_variants({"skeleton|web_silk":{"web_silk":"wrist"}})
+		stage.bind(b)
+		var slot: Dictionary = stage._state.city.barracks[2]
+		var info := Citadel.route(slot,Citadel.PLOTS[plot],stage._city_projection())
+		check(info.path[0] == stage._map(Citadel.PLOTS[plot]) and info.path[-1].x == -14
+			and info.lead <= 0.90*slot.get("cycle_ticks",slot.interval_ticks)*C.STEP+0.001,
+			"real doorstep and safe lead time")
+		var speed := maxf(42,slot.card.speed*stage._city_projection().x.x)
+		var cycle: float = slot.get("cycle_ticks",slot.interval_ticks)*C.STEP
+		check(is_equal_approx(info.lead,minf(info.length/speed,cycle*0.90)) and
+			Citadel.member(info,0,info.lead+C.STEP).is_empty(),"no early or overlapping cycle")
+		var pair := []
+		var sample := slot.duplicate()
+		sample.remaining_ticks = 2
+		Citadel._rally(pair,sample,Citadel.PLOTS[plot],stage._city_projection(),C.STEP*0.5)
+		check(pair.size() == 2 and is_equal_approx(pair[0].distance-pair[1].distance,38)
+			and is_equal_approx(pair[0].distance,info.length-info.pace*C.STEP*1.5),
+			"sub-tick march uses arc length and preserves spacing")
+		var spawned := _dispatch_frame(b,false,2)
+		check(third.card_id == "next" and spawned.all(func(u): return u.id == "extra"),
+			"pending card does not replace the outgoing batch")
+		stage.set_viewport_size(viewport.size)
+		check(stage._exiting.is_empty() and _marchers().is_empty(),"resize clears obsolete path")
+	stage.set_visual_variants({})
+	b = Battle.new()
+	_place(b,"armored",0,108,0)
+	stage.bind(b)
+	stage.consume_events(b.step())
+	var near: Array = stage._state.units.filter(func(u): return not u.enemy and u.lane == 0)
+	check(near.size() == 2 and near.all(func(u): return u.feet.x == -6 and stage._exiting[u.uid].urgent),
+		"gate-side enemy triggers threshold shortcut")
+	for i in 10:
+		stage.tick_visual(1.0/60,false)
+	check(near.all(func(u): return not stage._exiting.has(u.uid) and u.feet.x >= stage.gate_road_min),
+		"defenders reach threatened road immediately")
+	stage.set_camera_x(0)
+	stage.bind(null)
+
+
 func _living_street(render: bool) -> void:
 	var town := Citadel.new()
 	var roads := Citadel.road_segments()
+	var xf := stage._city_projection()
+	var mask := Citadel._roads(xf)
+	var s := viewport.size.x/1280.0
+	for y in Citadel.ROWS:
+		var cross := xf*Vector2(Citadel.ALLEY,y)
+		var plain := xf*Vector2(-555,y)
+		var a := Citadel._wash(Citadel._road_edge(mask,cross)/s,cross/s)
+		var b := Citadel._wash(Citadel._road_edge(mask,plain)/s,plain/s)
+		check(a == b and a.a <= 0.34,"single road wash at cross streets")
+		var approach := Citadel._approach(y)
+		for j in range(1,approach.size()):
+			check([approach[j-1],approach[j]] in roads,"continuous approach to arch")
+	check(absf((xf*Citadel.ARCH).x) < 0.001 and Citadel._wash(-20,xf*Citadel.ARCH).a < 0.001,
+		"street fades into gate masonry")
+	for key in Stage.ARCH_FRONT:
+		var clip := PackedVector2Array(Stage.ARCH_FRONT[key])
+		var rect: Rect2 = ArmyTheme.CELLS.structures_wc[key][0]
+		check(Geometry2D.triangulate_polygon(clip).size() > 0 and Stage.ARCH_FRONT[key].all(func(p): return rect.has_point(p))
+			and Geometry2D.is_point_in_polygon(rect.end-Vector2(153,156),clip)
+			and Geometry2D.is_point_in_polygon(rect.end-Vector2(84,185),clip)
+			and not Geometry2D.is_point_in_polygon(rect.end-Vector2(84,84),clip)
+			and not Geometry2D.is_point_in_polygon(rect.end-Vector2(200,142),clip),
+			"arch clip leaves tunnel open "+key)
 	for spot in Citadel.FIXED.values()+Citadel.PLOTS:
 		var row := Vector2(spot.x,Citadel._row(spot))
 		var junction := Vector2(Citadel.CROSS,row.y)
-		check([spot,row] in roads and [junction,Vector2(0,383)] in roads and
+		check([spot,row] in roads and Citadel._approach(row.y)[-1] == Citadel.ARCH and
 			roads.any(func(edge): return edge[1] == junction and edge[0].x <= row.x),
 			"door joins gate street "+str(spot))
 	town.update(0.1,false,1)
@@ -2262,6 +2528,11 @@ func _living_street(render: bool) -> void:
 	town.update(3,true)
 	check(town.residents[1].p == cart and cart.y < Citadel.ROWS[0] and town.residents[0].out
 		and town.residents[0].mood == "alert","sustained danger clears traffic")
+	if render:
+		stage.bind(_fixture())
+		stage.set_camera_x(stage.min_camera_x())
+		await _capture("v114-ground")
+		await _measure("v114-ground")
 	var b := _city_fixture(false)
 	var place: Dictionary = Citadel._display_sites(b.d.city).filter(func(s): return s.get("kind") == "morgue")[0]
 	check(place.occupied == 2 and b.d.city.buildings[place.id].capacity == 3,"two occupied, one dark niche")
@@ -2270,7 +2541,7 @@ func _living_street(render: bool) -> void:
 	var queue := []
 	var slot: Dictionary = stage._state.city.barracks[0]
 	Citadel._rally(queue,slot,Citadel.FIXED.barrack_0,stage._city_projection())
-	check(not queue.is_empty() and queue[0][1].x > stage._map(Citadel.FIXED.barrack_0).x,
+	check(not queue.is_empty() and queue[0].feet.x > stage._map(Citadel.FIXED.barrack_0).x,
 		"production clock moves preview east")
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if render:
@@ -2341,6 +2612,8 @@ func _run() -> void:
 		stage.set_viewport_size(viewport.size)
 		_tick_cache()
 		await _panels()
+		await _road_crowd(renders)
+		await _dispatches(renders)
 		await _living_street(renders)
 		await _regions(renders)
 		_ranks_and_orders()
