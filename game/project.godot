@@ -1,8 +1,8 @@
 config_version=5
 
 [application]
-config/name="长夜孤城"
-config/version="0.11.4"
+config/name="长夜孤城 RTS"
+config/version="0.12.0"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://art/beacon.svg"
 run/main_scene="res://army.tscn"
