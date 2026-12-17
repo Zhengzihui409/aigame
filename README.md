@@ -1,17 +1,17 @@
 # 长夜孤城（军团版）
 
-**V0.10 · 第一章「雾谷」完整体验版**　离线横屏、暗黑非像素 2D。带着一座亡灵城穿过雾谷，给骷髅缝上蛛丝，或让骨弓手长出狼牙。每局从六处关卡中走过四关十波，最后迎战无冕骨王。
+**V0.11.4 · 第一章「雾谷」融合美术专项 D 与战场精修版**　离线横屏、暗黑非像素 2D。带着一座亡灵城穿过雾谷，给骷髅缝上蛛丝，或让骨弓手长出狼牙。每局从六处关卡中走过四关十波，最后迎战无冕骨王。
 
 ## 开始试玩
 
-- **Windows 单文件**　双击 `build/verify-v10-final/Nightwatch-Army-V0.10.exe` 即可进入主城。游戏资源已内嵌。
+- **Windows 单文件**　在 GitHub Releases（`v0.11.4`）下载或双击本机 `build/verify-v0.11.4/Nightwatch-Army-V0.11.4.exe` 即可进入主城。游戏资源已内嵌。
 - **源码运行**　配置好 [Godot 4.8 工具目录](docs/android.md) 后双击 [Play.cmd](Play.cmd)，也可以在 Godot 4.8 打开 [game/project.godot](game/project.godot) 按 F5。主场景为 [army.tscn](game/army.tscn)。
-- **电脑 Android 模拟器**　同一验收目录存放 `Nightwatch-Army-V0.10-debug.apk` 和 `REPORT.md`。包名 `org.aigame.nightwatch.army`，版本 0.10.0（10），支持 arm64-v8a 与 x86_64。构建物留在本地。
+- **电脑 Android 模拟器**　GitHub Releases（`v0.11.4`）及本机同一验收目录存放 `Nightwatch-Army-V0.11.4-debug.apk`（本机另含 `REPORT.md`）。包名 `org.aigame.nightwatch.army`，版本 0.11.4（15），支持 arm64-v8a 与 x86_64。构建产物不纳入 Git 源码树，历史各版包（`verify-v10-final`、`verify-v11-art`、`verify-v0.11.1`、`verify-v0.11.2`、`verify-v0.11.3`）留在本机供对比与回退。
 
 ## 第一次远征
 
 1. 在主城点「出征」，选「雾谷 → 启程远征」。默认由孤城守夜人带骷髅和蜘蛛出战。领主大厅可分别选择领主与起手。其余四章仅供预览。
-2. 侦察上下路，点营地换兵或切换出兵方向。兵营自动出兵，战中能跨路调兵，选兵后点己方控制区可花灵力召援。向左拖进城，时间降至 0.25×，可以建营、升级、修门、换产。右划或点告警回防。
+2. 从城内整备开始，点兵营换兵或切换出兵方向，右划到战场侦察上下路。兵营自动出兵，战中能跨路调兵，选兵后点己方控制区可花灵力召援。向左拖进城，时间降至 0.25×，可以建营、升级、修门、换产。右划或点告警回防。
 3. 波后免费招募，遗骸可复活、提取器官、寄存或放弃换金。在工坊选择主体和材料，确认缝魂后，新造物随下一批出战。留意确认前显示的消耗和超载代价。
 4. 第 1、4、6、8 胜后选遗物，最多带四件。第 2、5、7 胜后遇事件，第 2、5、8 胜后选路迁城。可先收起选择查看城建与侦察，点右上入口重开。直接出征会跳过待选项。
 
@@ -28,9 +28,9 @@
 
 ## 验证范围
 
-游戏提交 `ce4e6d9` 的干净归档通过 10 套无界面回归和两套双画幅窗口测试。Windows 单文件用默认 WASAPI 启动主城并正常退出。电脑模拟器 Aigame_API36 在 1280×720 普通和 1600×720 血月分别走通两条十波路线，覆盖强停续玩、四位阶段首领与同种子重试。冷启动曾触发着色器缓存重编译。未测手机和 ARM64 运行，详见[进度与交接](docs/progress.md)。
+当前交付基线为 V0.11.4（`7802c2a`，里程碑 `milestone/v0.11.4-fusion-plan-d-fixes`），玩法与存档沿用 V0.10（`game/army/sim` 与 `game/army/data` 相对 `ce4e6d9` 零差异）。已完成桌面 16 套 68,063 项 + 18 组矩阵全量回归、108 组单件实绘覆盖、六项修复复测与三组免费外形同种子等价验证；并在电脑模拟器 `Aigame_API36` 双画幅（1280×720 / 1600×720）通过无注档首波、12 组冷启、V0.11.3/经典五波旧档续玩、第 6/7/9 波 422 帧零建筑重叠及两段原速 1× 实录（完整四关十波沿用 V0.11.3 `934bd5e` 无注档通关基线）。模拟器无录屏 ABBA 性能对比观察到中位 FPS 43.5→35，已作为性能风险单列记录。未验证实体手机、真机 ARM64 运行与物理扬声器。详见[进度与交接](docs/progress.md)、[融合覆盖表](docs/fusion-coverage.md)与本机 `build/verify-v0.11.4/REPORT.md`。
 
-**下一步**　等用户亲手试玩 V0.10 后，再按反馈推进 V0.11 集中优化。
+**下一步**　V0.11.4 已完成独立新档十波复审。详见本机 `build/review-v114-7802c2a/index.html`。定向优化与即时战略玩法按[本轮安排](docs/parallel-upgrade.md)并行开发。
 
 ## 文档导航
 
@@ -41,14 +41,23 @@
 | 当前做到哪一步、验收数据与下一步计划 | [当前进度与交接](docs/progress.md) |
 | 核心玩法、双资源与十波远征 | [开发手册](docs/handbook.md) · [玩法分册](docs/gameplay.md) |
 | 局外主城、缝魂录、战绩与横向解锁 | [局外系统与分期](docs/game-shell-plan.md) |
-| 遗物、事件与早期排期方案 | [遗物与局内随机事件](docs/relics-events.md) |
+| 十波遗物、事件与选敌排期 | [遗物与局内随机事件](docs/relics-events.md) |
 | 战线、出兵、存档与数据架构 | [技术分册](docs/architecture.md) |
 | 美术风格与界面精简规范 | [美术分册](docs/art.md) · [视觉计划](docs/visual-plan.md) · [游戏外壳计划](docs/game-shell-plan.md) |
-| 纸面推演与重开评估记录 | [纸面推演与试玩记录](docs/playtest.md) · [重开评估](docs/restart.md) |
+| 试玩记录与重开决策归档 | [试玩与纸面对照](docs/playtest.md) · [重开评估](docs/restart.md) |
 
 ## 旧版 V0.5 归档
 
 旧版双门守城（V0.5 + S6 视觉与外壳终版）已从本目录彻底剥离，完整备用副本位于独立目录 `D:\aigame-v0.5`，并在 Git 中保留归档标签 `archive/v0.5-s6`（提交 `236da03`）。
+
+查阅旧版[交接索引](docs/progress.md#各版本验收记录)时，历史路径按对应标签解释。以下命令直接读取归档，保留当前工作区。
+
+```powershell
+git show archive/v0.5-s6:README.md
+git show archive/v0.5-s6:docs/progress.md
+git show archive/v0.5-s6:docs/playtest.md
+git show archive/v0.5-s6:design/s1/README.md
+```
 
 ## 协作与环境
 

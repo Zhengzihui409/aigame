@@ -1,16 +1,16 @@
 # Windows 与 Android 开发环境
 
-[返回开发手册](handbook.md) · [当前进度](progress.md) · [旧版实测](archive/v0.5/progress.md)
+[返回开发手册](handbook.md) · [当前进度](progress.md) · [旧版实测归档](../README.md#旧版-v05-归档)
 
 ## 当前适用范围
 
 | 材料 | 现在可以说明什么 |
 | --- | --- |
 | 工具链与独立样例 | 本机 Windows、Godot 与 Android 模拟器的开发环境。环境样例只验证安装和启动 |
-| 下文的导出与回放命令 | 面向现有双门守城 V0.5 / S1。旧版命令保留给有明确制作或回归任务的工作区 |
-| 雾谷军团实验 | 独立入口 `res://army.tscn`，调试包 `org.aigame.nightwatch.army`。验证记录在本机构建目录 `build/verify-army-final/REPORT.md`，旧版回放脚本不适用 |
+| 当前军团版 V0.11.4 | [正式入口](../game/project.godot)为 `res://army.tscn`，调试包 `org.aigame.nightwatch.army`（版本 0.11.4 / code 15）。本机验收记录 `build/verify-v0.11.4/REPORT.md`。启动与试玩见 [README](../README.md) |
+| 旧版双门流程 | ~~独立环境样例、V0.5 与 S1 导出和回放~~已有记录。旧版脚本仅在归档工程使用 |
 
-仅在临时导出副本切换军团入口和包名。继续只操作已确认的专用模拟器。
+军团版已有自己的[导出预设](../game/export_presets.cfg)，无需临时换入口或改包名。Android 包含 x86_64 与 arm64-v8a，本阶段实测仅覆盖专用电脑模拟器。
 
 在 Windows x64 上编辑并导出横屏 Android 调试 APK。下面使用相对工具根目录的路径，工具、签名文件、SDK 和构建产物均留在 Git 仓库外。保留已有 Java、Gradle、IDE 和系统环境变量。
 
@@ -36,6 +36,13 @@ $python = ((Get-Content .env.local | Where-Object { $_ -like 'AIGAME_PYTHON=*' }
 ```
 
 工具目录内的 `Open-Godot.cmd` 打开项目管理器。独立样例位于 `checks/android-smoke/`，包名 `org.aigame.envcheck`。复验会重新导入样例，运行无界面场景，覆盖 `checks/aigame-environment-test.apk` 与三份检查日志，并校验签名、包名及 CPU 架构。脚本不会安装到手机，不影响系统 Java 与 Gradle。样例仅验证工具链。
+
+## 当前军团版的回归入口
+
+从仓库根目录打开 [Play.cmd](../Play.cmd) 可启动正式主城。无界面规则与窗口测试位于 [game/army/tests](../game/army/tests)。当前验收使用 Aigame_API36 横屏 1280×720 和 1600×720，具体范围见[版本验收记录](progress.md#各版本验收记录)。旧版手牌回放不能验证军团版。
+
+<details>
+<summary>归档工程专用 · 双门 V0.5 与 S1 的历史命令</summary>
 
 ## 旧版工程的验证顺序
 
@@ -67,7 +74,7 @@ $env:AIGAME_QA_SERIES = 's1'
 & $python -B -u tools/test_lifecycle.py
 ```
 
-战斗回放完成后再按[卡面重建与验证](../design/s1/README.md)出前后对照。触摸回放中不要同时运行导入、导出、桌面图形预览。再次运行原 V0.5 回归前，在当前 PowerShell 会话中清空 `$env:AIGAME_QA_SERIES`。
+战斗回放完成后再按[旧版卡面重建说明](../README.md#旧版-v05-归档)出前后对照。触摸回放中不要同时运行导入、导出、桌面图形预览。再次运行原 V0.5 回归前，在当前 PowerShell 会话中清空 `$env:AIGAME_QA_SERIES`。
 
 ## 旧版 V0.5 游戏回归
 
@@ -101,11 +108,13 @@ if ($LASTEXITCODE) { throw 'Two-night trial failed' }
 - `& $python -B -u tools/test_lifecycle.py` 单独检查种子 1785 的持牌切后台、系统返回、保留旧进度、确认重开和失败重试。用 1600×720，在其他回归结束后执行。
 - 每条路线的日志、截图、时长和战果在 `build/avd-v0.5/` 下。结束后确认实例仍为本任务启动的 `Aigame_API36`，用 `& $adb -s $target emu kill` 关闭。
 
+</details>
+
 ## 模拟器的使用边界
 
 本机 AVD 名为 `Aigame_API36`，系统镜像为 Android 16 / API 36 AOSP x86_64。配置保存在工具根目录的 `avd/`。使用 [Windows 虚拟化加速](https://developer.android.com/studio/run/emulator-acceleration)和宿主显卡，启动参数包含 `-gpu host -feature -Vulkan`。软件图形后端曾出现着色器链接错误，切到宿主显卡后复验通过。命令行参数见[安卓模拟器手册](https://developer.android.com/studio/run/emulator-commandline)。
 
-**本机快速复验**　先运行「接手这台 Windows 机器」中的环境检查，再执行下列命令。脚本后台启动专用模拟器或复用同名实例，等待安卓启动结束。只在刚刚由你启动的实例上执行后文的关闭命令。
+**仅复验环境样例。** 先运行「接手这台 Windows 机器」中的环境检查，再执行下列命令。脚本后台启动专用模拟器或复用同名实例，等待安卓启动结束。只关闭由本次任务启动的实例。
 
 ```powershell
 & (Join-Path $toolsRoot 'Start-Emulator.ps1')
@@ -137,10 +146,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
 
 升级引擎时同时核对模板、插件、工具链和旧档。保留上一个通过验收的可用环境。命令行参数见 [Godot CLI](https://docs.godotengine.org/en/4.8/tutorials/editor/command_line_tutorial.html)。未来如扩展到 iOS，还需 [macOS 与 Xcode](https://docs.godotengine.org/en/4.8/tutorials/export/exporting_for_ios.html)。
 
-## 额外验证与本机试玩包
+<details>
+<summary>归档工程专用 · 旧版额外验证与本机试玩包</summary>
 
 - `res://tests/stress_forge.gd` 是可选的组合压力检查。它单独构造可控遭遇，覆盖不同主体、能力、二次改造和出牌方式。
 - `res://tests/stress_campaign.gd` 在两种选奖励方式下检查跨夜与战斗中途恢复。胜负仅用于观察，数据不一致才是回归错误。
 - `& $Godot --headless --path game --script res://tests/stress_campaign.gd -- --paired` 用 32 个种子、四档决策间隔比较第一件遗物。固定后续遗物、取牌与邀请选择，战斗动作仍按实际局面变化。
 - `res://tests/balance_campaign.gd -- --sweep` 比较不同种子、不同决策频率的测试策略。结果不能用作真人胜率。
 - `tools/package_review.ps1` 将指定 Git 提交的 `game/` 解压到隔离的构建目录，附加仅供预览的 Windows 导出配置，生成并进行无界面启动检查。示例为 `& .\tools\package_review.ps1 -Revision e07d38d`。默认使用 HEAD；不要与 ADB 测试同时执行。试玩包与日志均在被忽略的 `build/` 下，不写入仓库历史。
+
+</details>
