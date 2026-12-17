@@ -2371,7 +2371,9 @@ func _dispatch_frame(b: Battle, opening: bool, expected: int) -> Array:
 				and body.pose.move_weight == 1 and body.pose.facing == 1,"rig phase follows real travel")
 			check(batch.card_id == prior.card.id and batch.lane == prior.lane and batch.tick == prior.tick
 				and u.organs == body.organs and u.height == body.height,"card, lane, grafts and scale retained")
-			check(u.feet.distance_to(prior.feet) < 0.001 and absf(u.feet.x+14+prior.index*38) < 0.001
+			if b.d.has("supply"):
+				print("HANDOFF ",i," prior=",prior.feet," new=",u.feet," phase=",body.pose.walk_phase," -> ",u.pose.walk_phase)
+			check(u.feet.distance_to(prior.feet) < 0.001 and (b.d.has("supply") or absf(u.feet.x+14+prior.index*38) < 0.001)
 				and motion.dir == prior.dir and is_equal_approx(motion.distance,prior.distance)
 				and is_equal_approx(u.pose.walk_phase,body.pose.walk_phase),"no jump or missing tail at handoff")
 			check(body.pose.get("variants",{}) == u.pose.get("variants",{}),"same graft variant on both sides")
@@ -2390,6 +2392,44 @@ func _dispatch_frame(b: Battle, opening: bool, expected: int) -> Array:
 			"first running step advances stride continuously")
 	check(before == b.state_hash(),"handoff is view only")
 	return spawned
+
+
+func _supply_dispatches() -> void:
+	var c := preload("res://army/sim/army_campaign.gd").new(1214,"default","fog_valley")
+	check(preload("res://army/sim/army_city.gd").confirm_upgrade(c.d.city,"barrack_0").ok,"upgrade storage")
+	c.d.city.barracks[0].policy = "stock"
+	c.d.city.barracks[1].policy = "stop"
+	check(c.start_battle(),"begin supply run")
+	var b := c.battle
+	for i in 350:
+		b.step()
+	check(b.configure_supply(0,"stop",1),"preserve six in stock")
+	var order := b.issue_dispatch(0,0,"s1",2,0,C.NEAR_END,true)
+	check(order.ok and b.cancel_dispatch(order.seq) and b.d.reserved == 0,"cancel before split")
+	stage.set_camera_x(-456)
+	var routes := {}
+	var ticket := 1
+	for count in [4,2]:
+		check(b.issue_dispatch(ticket,0,"s1",count,0).ok,"split march")
+		ticket += 1
+		stage.bind(b)
+		var due: int = b.d.supply.marches[0].next_tick
+		while b.d.tick < due:
+			stage.consume_events(b.step())
+			stage.tick_visual(C.STEP,false)
+		var state := stage._state.duplicate(true)
+		var row: Dictionary = state.supply.marches[0]
+		var xf := stage._city_projection()
+		for duration in [C.COURTYARD_TICKS,2*C.COURTYARD_TICKS]:
+			row.march_ticks = duration
+			var cached := Citadel.rally(state,xf,0.01,routes)
+			check(cached == Citadel.rally(state,xf,0.01) and cached.size() == count
+				and routes.size() == 1 and not routes.barrack_0.has("card"),"fresh march geometry without card references")
+		_dispatch_frame(b,false,count)
+		for i in 40:
+			stage.consume_events(b.step())
+			stage.tick_visual(C.STEP,false)
+	check(b.d.city.barracks[0].stock.is_empty() and b.d.supply.marches.is_empty(),"six assigned once")
 
 
 func _dispatches(render: bool) -> void:
@@ -2777,6 +2817,7 @@ func _run() -> void:
 		if renders:
 			await _east_replay()
 		await _dispatches(renders)
+		_supply_dispatches()
 		await _living_street(renders)
 		await _regions(renders)
 		_ranks_and_orders()

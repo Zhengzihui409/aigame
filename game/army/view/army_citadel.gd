@@ -396,9 +396,12 @@ static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D, 
 	# One route per barracks. Never cache its card or departure time.
 	var info: Dictionary = cache.get(b.instance_id,{})
 	var cycle: int = b.get("cycle_ticks",b.interval_ticks)
-	if not info or info.spot != spot or info.xf != xf or info.speed != b.card.speed or info.cycle != cycle or info.lane != b.lane:
+	var duration: int = b.get("march_ticks",0)
+	if not info or info.spot != spot or info.xf != xf or info.speed != b.card.speed or info.cycle != cycle \
+			or info.lane != b.lane or info.duration != duration or info.batch != b.card.batch:
 		info = route(b,spot,xf)
-		info.merge({"spot":spot,"xf":xf,"speed":b.card.speed,"cycle":cycle,"lane":b.lane})
+		info.merge({"spot":spot,"xf":xf,"speed":b.card.speed,"cycle":cycle,"lane":b.lane,
+			"duration":duration,"batch":b.card.batch})
 		cache[b.instance_id] = info
 	var remaining: float = b.remaining_ticks*C.STEP-fraction
 	if remaining > info.lead:
@@ -421,7 +424,7 @@ static func rally(state: Dictionary, xf: Transform2D, fraction: float, cache := 
 		for b in state.supply.marches:
 			if b.next_tick == 0:
 				continue
-			_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction)
+			_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction,cache)
 	elif state.window_open:
 		for b in state.city.barracks:
 			if not b.card.is_empty() and b.next_tick > 0 and b.next_tick < state.wave.time_limit_ticks:

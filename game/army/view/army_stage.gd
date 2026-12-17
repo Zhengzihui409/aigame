@@ -584,6 +584,8 @@ func _handoff(previous: Dictionary) -> void:
 		for slot in previous.supply.marches if previous.has("supply") else previous.city.barracks:
 			if batch.get("instance_id",slot.instance_id) != slot.instance_id:
 				continue
+			if slot.get("count",batch.count) != batch.count:
+				continue
 			if slot.card_id != batch.card_id or slot.lane != batch.lane or slot.next_tick != batch.tick:
 				continue
 			var members: Array = _state.units.filter(func(u):
