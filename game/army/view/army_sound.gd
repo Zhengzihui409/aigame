@@ -9,7 +9,7 @@ const NOTES := {
 	"start":[196.0,0.42], "hit":[96.0,0.11], "summon":[784.0,0.30],
 	"gate":[73.0,0.36], "win":[523.25,1.26], "lose":[98.0,1.34],
 	"arrow":[1100.0,0.19], "bone":[305.0,0.22], "slam":[53.0,0.68],
-	"wood":[230.0,0.14], "danger":[293.66,0.55]
+	"raid":[110.0,1.45], "wood":[230.0,0.14], "danger":[293.66,0.55]
 }
 const TRACKS := ["hearth","valley","drums","brass"]
 const CRITICAL := ["danger","gate","boss","slam","enrage"]
@@ -67,6 +67,9 @@ static func _synth(key: String, loop: bool) -> AudioStreamWAV:
 				var kick := fmod(t,0.5)
 				value = sin(TAU*(52*kick+1.5*(1-exp(-30*kick))))*exp(-9*kick)*0.57
 				value += (body+0.24*white)*exp(-26*beat)
+			"raid":
+				var note := phase + maxf(0,t-.37)*frequency*TAU*.5
+				value = (.41*sin(note)+.25*sin(note*2)+.14*sin(note*3))*minf(1,absf(t-.37)*30)
 			"brass":
 				var horn := t*TAU*73.5+0.16*sin(TAU*t*2)
 				value = (sin(horn)+0.3*sin(2*horn)+0.15*sin(3*horn))*0.14*(1-cos(t*TAU/3))
@@ -156,6 +159,9 @@ func consume(events: Array) -> void:
 			"gate_hit","camp_hit": play("gate")
 			"hit","post_hit": play("arrow" if _archers.has(id) else "hit")
 			"summon_land","web_root": play("summon")
+			"raid_warning": play("raid")
+			"wolf_ready": play("danger")
+			"lord_skill": play("raid" if event.lord=="harbinger" else "relic")
 			"boss_warning": play("boss")
 			"boss_enrage": play("enrage")
 			"volatile_blast","boss_slam": play("slam")

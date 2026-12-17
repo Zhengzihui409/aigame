@@ -13,6 +13,8 @@ const CRIMSON := ArmyTheme.DANGER
 const TRAY_Y := 618
 const LANES := ["上路", "下路"]
 const HEALTH := {"smart":"智能","always":"常显","minimal":"极简"}
+const SupplyUI = preload("res://army/view/army_supply_ui.gd")
+var supply := SupplyUI.new()
 var inspected := {}
 const ORDERS := {Battle.ATTACK: "进攻", Battle.HOLD: "驻守", Battle.RETREAT: "撤退"}
 const RATIOS := {"third": "1/3", "half": "1/2", "all": "全部"}
@@ -34,14 +36,20 @@ func close_legend(battle: Battle) -> void:
 
 
 func cancel() -> void:
+	supply.slot = -1
 	mode = ""
 	summon = ""
 
 
 func overlay(u) -> Dictionary:
-	var data := {"show_world_bars":false,"tray_height":0.0, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
+	var data := {"precision":"precision" in u and u.precision!="","show_world_bars":false,"tray_height":0.0, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
 		"selected_city_id": u.city.id, "selected_city_plot": u.city.plot,
 		"hover_world": u.stage.screen_to_world(u._local(u.pointer))}
+	if mode == "summon" and supply.slot >= 0:
+		data.dispatch_slot = supply.slot
+		data.dispatch_count = supply.count
+		if supply.target >= 0:
+			data.hover_world = Vector2(supply.drop,C.LANE_Y[supply.target])
 	if lane>=0 and mode=="":
 		var key: String = u.hit(u.pointer)
 		if key.begins_with("ratio/"):
@@ -57,6 +65,9 @@ func act(u, key: String, pos: Vector2) -> void:
 		return
 	var parts := key.split("/")
 	var id := parts[1] if parts.size() > 1 else ""
+	if u.view.has("supply") and (parts[0] in ["supply","floor","policy","priority","stock_card","stock_count","reinforce","walk","aim","land","recall"] or (parts[0]=="ground" and supply.slot>=0)):
+		supply.act(u,key,pos)
+		return
 	if lane < 0 and parts[0] in ["command", "flag", "ratio"]:
 		u.tell("先选军旗")
 		return
@@ -165,7 +176,11 @@ func draw(u) -> void:
 	_top(u, v, w)
 	if not menu:
 		_tray(u,v,w)
-		if mode:
+		if supply.slot >= 0:
+			supply.draw(u)
+			if mode == "summon":
+				_guidance(u)
+		elif mode:
 			_guidance(u)
 		elif lane>=0:
 			_commands(u,v,w)
@@ -360,12 +375,16 @@ func _top(u,v: Dictionary,w: float) -> void:
 	_meter(u,62,146,"%d / %d"%[v.city.gate_hp,C.GATE_HP],v.city.gate_hp,C.GATE_HP,Color("c98d64"))
 	u.icon("soul",Vector2(252,30),46)
 	_meter(u,279,128,"%d / %d"%[v.available_mana,v.city.mana_cap],v.available_mana,v.city.mana_cap,u.ICE)
-	if v.reserved:
+	if v.has("supply"):
+		SupplyUI.meter(u,v)
+	elif v.reserved:
 		u.panel(Rect2(268,66,146,34))
 		u.label("预留 %d 灵"%v.reserved,341,83,18,u.ICE)
 	_objective(u,v,w*.48)
 	if u.is_in_city():
 		u.label("城内 0.25×",w-400,31,19,u.ICE,true)
+	elif u.get("precision") and u.playback_speed()==C.PRECISE_SPEED:
+		u.label("0.35×",w-400,31,19,u.GOLD,true)
 	if not is_equal_approx(u.zoom_level(),1):
 		u.button("zoom_reset",Rect2(w-328,6,74,50),"复位")
 	for i in 4:
@@ -381,7 +400,9 @@ func _top(u,v: Dictionary,w: float) -> void:
 
 func _tray(u,v: Dictionary,w: float) -> void:
 	var x := 22.0
-	for b in v.city.barracks:
+	if v.has("supply"):
+		SupplyUI.tray(u,v)
+	for b in [] if v.has("supply") else v.city.barracks:
 		if not b.card:
 			continue
 		var card: Dictionary = b.card
@@ -419,6 +440,13 @@ func _tray(u,v: Dictionary,w: float) -> void:
 
 func _commands(u,v: Dictionary,w: float) -> void:
 	var x := w-789
+	if v.city.has("flags"):
+		var names := []
+		for f in v.city.flags:
+			if f.lane==lane or v.units.any(func(row): return row.get("flag",0)==f.id and row.lane==lane):
+				names.append(f.name)
+		u.panel(Rect2(x,465,378,48))
+		u.label("整路改令 · "+"、".join(names),x+189,489,18,u.GOLD)
 	transfer_rect = Rect2(x,515,762,92)
 	ArmyTheme.thin_plate(u,transfer_rect,Color("0a1523f2"))
 	for i in 4:
@@ -449,7 +477,7 @@ static func transfer_text(p: Dictionary) -> String:
 
 func lantern_hint(u) -> String:
 	var to: int = u.pick(u.pointer)
-	if mode != "summon" or to < 0:
+	if mode != "summon" or to < 0 or supply.slot>=0:
 		return ""
 	var p: Dictionary = u.battle.preview_summon(summon,to,u.world_x(u.pointer))
 	if not p.get("lantern_path",false):
@@ -509,7 +537,7 @@ func _legend(u) -> void:
 		u.label(rows[i][0], x - 284, p.y, 19, u.ICE, true, true)
 		u.label(rows[i][1], x - 165, p.y, 18, u.CREAM, false, true)
 	u.label("攻城须限时破垒   ·   坚守须守到计时结束   ·   讨伐须击杀首领", x, 491, 19, u.RED)
-	u.label("头像旁为增援费，蓝条为出兵进度。点军旗下令",x,519,18,u.MUTED)
+	u.label("点营调派储兵，拖灵力条调保留。军旗下令" if u.view.has("supply") else "头像旁为增援费，蓝条为出兵进度。点军旗下令",x,519,18,u.MUTED)
 	u.label("左划入城 · 点告警回防 · 暂停点兵 · 双指缩放 · 双击空地复位",x,550,18,u.ICE)
 	for i in 4:
 		var cx := x-280+i*160
@@ -531,6 +559,8 @@ func _pause(u) -> void:
 	var actions := {"resume":"继续战斗","observe":"观察 · 点兵","health":"血条   "+HEALTH.get(hp,"智能"),
 		"shake":"震屏   "+("开" if shake else "关"),"mute":"开声" if u.sound.muted else "静音",
 		"home":"回主城","restart":"重开本局","exit":"保存退出"}
+	if u.view.city.has("flags"):
+		u.button("team/assist",Rect2(x-236,91,218,54),"精确减速    "+("开" if u.prep.precise else "关"),"ice" if u.prep.precise else "")
 	var y := 155
 	for key in actions:
 		u.button(key,Rect2(x+23,y,263,51),actions[key],"primary" if key=="resume" else "",20)

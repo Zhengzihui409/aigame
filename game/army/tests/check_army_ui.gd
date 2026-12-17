@@ -253,7 +253,7 @@ func _check_preview(expected := "") -> void:
 
 
 func _workshop_stock(count: int) -> Campaign:
-	var c := Campaign.new(1217,"default","fog_valley")
+	var c := Campaign.new(1217,"default","fog_valley","warden",true,"normal",10)
 	var s: Dictionary = c.d.city
 	if count==1:
 		Forge.assign(s,1,"")
@@ -672,6 +672,9 @@ func exercise() -> void:
 	await click("new")
 	await click("embark")
 	check(u.run.d.run_seed != seed_before,"new seed")
+	# 以下现金召援操作专测旧规则。
+	u.run.start(u.run.d.run_seed,"default","fog_valley","warden",true,"normal",10)
+	u.transition()
 	await four_camps()
 	await controls()
 	await camera_replay()
@@ -849,6 +852,8 @@ func four_camps() -> void:
 
 
 func controls() -> void:
+	u.run.start(u.run.d.run_seed,"default","fog_valley","warden",true,"normal",10)
+	u.transition()
 	await click("start")
 	check(u.phase == Main.BATTLE,"start")
 	check("command/HOLD" not in u.regions,"collapsed commands")
@@ -1870,7 +1875,7 @@ func _v09_events() -> void:
 		check(Store.load_run(slot).snapshot.roguelike.choice.result.option_id=="skip" and u.prep.gold==initial,"declined "+id)
 
 func _v09_prices() -> void:
-	var c := Campaign.new(1214,"default","fog_valley","stitcher")
+	var c := Campaign.new(1214,"default","fog_valley","stitcher",true,"normal",10)
 	_breach(c)
 	_breach(c)
 	check(c.choose_node("n1a").ok and c.resolve_event("skip").ok,"skip before price fixture")
@@ -1908,7 +1913,7 @@ func _v09_prices() -> void:
 
 
 func _v09_battle() -> void:
-	var c := Campaign.new(1214,"default","fog_valley","harbinger")
+	var c := Campaign.new(1214,"default","fog_valley","harbinger",true,"normal",10)
 	# Earn a fresh lord without changing the two deployed cards.
 	u.profile.select_lord("warden")
 	u.profile.d.unlocked_lords.erase("stitcher")
@@ -2477,7 +2482,7 @@ func _v10_route(blood: bool) -> void:
 	await click("embark")
 	check(u.run.d.difficulty==diff and u.run.d.chapter_map.total_waves==10,"new campaign difficulty")
 	var fixed := 1214 if blood else 1184898622
-	check(u.run.start(fixed,u.run.d.starter_id,"fog_valley",u.run.d.lord_id,null,diff),"fix seed")
+	check(u.run.start(fixed,u.run.d.starter_id,"fog_valley",u.run.d.lord_id,null,diff,10),"fix seed")
 	u.transition()
 	await page("city")
 	await prep_site("plot/0")

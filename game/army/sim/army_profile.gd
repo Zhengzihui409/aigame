@@ -192,7 +192,7 @@ func sync_campaign_progress(run_data: Dictionary) -> Dictionary:
 
 static func _record(run: Dictionary, receipt: Dictionary) -> Dictionary:
 	var win: bool = run.phase == Campaign.CAMPAIGN_WIN
-	var record := {"run_id":run.run_id, "seed":run.run_seed, "starter_id":run.starter_id, "lord_id":run.lord_id,
+	var record := {"run_id":run.run_id, "rules_version":run.rules_version, "seed":run.run_seed, "starter_id":run.starter_id, "lord_id":run.lord_id,
 		"outcome":"win" if win else "loss", "waves_cleared":run.history.size() - int(not win),
 		"total_ticks":run.report.total_ticks, "kills":run.report.kills, "gate_hp":run.city.gate_hp,
 		"lineup":[]}

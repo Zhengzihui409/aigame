@@ -79,6 +79,11 @@ var view := {}
 var workshop := PrepUI.new()
 var rogue := RogueUI.new()
 var hud := Hud.new()
+const FlagsUI = preload("res://army/view/army_flags_ui.gd")
+var teams := FlagsUI.new()
+const TacticsUI = preload("res://army/view/army_tactics_ui.gd")
+var tactics := TacticsUI.new()
+var precision := ""
 var sound := Sound.new()
 var stage = Stage.new()
 var city := BattleCity.new()
@@ -137,6 +142,8 @@ func _ready() -> void:
 		if battle and battle.d.result != "":
 			run.commit_battle_result()
 		hud.menu = run.d.phase == BATTLE
+		if prep.has("flags") and hud.menu and saved.snapshot.get("play_speed",1) in [1,2]:
+			speed = saved.snapshot.get("play_speed",1)
 		if saved.recovered:
 			tell("已从备份恢复远征进度")
 		if not archive_error:
@@ -182,6 +189,8 @@ func save_run() -> bool:
 		return false
 	var data := run.snapshot()
 	data.muted = sound.muted
+	if prep.has("flags"):
+		data.play_speed = speed
 	data.prep_page = workshop.page
 	data.visual_variants = visual_variants.duplicate(true)
 	if Store.save(data, slot):
@@ -236,7 +245,7 @@ func _depart(record := {}, retry := false) -> void:
 			return
 	elif record:
 		if not run.start(record.seed, record.starter_id, record.chapter_id, RogueUI.lord(record),
-				null, record.get("difficulty","normal")):
+				null, record.get("difficulty","normal"), record.get("rules_version",10)):
 			return
 	elif world == null:
 		world = WorldUI.new()
@@ -246,6 +255,8 @@ func _depart(record := {}, retry := false) -> void:
 			profile.d.selected_lord, null, profile.d.selected_difficulty):
 		return
 	world = null
+	if prep.has("flags"):
+		prep.precise = profile.d.get("precise",true)
 	in_hub = false
 	has_run = true
 	visual_variants = {}
@@ -268,6 +279,7 @@ func _home() -> void:
 
 func transition() -> void:
 	_cancel_press()
+	teams.clear()
 	city.close()
 	route = MapUI.new()
 	migration_left = 0
@@ -356,7 +368,29 @@ func _film() -> bool:
 	return reveal_left>0 or finale_left>0 or migration_left>0 or recycle_time>0
 
 
+# 共用精确手势入口，不改玩家倍速。松手、模式切换和平台中断均清空。
+func begin_precision(kind: String) -> void:
+	if phase==BATTLE and prep.has("flags"):
+		precision = kind
+		stage.set_overlay(hud.overlay(self))
+
+
+func end_precision() -> void:
+	if precision:
+		precision = ""
+		if phase==BATTLE and view:
+			stage.set_overlay(hud.overlay(self))
+
+
+func playback_speed() -> float:
+	return Battle.effective_speed(speed,is_in_city(),battle.paused or hud.legend,
+			precision!="" and prep.get("precise",false))
+
+
 func _cancel_press() -> void:
+	tactics.cancel()
+	end_precision()
+	teams.cancel()
 	touches.clear()
 	pinching = false
 	last_tap = -1000
@@ -369,6 +403,7 @@ func _cancel_press() -> void:
 
 func interrupt() -> void:
 	_cancel_press()
+	teams.clear()
 	if in_hub:
 		return
 	city.close()
@@ -403,7 +438,12 @@ func _notification(what: int) -> void:
 
 
 func back() -> void:
+	var selected := tactics.active or teams.flag!=0 or not teams.ids.is_empty() or teams.gesture!=""
 	_cancel_press()
+	if selected and phase in [PREP,BATTLE]:
+		teams.clear()
+		refresh()
+		return
 	if _film():
 		_finish_film()
 		return
@@ -498,7 +538,7 @@ func _process(delta: float) -> void:
 	if phase != BATTLE:
 		return
 	hud.pulse += delta
-	var eff := Battle.effective_speed(speed, is_in_city(), battle.paused or hud.legend)
+	var eff := playback_speed()
 	if eff == 0:
 		return
 	if OS.is_debug_build() and OS.has_feature("android") and Time.get_ticks_msec() >= next_sample_ms:
@@ -516,6 +556,12 @@ func _process(delta: float) -> void:
 		stage.consume_events(batch)
 		events.append_array(batch)
 		for event in batch:
+			if event.type=="skill_lost":
+				tell("目标失效 · 次数保留")
+			if event.type=="lord_skill":
+				_trace("cast_"+event.lord)
+			if event.type == "target_lost":
+				tell("目标离场 · 恢复原令")
 			if event.type == "summon_cancel":
 				tell("%s · 已退回 %d 灵" % [event.reason, event.cost])
 			if event.type == "boss_enrage":
@@ -631,6 +677,8 @@ func pick_city_slot(pos: Vector2) -> Dictionary:
 
 
 func _ground(pos: Vector2) -> void:
+	if prep.has("flags") and teams.ground(self,pos):
+		return
 	if battle.paused and not hud.legend and not hud.mode:
 		var unit := unit_at(pos)
 		if unit or hud.inspected:
@@ -668,16 +716,37 @@ func hit(pos: Vector2) -> String:
 
 
 func _gesture(e: InputEvent) -> bool:
+	if e is InputEventScreenTouch and e.pressed and finger>=0 and finger!=e.index and (tactics.active or teams.gesture or pressed.begins_with("banner/") or precision):
+		teams.cancel()
+		tactics.cancel()
+		end_precision()
+		map_press = true
+		pressed = ""
+		finger = -1
+		if phase!=BATTLE:
+			_cancel_press()
+			return true
+		pinching = true
 	if phase!=BATTLE or hud.legend or confirm_reset:
 		return false
 	if e is InputEventMouseButton and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		if e.pressed and hit(e.position)=="ground":
+			if precision:
+				_cancel_press()
 			zoom_to(zoom_level()*(1.16 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),e.position)
 		return true
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			touches[e.index] = e.position
+			if touches.size()==2 and pressed=="floor":
+				pressed = ""
+				finger = -1
+				pinching = true
+				return true
 			if touches.size()==2 and map_press and hit(e.position)=="ground":
+				if hud.supply.slot>=0:
+					hud.cancel()
+					stage.set_overlay(hud.overlay(self))
 				var pair := touches.values()
 				pinch_span = pair[0].distance_to(pair[1])
 				pinching = true
@@ -719,6 +788,9 @@ func _input(e: InputEvent) -> void:
 			if not drag_started:
 				last = origin
 			drag_started = true
+			if tactics.aiming or teams.motion(self):
+				queue_redraw()
+				return
 			if map_press:
 				city.close()
 				last_tap = -1000
@@ -748,6 +820,11 @@ func _input(e: InputEvent) -> void:
 		origin = e.position
 		pointer = origin
 		pressed = hit(origin)
+		if tactics.active and (pressed=="ground" or pressed.begins_with("banner/")):
+			tactics.aiming = true
+			begin_precision("skill")
+		else:
+			teams.begin(self,pressed)
 		drag_started = false
 		map_press = pressed=="ground" and not (confirm_reset or _film()) and (
 			(phase==BATTLE and not hud.legend) or (phase==PREP and workshop.can_pan(self)))
@@ -762,7 +839,13 @@ func _input(e: InputEvent) -> void:
 		finger = -1
 		pointer = e.position
 		var action := hit(pointer)
-		if not e.canceled and not drag_started and action != "blocked" and action == pressed and origin.distance_to(pointer) <= DRAG_THRESHOLD:
+		if tactics.aiming:
+			tactics.release(self,e.canceled)
+		elif teams.gesture:
+			teams.release(self,e.canceled)
+		elif not e.canceled and pressed=="floor" and phase==BATTLE:
+			activate("floor",pointer)
+		elif not e.canceled and not drag_started and action != "blocked" and action == pressed and origin.distance_to(pointer) <= DRAG_THRESHOLD:
 			if phase==BATTLE and action=="ground" and not hud.mode and not hud.legend and not confirm_reset and not unit_at(pointer) and not pick_city_slot(pointer):
 				var now := Time.get_ticks_msec()
 				if now-last_tap<320 and pointer.distance_to(last_point)<30:
@@ -805,6 +888,8 @@ func activate(action: String, pos: Vector2) -> void:
 		action = action.get_slice("/",1)
 	if action != "ground":
 		sound.play("click")
+	if tactics.active and not action.begins_with("skill/"):
+		tactics.cancel()
 	if action == "save_again":
 		if checkpoint():
 			message_time = 0
@@ -864,7 +949,12 @@ func activate(action: String, pos: Vector2) -> void:
 	elif action.begins_with("rogue/"):
 		if rogue.act(self,action):
 			checkpoint()
+	elif phase==BATTLE and action.begins_with("skill/"):
+		tactics.act(self,action)
+	elif action.get_slice("/",0) in ["banner","team","portion","join","redirect"] and prep.has("flags"):
+		teams.act(self,action)
 	elif phase == PREP:
+		teams.clear()
 		if action=="journey":
 			migration_left = MapUI.SECONDS
 		elif action=="ground" and workshop.can_pan(self):
@@ -876,7 +966,10 @@ func activate(action: String, pos: Vector2) -> void:
 		elif workshop.act(self, action):
 			checkpoint()
 	elif phase == BATTLE:
+		if action not in ["ground","speed"]:
+			teams.clear()
 		var changed := false
+		var sequence: int = battle.d.sequence
 		if action == "ground":
 			_ground(pos)
 		elif action.begins_with("city/"):
@@ -886,7 +979,7 @@ func activate(action: String, pos: Vector2) -> void:
 				inspect({})
 				city.close()
 			hud.act(self, action, pos)
-		if changed or battle.paused:
+		if changed or battle.paused or (view.has("supply") and sequence!=battle.d.sequence):
 			save_run()
 	elif reward.act(self, action):
 		if phase in [PREP, Campaign.MAP]:
@@ -937,8 +1030,11 @@ func _draw() -> void:
 		route.draw(self)
 	elif phase == PREP:
 		workshop.draw(self)
+		teams.draw(self)
 	elif phase == BATTLE:
 		hud.draw(self)
+		teams.draw(self)
+		tactics.draw(self)
 	else:
 		reward.draw(self)
 	if sync_pending and phase in [Campaign.MAP, PREP] and not archive_error:

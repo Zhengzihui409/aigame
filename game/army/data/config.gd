@@ -35,6 +35,30 @@ const CAMP_HP := 1100 # 点
 const POST_HP := 160 # 点，摧毁守备后通过
 const MANA_CAP := 60 # 点
 const START_MANA := 35 # 点
+# 规则 11 暂定经济。最低整批价也高于三级熔炉整批返灵。
+const SUPPLY_RULES := 11
+const FLAG_RULES := 12
+const TACTICS_RULES := 13
+const LORD_SKILLS := {
+	"warden":{"name":"城火壁垒","ticks":4*TICK_HZ,"radius":104.0,"reduction":0.40},
+	"stitcher":{"name":"续魂针","ticks":5*TICK_HZ,"heal":0.20},
+	"harbinger":{"name":"破阵号角","ticks":5*TICK_HZ,"speed":1.35,"frequency":1.20},
+}
+const SCOUT_LEAD := 10*TICK_HZ
+const POUNCE_WINDUP := 2*TICK_HZ
+const POUNCE_MIN_X := 260.0 # 像素，已贴近时不再蓄力
+const SCREEN_GAP := 82.0
+const RAID_RALLY := 4*TICK_HZ
+const FLAG_LIMIT := 4
+const PRECISE_SPEED := 0.35
+const REAR_GAP := 54.0 # 远程集结间距，像素
+const SUPPLY_PERIOD := 8 # 步/灵
+const SUPPLY_COST := {"skeleton":7,"spider":8,"archer":8,"wolf":8,"bat":8,
+	"iron_guard":10,"brute":12,"necromancer":11,"wraith":9}
+const TELEPORT_PER_UNIT := 3 # 灵/人
+const SUPPLY_FLOOR := 10
+const STOCK_BATCHES := [2,3,4]
+const COURTYARD_TICKS := 2 * TICK_HZ
 const MANA_PERIOD := 2 * TICK_HZ # 步/点
 const KILL_BUDGET := 8 # 每波击杀入账上限，点
 const RECYCLE_RATE := 0.10 # 单只参考价比例

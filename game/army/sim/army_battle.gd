@@ -1,6 +1,9 @@
 extends RefCounted
 ## 外部在步边界下令，step() 恰推进一拍。d 为内部可存档数据，表现层只读 ui_state()。
 const C = preload("res://army/data/config.gd")
+const Tactics = preload("res://army/sim/army_tactics.gd")
+const Flags = preload("res://army/sim/army_flags.gd")
+const Supply = preload("res://army/sim/army_supply.gd")
 const U = preload("res://army/data/units.gd")
 const O = preload("res://army/data/organs.gd")
 const Waves = preload("res://army/data/waves.gd")
@@ -29,10 +32,10 @@ var paused := false
 var events: Array = []
 
 
-static func effective_speed(user_speed: int, in_city: bool, is_paused: bool) -> float:
+static func effective_speed(user_speed: int, in_city: bool, is_paused: bool, precise := false) -> float:
 	if is_paused:
 		return 0.0
-	return C.CITY_TIME_SCALE if in_city else float(clampi(user_speed, 1, 2))
+	return C.CITY_TIME_SCALE if in_city else (C.PRECISE_SPEED if precise else float(clampi(user_speed, 1, 2)))
 
 
 func _init(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fog()) -> void:
@@ -63,6 +66,15 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 			"control_x": C.NEAR_END, "post_hp": C.POST_HP, "delay_ticks": 0, "count": 0})
 	paused = false
 	events = []
+	if wave.get("rules_version",0) >= C.SUPPLY_RULES:
+		if wave.rules_version >= C.FLAG_RULES:
+			if not city.has("flags"):
+				Flags.init(city)
+			d.rotation = {}
+			d.links = {}
+		if wave.rules_version >= C.TACTICS_RULES:
+			Tactics.init(d)
+		Supply.begin(self)
 
 
 func snapshot() -> Dictionary:
@@ -93,6 +105,17 @@ func restore(data: Dictionary) -> bool:
 		if not state.get("furnace_mana_gained") is int or state.furnace_mana_gained < 0 \
 				or state.furnace_mana_gained > state.city.get("furnace_cap", 0):
 			return false
+	if state.wave.get("rules_version",0) >= C.SUPPLY_RULES:
+		if not Supply.valid(state):
+			return false
+	elif state.has("supply") or state.city.has("mana_floor"):
+		return false
+	if (state.wave.get("rules_version",0)>=C.FLAG_RULES)!=state.city.has("flags"):
+		return false
+	if state.city.has("flags") and not Flags.valid_battle(state):
+		return false
+	if not Tactics.valid(state):
+		return false
 	if not Rogue.valid(state):
 		return false
 	d = state
@@ -153,7 +176,19 @@ func ui_state() -> Dictionary:
 		b.remaining_ticks = maxi(0, b.next_tick - d.tick)
 		var cycle: int = b.get("cycle_ticks", b.interval_ticks)
 		b.progress = clampf(1.0 - float(b.remaining_ticks) / cycle, 0.0, 1.0) if cycle > 0 else 0.0
+	if view.has("supply"):
+		Supply.decorate(view)
+		for f in view.city.get("flags",[]):
+			f.strength = Flags.tally(d,f.id)
 	return view
+
+
+func issue_skill(target: Dictionary) -> bool:
+	if paused or d.result or not Tactics.preview(d,target).ok:
+		return false
+	d.skill.pending = target.duplicate(true)
+	_record("skill_order",{"target":target.duplicate(true)})
+	return true
 
 
 func _danger(lane: int) -> Dictionary:
@@ -201,6 +236,8 @@ func _controlled(lane: int, x: float) -> bool:
 func set_lane_command(lane: int, command: String) -> bool:
 	if d.result != "" or lane not in [0, 1] or command not in [ATTACK, HOLD, RETREAT]:
 		return false
+	if d.city.has("flags"):
+		Flags.recall(d,lane)
 	d.lanes[lane].command = command
 	_record("command", {"lane": lane, "command": command})
 	return true
@@ -314,7 +351,7 @@ func preview_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 	if card_id not in idle_cards():
 		return _reject("需要闲置兵种")
 	var interval := barrack_interval_ticks(slot, card_id)
-	if b.card_id == "":
+	if b.card_id == "" or d.has("supply"):
 		p.mode = "immediate"
 		p.eta_ticks = interval
 		p.eta_sec = interval * C.STEP
@@ -335,6 +372,7 @@ func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 	if p.mode == "immediate":
 		b.card_id = card_id
 		b.next_tick = p.due_tick
+		b.erase("cycle_ticks")
 		_city_action("barrack_assign", p.duplicate())
 	else:
 		b.pending_card_id = card_id
@@ -342,7 +380,86 @@ func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 	return p
 
 
+func configure_supply(slot: int, policy: String, priority: int) -> bool:
+	if not d.has("supply") or d.result or slot < 0 or slot >= d.city.barracks.size() \
+			or priority not in [0,1,2] or policy not in ["advance","stock","stop"]:
+		return false
+	var b: Dictionary = d.city.barracks[slot]
+	if d.supply.waiting[b.priority] == slot and (b.priority != priority or policy == "stop"):
+		d.supply.waiting[b.priority] = -1
+	b.policy = policy
+	b.priority = priority
+	_city_action("supply",{"slot":slot,"priority":priority,"policy":policy})
+	return true
+
+
+func set_floor_mana(value: int) -> bool:
+	if not d.has("supply") or d.result or value < 0 or value > d.city.mana_cap:
+		return false
+	d.city.mana_floor = value
+	_city_action("mana_floor",{"value":value})
+	return true
+
+
+func preview_dispatch(slot: int, card_id: String, count: int, lane: int, x := C.GATE_X, teleport := false, flag := 0) -> Dictionary:
+	if not d.has("supply") or d.result or lane not in [0,1] or slot < 0 or slot >= d.city.barracks.size():
+		return _reject("无效派遣")
+	if flag and (not d.city.has("flags") or Flags.get_flag(d.city,flag).get("lane",-1)!=lane):
+		return _reject("请选军旗所在路")
+	var b: Dictionary = d.city.barracks[slot]
+	if count < 1 or b.stock.get(card_id,0) - Supply.locked(d,slot,card_id) < count:
+		return _reject("储兵不足")
+	var cost := count * C.TELEPORT_PER_UNIT if teleport else 0
+	if teleport and not _open():
+		return _reject("生产窗已关闭")
+	if teleport and not _controlled(lane,x):
+		return _reject("落点不在本路控制区")
+	if d.city.mana - d.reserved < cost:
+		return _reject("可用灵力不足")
+	var card := City.resolve_card(d.city,d.city.cards[card_id])
+	var p := _landing(slot,card,lane,x if teleport else C.GATE_X,cost)
+	p.merge({"ticket":d.supply.ticket,"slot":slot,"instance_id":b.instance_id,"count":count,"teleport":teleport})
+	if flag:
+		p.flag = flag
+	if not teleport:
+		p.due_tick = d.tick+C.COURTYARD_TICKS
+		p.eta_sec += C.COURTYARD_TICKS*C.STEP
+	return p
+
+
+func issue_dispatch(ticket: int, slot: int, card_id: String, count: int, lane: int, x := C.GATE_X, teleport := false, flag := 0) -> Dictionary:
+	var p := preview_dispatch(slot,card_id,count,lane,x,teleport,flag)
+	if not p.ok:
+		return p
+	if ticket != d.supply.ticket:
+		return _reject("订单已变更")
+	d.supply.ticket += 1
+	if teleport:
+		_reserve(p)
+	else:
+		Supply.take(d.city.barracks[slot],card_id,count)
+		Supply.march(d,slot,card_id,lane,count,flag)
+		p.seq = _record("march",p.duplicate())
+	return p
+
+
+func cancel_dispatch(seq: int) -> bool:
+	if not d.has("supply"):
+		return false
+	for order in d.orders:
+		if order.seq == seq and order.status == "pending":
+			order.status = "cancelled"
+			order.reason = "撤销传送"
+			d.reserved -= order.cost
+			_record("cancel_dispatch",{"order":seq})
+			d.pending_events.append({"type":"summon_cancel","tick":d.tick,"seq":seq,"cost":order.cost,"reason":order.reason,"lane":order.lane,"x":order.x})
+			return true
+	return false
+
+
 func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
+	if d.has("supply"):
+		return _reject("请派遣储兵")
 	if not _open():
 		return _reject("生产窗已关闭")
 	var slot := Forge.slot_of(d.city, card_id)
@@ -355,6 +472,11 @@ func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
 		return _reject("超过灵力上限")
 	if card.cost > d.city.mana - d.reserved:
 		return _reject("可用灵力不足")
+	return _landing(slot,card,lane,x,card.cost)
+
+
+func _landing(slot: int, card: Dictionary, lane: int, x: float, cost: int) -> Dictionary:
+	var card_id: String = card.id
 	var channel := 0 if x <= C.NEAR_END else (C.MID_CHANNEL if x <= C.MID_END else C.FAR_CHANNEL)
 	var base_channel := channel
 	var lamp: bool = channel > 0 and lane != d.city.barracks[slot].lane \
@@ -363,20 +485,24 @@ func preview_summon(card_id: String, lane: int, x: float) -> Dictionary:
 		channel = ceili(channel * Relics.DEFS.lantern_path.channel)
 	var walk: float = maxf(0.0, d.lanes[lane].front_x - x) / card.speed
 	return {"ok": true, "reason": "", "lane": lane, "x": x, "card_id": card_id,
-		"cost": card.cost, "channel_ticks": channel, "due_tick": d.tick + channel,
+		"cost": cost, "channel_ticks": channel, "due_tick": d.tick + channel,
 		"eta_sec": channel * C.STEP + walk, "base_channel_ticks":base_channel, "lantern_path":lamp}
 
 
 func issue_summon(card_id: String, lane: int, x: float) -> Dictionary:
 	var p := preview_summon(card_id, lane, x)
 	if p.ok:
-		p.seq = _record("summon_start", p.duplicate())
-		p.status = "pending"
-		d.reserved += p.cost
-		if p.lantern_path:
-			d.roguelike.battle_used.lantern_path = p.seq
-		d.orders.append(p.duplicate())
+		_reserve(p)
 	return p
+
+
+func _reserve(p: Dictionary) -> void:
+	p.seq = _record("summon_start", p.duplicate())
+	p.status = "pending"
+	d.reserved += p.cost
+	if p.lantern_path:
+		d.roguelike.battle_used.lantern_path = p.seq
+	d.orders.append(p.duplicate())
 
 
 func _orders(closing := false) -> void:
@@ -400,7 +526,12 @@ func _orders(closing := false) -> void:
 			d.city.mana -= order.cost
 			d.report.mana_spent += order.cost
 			_emit("summon_land", order.duplicate())
-			_produce(order.card_id, order.lane, order.x, "active")
+			if d.has("supply"):
+				d.report.teleport_mana += order.cost
+				Supply.take(d.city.barracks[order.slot],order.card_id,order.count)
+				_depart_batch(order.card_id,order.lane,order.x,"active",order.count,order.instance_id,order.get("flag",0))
+			else:
+				_produce(order.card_id, order.lane, order.x, "active")
 
 
 func _bridge_x(u: Dictionary) -> float:
@@ -447,6 +578,8 @@ func issue_transfer(from_lane: int, ratio_key: String) -> Dictionary:
 			d.roguelike.battle_used.soul_bell = {"seq":p.seq, "uids":p.uids.duplicate()}
 		for u in d.units:
 			if u.uid in p.uids:
+				if d.city.has("flags"):
+					u.temporary = {"lane":p.to_lane,"command":"LANE","hold_x":C.NEAR_END}
 				u.to_lane = p.to_lane
 				u.bridge_x = _bridge_x(u)
 				u.transfer_seq = p.seq
@@ -464,6 +597,10 @@ func pending_count() -> int:
 
 
 func _produce(id: String, lane: int, x: float, source: String, camp_id := "") -> int:
+	return _depart_batch(id,lane,x,source,0,camp_id)
+
+
+func _depart_batch(id: String, lane: int, x: float, source: String, count: int, camp_id: String, flag := 0) -> int:
 	var card := City.resolve_card(d.city, d.city.cards[id])
 	var r: Dictionary = d.roguelike
 	if source == "auto" and r.pending.get("event_id") == "fog_lantern" and r.pending.due_wave == d.wave.wave_index:
@@ -473,7 +610,17 @@ func _produce(id: String, lane: int, x: float, source: String, camp_id := "") ->
 			var fog: Dictionary = Relics.EVENTS.fog_lantern
 			card.fog_speed = fog.light if lane == r.pending.lane else fog.dark
 			card.fog_until = d.tick + fog.ticks
-	_batch(card, lane, x, source, card.batch)
+	_batch(card, lane, x, source, count if count else card.batch)
+	if d.has("supply"):
+		var batch: Dictionary = d.batches.back()
+		batch.instance_id = camp_id
+		if flag:
+			batch.flag = flag
+			for i in count:
+				var u: Dictionary = d.units[-1-i]
+				u.flag = flag
+				u.joining = true
+		batch.cost = float(card.cost) * count / card.batch
 	return card.interval_ticks
 
 
@@ -516,7 +663,9 @@ func _spawn(card: Dictionary, lane: int, x: float, enemy: bool, batch_id: int, p
 
 
 func _dispatch() -> void:
-	if _open():
+	if d.has("supply"):
+		Supply.advance(self)
+	elif _open():
 		for slot in d.city.barracks.size():
 			var b: Dictionary = d.city.barracks[slot]
 			if b.card_id != "" and b.next_tick <= d.tick:
@@ -635,6 +784,8 @@ func _hit(target: Dictionary, amount: int, damage: Dictionary) -> int:
 		amount -= saved
 		_trigger("iron_plate", saved)
 		_emit("plate_block", {"uid":target.uid, "amount":saved})
+	if d.has("skill") and Tactics.protected(d,target):
+		amount = roundi(amount*(1.0-C.LORD_SKILLS.warden.reduction))
 	damage[target.uid] = damage.get(target.uid, 0) + amount
 	return amount
 
@@ -642,10 +793,13 @@ func _hit(target: Dictionary, amount: int, damage: Dictionary) -> int:
 func _effects(u: Dictionary, damage: Dictionary) -> void:
 	if u.poison_next == d.tick and d.tick <= u.poison_until:
 		u.poison_next += C.TICK_HZ
-		damage[u.uid] = damage.get(u.uid, 0) + C.POISON_DAMAGE
+		var poison := C.POISON_DAMAGE
+		if d.has("skill") and Tactics.protected(d,u):
+			poison = roundi(poison*(1.0-C.LORD_SKILLS.warden.reduction))
+		damage[u.uid] = damage.get(u.uid, 0) + poison
 		if u.enemy: # 造物战报只统计我方施毒
 			_trigger("venom_sac", C.POISON_DAMAGE)
-		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":C.POISON_DAMAGE})
+		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":poison})
 	if not u.is_boss or u.kind not in C.SLAM_BOSSES:
 		return
 	var radius: float = u.get("warned_radius", C.ENRAGE_RADIUS if u.get("enraged", false) else C.SLAM_RADIUS)
@@ -714,7 +868,12 @@ func _enrage(u: Dictionary) -> void:
 
 
 func _cooldown(u: Dictionary) -> int:
-	return ceili(u.cooldown * O.DEFS.frost_touch.interval) if d.tick < u.frost_until else u.cooldown
+	var ticks: float = u.cooldown
+	if d.tick < u.frost_until:
+		ticks *= O.DEFS.frost_touch.interval
+	if d.tick < u.get("horn_until",0):
+		ticks /= C.LORD_SKILLS.harbinger.frequency
+	return ceili(ticks)
 
 
 func _siphon(u: Dictionary) -> void:
@@ -816,12 +975,21 @@ func _combat() -> Dictionary:
 	var teams := [[], []]
 	for u in d.units:
 		teams[int(u.enemy)].append(u)
+	var by_id := {}
+	if d.has("links"):
+		for u in d.units:
+			by_id[u.uid] = u
 	var places := [0, 0, 0, 0]
 	var presses := [false, false]
 	var actions := []
 	for u in d.units:
 		var line: Dictionary = d.lanes[u.lane]
-		var target := _nearest(u, teams[int(not u.enemy)])
+		var order: Dictionary = Flags.resolve(self,u,by_id) if not u.enemy and by_id else line
+		var target: Dictionary = by_id[order.target] if order.command=="FOCUS" else _nearest(u, teams[int(not u.enemy)])
+		if u.enemy and d.has("skill"):
+			target = Tactics.aim(self,u,target,teams[0],by_id)
+		if d.tick<u.get("horn_until",0) and order.command=="FOCUS":
+			target = Tactics.intercept(u,target,teams[1],target.x)
 		u.target = target.get("uid", -1)
 		var in_range := false
 		if not target.is_empty():
@@ -832,12 +1000,14 @@ func _combat() -> Dictionary:
 			_end_fog(u)
 		var building := "gate" if u.enemy else ("post" if line.post_hp > 0 else "camp")
 		var goal := C.GATE_X if u.enemy else (C.BARRACKS_X if building == "post" else C.CAMP_X)
-		var attack: bool = u.enemy or line.command == ATTACK
+		var attack: bool = u.enemy or order.command == ATTACK
 		var intact: bool = building != "camp" or (d.camp_hp > 0 and not d.wave.get("camp_invulnerable", false))
 		var on_building: bool = intact and attack and not in_range and absf(goal - u.x) <= u.reach and u.to_lane < 0
 		if not attack:
-			goal = line.hold_x if line.command == HOLD else C.GATE_X
-			if line.command == HOLD and not target.is_empty() and target.x <= goal + C.GUARD_RADIUS:
+			goal = C.GATE_X if order.command==RETREAT else order.hold_x
+			if order.command=="FOCUS" and in_range:
+				goal = u.x
+			if order.command == HOLD and not target.is_empty() and target.x <= goal + C.GUARD_RADIUS:
 				goal = u.x if in_range else target.x
 		elif not target.is_empty() and not on_building:
 			if u.enemy or not intact:
@@ -852,23 +1022,27 @@ func _combat() -> Dictionary:
 			places[index] += 1
 			u.queue = maxi(0, places[index] - C.FRONT_WIDTH)
 			if u.queue > 0:
-				if attack or line.command == HOLD:
+				if attack or order.command in [HOLD,"FOCUS"]:
 					var row := ceili(float(u.queue) / C.FRONT_WIDTH)
 					var anchor: float = target.x if not target.is_empty() and not on_building else goal
 					goal = anchor + (1 if u.enemy else -1) * (C.MELEE + C.ROW_GAP * row)
 					if not attack:
-						goal = minf(goal, line.hold_x + C.GUARD_RADIUS)
+						goal = minf(goal, order.hold_x + C.GUARD_RADIUS)
 				in_range = false
 				on_building = false
 			else:
 				u.engaged = in_range and u.to_lane < 0
-		actions.append([u, target, in_range, on_building, building, goal])
+		if u.enemy and d.has("skill") and not in_range and not on_building:
+			goal = Tactics.formation(d,u,goal,by_id)
+		actions.append([u, target, in_range, on_building, building, goal, attack])
 	var damage := {}
 	for unit in d.units:
 		_effects(unit, damage)
 	for action in actions:
 		var u: Dictionary = action[0]
 		var stride: float = u.speed * C.STEP
+		if d.tick < u.get("horn_until",0):
+			stride = Tactics.limit_stride(u,teams[1],action[5],stride*C.LORD_SKILLS.harbinger.speed)
 		if d.tick < u.root_until or (u.is_boss and u.kind in C.SLAM_BOSSES and d.tick >= u.slam_tick - _warning(u)):
 			stride = 0
 		elif d.tick < u.slow_until:
@@ -886,7 +1060,7 @@ func _combat() -> Dictionary:
 				presses[u.lane] = true
 			if d.tick >= u.ready_tick:
 				_building_hit(u, action[4])
-		elif not action[2] or (not u.enemy and d.lanes[u.lane].command != ATTACK):
+		elif not action[2] or not action[6]:
 			u.x = move_toward(u.x, clampf(action[5], C.GATE_X, C.CAMP_X), stride)
 	for lane in 2:
 		if presses[lane]:
@@ -904,6 +1078,8 @@ func heal(uid: int, amount: int) -> int:
 
 
 func _decay(u: Dictionary) -> void:
+	if d.tick < u.get("stitch_until",0):
+		return
 	u.age += 1
 	if u.stable_ticks_left > 0:
 		u.stable_ticks_left -= 1
@@ -1022,6 +1198,13 @@ func _finish(result: String) -> void:
 	d.result = result
 	d.city.phase = "end"
 	_orders(true)
+	if d.has("supply"):
+		d.supply.marches.clear()
+		if d.has("links"):
+			d.links.clear()
+			d.rotation.clear()
+		for b in d.city.barracks:
+			b.stock.clear()
 	for row in d.wave.plan:
 		if row.actual_tick < 0:
 			row.cancelled = true
@@ -1073,10 +1256,13 @@ func step() -> Array:
 			d.regen = 0
 		else:
 			d.regen += d.city.regen_pct
-			if d.regen >= C.MANA_PERIOD * 100:
-				d.regen -= C.MANA_PERIOD * 100
+			var period := C.SUPPLY_PERIOD if d.has("supply") else C.MANA_PERIOD
+			if d.regen >= period * 100:
+				d.regen -= period * 100
 				d.city.mana += 1
 	_orders()
+	if d.has("skill"):
+		Tactics.advance(self)
 	_dispatch()
 	_casualties(_combat())
 	_update_lines()

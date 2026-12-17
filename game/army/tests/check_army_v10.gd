@@ -183,10 +183,14 @@ func _prepare(c: Campaign, n: int, card_id: String) -> void:
 		City.confirm_repair(s)
 
 
-func _route(path: Array, seed_value: int, diff: String, pick: String) -> void:
-	var c: Campaign = Campaign.start_chapter(FOG,seed_value,profile.d.selected_starter,profile.d.selected_lord,true,diff)
+func _on_battle_step(_c: Campaign, _tick: int) -> void:
+	pass
+
+
+func _route(path: Array, seed_value: int, diff: String, pick: String, rules := 10) -> void:
+	var c: Campaign = Campaign.start_chapter(FOG,seed_value,profile.d.selected_starter,profile.d.selected_lord,true,diff,rules)
 	var first: Dictionary = c.d.wave.duplicate(true)
-	check(c.d.rules_version == 10 and c.d.difficulty == diff, "chapter entry")
+	check(c.d.rules_version == rules and c.d.difficulty == diff, "chapter entry")
 	check(City.preview_build(c.d.city,2,"furnace") == {"ok":false,"reason":"需先取得蓝图"}, "blueprint required")
 	var enrage := 0
 	for n in range(1,11):
@@ -198,6 +202,10 @@ func _route(path: Array, seed_value: int, diff: String, pick: String) -> void:
 		if n == 4:
 			c = _resume(c)
 		profile.sync_campaign_progress(c.d)
+		if rules >= C.SUPPLY_RULES:
+			for i in c.d.city.barracks.size():
+				var lane: int = wave.boss_lane if wave.boss_lane >= 0 and i != 1 else i%2
+				Forge.set_main_lane(c.d.city,i,lane)
 		check(c.start_battle(), "start battle")
 		if n == 1:
 			check(c.battle.confirm_build(0,"barrack").ok, "build during battle")
@@ -206,12 +214,13 @@ func _route(path: Array, seed_value: int, diff: String, pick: String) -> void:
 		for tick in 4000:
 			if c.battle.d.result != "":
 				break
-			if n in [8,10] and tick >= 80 and tick % 60 == 20:
+			if rules == 10 and n in [8,10] and tick >= 80 and tick % 60 == 20:
 				var s: Dictionary = c.d.city
 				var index: int = s.barracks.find_custom(func(b): return s.cards[b.card_id].kind == "archer")
 				var id: String = s.barracks[index if index >= 0 else 1].card_id
 				if c.battle.issue_summon(id, wave.boss_lane, C.NEAR_END).ok:
 					reinforcements += 1
+			_on_battle_step(c,tick)
 			for event in c.battle.step():
 				if event.type == "boss_enrage":
 					enrage += 1
@@ -270,13 +279,13 @@ func _route(path: Array, seed_value: int, diff: String, pick: String) -> void:
 	check(c.d.phase == Campaign.CAMPAIGN_WIN and c.d.roguelike.relics.size() == 4 and c.d.roguelike.seen_events.size() == 3
 		and c.d.report.stages_cleared == "4/4" and c.d.report.route == path and enrage == 1, "finished chapter and enrage")
 	var receipt := profile.settle_campaign(c.d)
-	check(receipt.record.difficulty == diff and receipt.record.bosses_defeated.size() == 3 and receipt.record.furnace_built and
+	check(receipt.record.rules_version == rules and receipt.record.difficulty == diff and receipt.record.bosses_defeated.size() == 3 and receipt.record.furnace_built and
 		profile.settle_campaign(c.d).already_settled and receipt.new_difficulties == (["blood_moon"] if wins == 0 else []), "profile receipt")
 	wins += 1
 	print("WIN ",path," seed=",seed_value," ", diff," ticks=", c.d.report.total_ticks," kills=",c.d.report.kills,
 		" events=",c.d.roguelike.seen_events," relics=",c.d.roguelike.relics," medals=",receipt.new_medals)
 	var key: String = c.d.run_id
-	check(c.retry() and key != c.d.run_id and c.d.wave == first and c.d.run_seed == seed_value and c.d.difficulty == diff
+	check(c.retry() and c.d.rules_version == rules and key != c.d.run_id and c.d.wave == first and c.d.run_seed == seed_value and c.d.difficulty == diff
 		and c.d.starter_id == receipt.record.starter_id and c.d.lord_id == receipt.record.lord_id and c.d.city.blueprints.is_empty(), "fresh same-seed retry")
 
 

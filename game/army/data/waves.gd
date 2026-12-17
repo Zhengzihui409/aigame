@@ -186,12 +186,12 @@ static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: 
 
 
 # 每份情报都独立生成，确认时直接采用已展示的计划，读档则按原种子核验。
-static func enemy_options(node_id: String, run_seed: int, difficulty: String) -> Array:
+static func enemy_options(node_id: String, run_seed: int, difficulty: String, rules := 10) -> Array:
 	if not ELITE_WEIGHTS.has(node_id):
 		return []
 	var result := []
 	for id in ["standard","elite"]:
-		var wave := chapter_wave("fog_valley", node_id, 2, run_seed, 10, difficulty, id)
+		var wave := chapter_wave("fog_valley", node_id, 2, run_seed, rules, difficulty, id)
 		var counts := {}
 		for row in wave.plan:
 			counts[row.kind] = counts.get(row.kind, 0) + row.count
@@ -257,6 +257,9 @@ static func _generate(wave: Dictionary, rng: RandomNumberGenerator, flip: int, r
 		previous.randi_range(0, 1)
 		options.remove_at(previous.randi_range(0, options.size() - 1))
 	wave.template_id = options[rng.randi_range(0, options.size() - 1)]
+	# 首关只教盾阵。侦察之前选定模板，仍按同一预算抽取后续批次。
+	if wave.get("rules_version",0)>=C.TACTICS_RULES and wave.node_id=="n0":
+		wave.template_id = "iron_wall" if wave.stage_wave==1 else "bone_tide"
 	var elite: bool = wave.get("enemy_option") == "elite"
 	if elite:
 		wave.template_id = "elite_hunt"

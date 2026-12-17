@@ -67,7 +67,7 @@ static func valid(state: Dictionary) -> bool:
 	if choice.get("kind") == "enemy_choice":
 		if not modern or wave - 1 not in R.ENEMY_CHOICE_WAVES_V10 or not r.pending.is_empty():
 			return false
-		if state.has("run_seed") and choice.options != Waves.enemy_options(state.current_node, state.run_seed, state.difficulty):
+		if state.has("run_seed") and choice.options != Waves.enemy_options(state.current_node, state.run_seed, state.difficulty, state.rules_version):
 			return false
 		var selected = state.wave.get("enemy_option")
 		if selected not in ["standard","elite"]:
@@ -366,7 +366,7 @@ static func prepare(d: Dictionary, relic_rng: RandomNumberGenerator, event_rng: 
 	var modern: bool = d.rules_version >= 10
 	if modern and won in R.ENEMY_CHOICE_WAVES_V10:
 		r.choice = {"kind":"enemy_choice", "resolved":false, "wave_index":d.wave_index,
-			"options":Waves.enemy_options(d.current_node, d.run_seed, d.difficulty)}
+			"options":Waves.enemy_options(d.current_node, d.run_seed, d.difficulty, d.rules_version)}
 	elif won in (R.RELIC_WAVES_V10 if modern else R.RELIC_WAVES):
 		r.choice = _offer_relics(d, relic_rng)
 	elif won in (R.EVENT_WAVES_V10 if modern else R.EVENT_WAVES) and (d.mode == "chapter" or won == 2):

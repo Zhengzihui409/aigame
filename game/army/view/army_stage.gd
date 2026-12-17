@@ -256,7 +256,7 @@ func _position_layers() -> void:
 	var y_limit := 360*absf(1-1/_view)
 	_cam_y = clampf(_cam_y,-y_limit,y_limit)
 	var drift := Vector2.ZERO
-	if _shake and not _actors.paused and not _overlay.get("hold_flag_mode",false) and _overlay.get("summon_card_id","") == "":
+	if _shake and not _overlay.get("precision",false) and not _actors.paused and not _overlay.get("hold_flag_mode",false) and _overlay.get("summon_card_id","") == "":
 		drift = _fx.shake("screen")
 	_field.scale = Vector2.ONE*_view*_zoom
 	_field.position = (Vector2(_width,720)*0.5*(1-_view)-Vector2(_cam_x*_projection.x.x,_cam_y)*_view+drift)*_zoom
@@ -328,6 +328,13 @@ func _at_pixel(screen_pos: Vector2) -> Dictionary:
 			closest = d.length_squared()
 			result = u
 	return result
+
+
+func unit_center(uid: int) -> Vector2:
+	var u: Dictionary = _by_id.get(uid,{})
+	if not u:
+		return Vector2.INF
+	return to_global((u.feet-Vector2(0,u.height*0.46))*_field.scale+_field.position)
 
 
 func unit_at_screen(screen_pos: Vector2) -> Dictionary:
@@ -574,7 +581,9 @@ func _handoff(previous: Dictionary) -> void:
 		var batch: Dictionary = batches[index]
 		if batch.source != "auto" or batch.x != C.GATE_X:
 			continue
-		for slot in previous.city.barracks:
+		for slot in previous.supply.marches if previous.has("supply") else previous.city.barracks:
+			if batch.get("instance_id",slot.instance_id) != slot.instance_id:
+				continue
 			if slot.card_id != batch.card_id or slot.lane != batch.lane or slot.next_tick != batch.tick:
 				continue
 			var members: Array = _state.units.filter(func(u):
@@ -1475,7 +1484,7 @@ func _hover() -> void:
 	var y: float = C.LANE_Y[lane]
 	var card: String = _overlay.get("summon_card_id","")
 	if card != "":
-		var preview: Dictionary = _battle.preview_summon(card,lane,pos.x)
+		var preview: Dictionary = _battle.preview_dispatch(_overlay.dispatch_slot,card,_overlay.dispatch_count,lane,pos.x,true) if _overlay.has("dispatch_slot") else _battle.preview_summon(card,lane,pos.x)
 		var p := _map(Vector2(pos.x,y))
 		_seal(p,SEA if preview.ok else RED,0)
 		var caption := "×"
