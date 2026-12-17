@@ -36,12 +36,12 @@ static func pick_random_seed(exclude_seed: int = -1) -> int:
 
 
 func _init(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.FLAG_RULES) -> void:
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.TACTICS_RULES) -> void:
 	start(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty, rules)
 
 
 static func start_chapter(chapter_id: String, run_seed: int = C.DEFAULT_SEED, starter_id := "default",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.FLAG_RULES) -> RefCounted:
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.TACTICS_RULES) -> RefCounted:
 	if not Chapters.playable(chapter_id) or not C.DIFFICULTIES.has(difficulty) or not Lords.DEFS.has(lord_id):
 		return null
 	return new(run_seed, starter_id, chapter_id, lord_id, enable_roguelike, difficulty, rules)
@@ -72,8 +72,8 @@ static func _classic_position(wave_index: int) -> Dictionary:
 
 
 func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
-		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.FLAG_RULES) -> bool:
-	if rules not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES] or (rules < 10 and difficulty != "normal"):
+		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.TACTICS_RULES) -> bool:
+	if rules not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES] or (rules < 10 and difficulty != "normal"):
 		return false
 	if not C.DIFFICULTIES.has(difficulty) or (chapter_id == "" and difficulty != "normal"):
 		return false
@@ -756,7 +756,7 @@ func restore(data: Dictionary) -> bool:
 	next.get_or_add("rules_version", 8)
 	next.get_or_add("lord_id", next.city.lord_id)
 	next.get_or_add("roguelike", Rogue.initial(false))
-	if next.rules_version not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES] or not next.rules_version is int:
+	if next.rules_version not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES] or not next.rules_version is int:
 		return false
 	if (next.rules_version >= C.SUPPLY_RULES) != next.city.has("mana_floor"):
 		return false

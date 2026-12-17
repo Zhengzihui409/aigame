@@ -1980,6 +1980,8 @@ static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx, preference
 	var hit := clampf((fx.attack.get(id,fx.clock)-fx.clock)/0.28,0,1)
 	var hurt := clampf((fx.hurt.get(id,fx.clock)-fx.clock)/0.2,0,1)
 	var h: float = u.height
+	if u.enemy and tick<u.get("windup",0):
+		h *= .76
 	var phase := fposmod(state.distance/(0.93*h),1)
 	if uses_rig(u.kind,u.enemy):
 		phase = ArmyWcRig.walk_phase(u.kind,state.distance,h,u.organs)

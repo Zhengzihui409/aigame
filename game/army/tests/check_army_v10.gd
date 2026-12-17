@@ -183,6 +183,10 @@ func _prepare(c: Campaign, n: int, card_id: String) -> void:
 		City.confirm_repair(s)
 
 
+func _on_battle_step(_c: Campaign, _tick: int) -> void:
+	pass
+
+
 func _route(path: Array, seed_value: int, diff: String, pick: String, rules := 10) -> void:
 	var c: Campaign = Campaign.start_chapter(FOG,seed_value,profile.d.selected_starter,profile.d.selected_lord,true,diff,rules)
 	var first: Dictionary = c.d.wave.duplicate(true)
@@ -216,6 +220,7 @@ func _route(path: Array, seed_value: int, diff: String, pick: String, rules := 1
 				var id: String = s.barracks[index if index >= 0 else 1].card_id
 				if c.battle.issue_summon(id, wave.boss_lane, C.NEAR_END).ok:
 					reinforcements += 1
+			_on_battle_step(c,tick)
 			for event in c.battle.step():
 				if event.type == "boss_enrage":
 					enrage += 1

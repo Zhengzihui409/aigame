@@ -257,6 +257,9 @@ static func _generate(wave: Dictionary, rng: RandomNumberGenerator, flip: int, r
 		previous.randi_range(0, 1)
 		options.remove_at(previous.randi_range(0, options.size() - 1))
 	wave.template_id = options[rng.randi_range(0, options.size() - 1)]
+	# 首关只教盾阵。侦察之前选定模板，仍按同一预算抽取后续批次。
+	if wave.get("rules_version",0)>=C.TACTICS_RULES and wave.node_id=="n0":
+		wave.template_id = "iron_wall" if wave.stage_wave==1 else "bone_tide"
 	var elite: bool = wave.get("enemy_option") == "elite"
 	if elite:
 		wave.template_id = "elite_hunt"

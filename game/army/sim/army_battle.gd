@@ -1,6 +1,7 @@
 extends RefCounted
 ## 外部在步边界下令，step() 恰推进一拍。d 为内部可存档数据，表现层只读 ui_state()。
 const C = preload("res://army/data/config.gd")
+const Tactics = preload("res://army/sim/army_tactics.gd")
 const Flags = preload("res://army/sim/army_flags.gd")
 const Supply = preload("res://army/sim/army_supply.gd")
 const U = preload("res://army/data/units.gd")
@@ -71,6 +72,8 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 				Flags.init(city)
 			d.rotation = {}
 			d.links = {}
+		if wave.rules_version >= C.TACTICS_RULES:
+			Tactics.init(d)
 		Supply.begin(self)
 
 
@@ -110,6 +113,8 @@ func restore(data: Dictionary) -> bool:
 	if (state.wave.get("rules_version",0)>=C.FLAG_RULES)!=state.city.has("flags"):
 		return false
 	if state.city.has("flags") and not Flags.valid_battle(state):
+		return false
+	if not Tactics.valid(state):
 		return false
 	if not Rogue.valid(state):
 		return false
@@ -176,6 +181,14 @@ func ui_state() -> Dictionary:
 		for f in view.city.get("flags",[]):
 			f.strength = Flags.tally(d,f.id)
 	return view
+
+
+func issue_skill(target: Dictionary) -> bool:
+	if paused or d.result or not Tactics.preview(d,target).ok:
+		return false
+	d.skill.pending = target.duplicate(true)
+	_record("skill_order",{"target":target.duplicate(true)})
+	return true
 
 
 func _danger(lane: int) -> Dictionary:
@@ -771,6 +784,8 @@ func _hit(target: Dictionary, amount: int, damage: Dictionary) -> int:
 		amount -= saved
 		_trigger("iron_plate", saved)
 		_emit("plate_block", {"uid":target.uid, "amount":saved})
+	if d.has("skill") and Tactics.protected(d,target):
+		amount = roundi(amount*(1.0-C.LORD_SKILLS.warden.reduction))
 	damage[target.uid] = damage.get(target.uid, 0) + amount
 	return amount
 
@@ -778,10 +793,13 @@ func _hit(target: Dictionary, amount: int, damage: Dictionary) -> int:
 func _effects(u: Dictionary, damage: Dictionary) -> void:
 	if u.poison_next == d.tick and d.tick <= u.poison_until:
 		u.poison_next += C.TICK_HZ
-		damage[u.uid] = damage.get(u.uid, 0) + C.POISON_DAMAGE
+		var poison := C.POISON_DAMAGE
+		if d.has("skill") and Tactics.protected(d,u):
+			poison = roundi(poison*(1.0-C.LORD_SKILLS.warden.reduction))
+		damage[u.uid] = damage.get(u.uid, 0) + poison
 		if u.enemy: # 造物战报只统计我方施毒
 			_trigger("venom_sac", C.POISON_DAMAGE)
-		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":C.POISON_DAMAGE})
+		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":poison})
 	if not u.is_boss or u.kind not in C.SLAM_BOSSES:
 		return
 	var radius: float = u.get("warned_radius", C.ENRAGE_RADIUS if u.get("enraged", false) else C.SLAM_RADIUS)
@@ -850,7 +868,12 @@ func _enrage(u: Dictionary) -> void:
 
 
 func _cooldown(u: Dictionary) -> int:
-	return ceili(u.cooldown * O.DEFS.frost_touch.interval) if d.tick < u.frost_until else u.cooldown
+	var ticks: float = u.cooldown
+	if d.tick < u.frost_until:
+		ticks *= O.DEFS.frost_touch.interval
+	if d.tick < u.get("horn_until",0):
+		ticks /= C.LORD_SKILLS.harbinger.frequency
+	return ceili(ticks)
 
 
 func _siphon(u: Dictionary) -> void:
@@ -963,6 +986,10 @@ func _combat() -> Dictionary:
 		var line: Dictionary = d.lanes[u.lane]
 		var order: Dictionary = Flags.resolve(self,u,by_id) if not u.enemy and by_id else line
 		var target: Dictionary = by_id[order.target] if order.command=="FOCUS" else _nearest(u, teams[int(not u.enemy)])
+		if u.enemy and d.has("skill"):
+			target = Tactics.aim(self,u,target,teams[0],by_id)
+		if d.tick<u.get("horn_until",0) and order.command=="FOCUS":
+			target = Tactics.intercept(u,target,teams[1],target.x)
 		u.target = target.get("uid", -1)
 		var in_range := false
 		if not target.is_empty():
@@ -1005,6 +1032,8 @@ func _combat() -> Dictionary:
 				on_building = false
 			else:
 				u.engaged = in_range and u.to_lane < 0
+		if u.enemy and d.has("skill") and not in_range and not on_building:
+			goal = Tactics.formation(d,u,goal,by_id)
 		actions.append([u, target, in_range, on_building, building, goal, attack])
 	var damage := {}
 	for unit in d.units:
@@ -1012,6 +1041,8 @@ func _combat() -> Dictionary:
 	for action in actions:
 		var u: Dictionary = action[0]
 		var stride: float = u.speed * C.STEP
+		if d.tick < u.get("horn_until",0):
+			stride = Tactics.limit_stride(u,teams[1],action[5],stride*C.LORD_SKILLS.harbinger.speed)
 		if d.tick < u.root_until or (u.is_boss and u.kind in C.SLAM_BOSSES and d.tick >= u.slam_tick - _warning(u)):
 			stride = 0
 		elif d.tick < u.slow_until:
@@ -1047,6 +1078,8 @@ func heal(uid: int, amount: int) -> int:
 
 
 func _decay(u: Dictionary) -> void:
+	if d.tick < u.get("stitch_until",0):
+		return
 	u.age += 1
 	if u.stable_ticks_left > 0:
 		u.stable_ticks_left -= 1
@@ -1228,6 +1261,8 @@ func step() -> Array:
 				d.regen -= period * 100
 				d.city.mana += 1
 	_orders()
+	if d.has("skill"):
+		Tactics.advance(self)
 	_dispatch()
 	_casualties(_combat())
 	_update_lines()

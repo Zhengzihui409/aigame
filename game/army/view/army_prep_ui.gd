@@ -270,6 +270,8 @@ func _scout(u,x: float) -> void:
 	if not u.teams.flag:
 		u.panel(Rect2(x-222,86,444,54))
 		u.label(wave.name+"  ·  "+goal,x,112,22,u.CREAM,true)
+		if wave.get("rules_version",0)>=C.TACTICS_RULES:
+			u.tactics.scout(u,wave)
 	for lane in 2:
 		var counts := {}
 		var arrival := 0

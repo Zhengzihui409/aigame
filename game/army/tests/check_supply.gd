@@ -30,7 +30,7 @@ func reload_run(c: Campaign) -> Campaign:
 func storage() -> void:
 	var c := Campaign.new(1214,"default","fog_valley")
 	var s: Dictionary = c.d.city
-	check(c.d.rules_version == C.FLAG_RULES and City.confirm_upgrade(s,"barrack_0").ok,"new rules + upgrade")
+	check(c.d.rules_version == C.TACTICS_RULES and City.confirm_upgrade(s,"barrack_0").ok,"new rules + upgrade")
 	s.barracks[0].policy = "stock"
 	s.barracks[1].policy = "stop"
 	s.cards.w = Units.card("w","wolf")
@@ -207,7 +207,7 @@ func economy() -> void:
 
 
 func _initialize() -> void:
-	for version in [8,9,10,11,12]:
+	for version in [8,9,10,11,12,13]:
 		var c := Campaign.new(1214,"default","fog_valley","warden",true,"normal",version)
 		c.start_battle()
 		c.battle.step()

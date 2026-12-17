@@ -81,6 +81,8 @@ var rogue := RogueUI.new()
 var hud := Hud.new()
 const FlagsUI = preload("res://army/view/army_flags_ui.gd")
 var teams := FlagsUI.new()
+const TacticsUI = preload("res://army/view/army_tactics_ui.gd")
+var tactics := TacticsUI.new()
 var precision := ""
 var sound := Sound.new()
 var stage = Stage.new()
@@ -386,6 +388,7 @@ func playback_speed() -> float:
 
 
 func _cancel_press() -> void:
+	tactics.cancel()
 	end_precision()
 	teams.cancel()
 	touches.clear()
@@ -435,7 +438,7 @@ func _notification(what: int) -> void:
 
 
 func back() -> void:
-	var selected := teams.flag!=0 or not teams.ids.is_empty() or teams.gesture!=""
+	var selected := tactics.active or teams.flag!=0 or not teams.ids.is_empty() or teams.gesture!=""
 	_cancel_press()
 	if selected and phase in [PREP,BATTLE]:
 		teams.clear()
@@ -553,6 +556,10 @@ func _process(delta: float) -> void:
 		stage.consume_events(batch)
 		events.append_array(batch)
 		for event in batch:
+			if event.type=="skill_lost":
+				tell("目标失效 · 次数保留")
+			if event.type=="lord_skill":
+				_trace("cast_"+event.lord)
 			if event.type == "target_lost":
 				tell("目标离场 · 恢复原令")
 			if event.type == "summon_cancel":
@@ -709,8 +716,9 @@ func hit(pos: Vector2) -> String:
 
 
 func _gesture(e: InputEvent) -> bool:
-	if e is InputEventScreenTouch and e.pressed and finger>=0 and finger!=e.index and (teams.gesture or pressed.begins_with("banner/") or precision):
+	if e is InputEventScreenTouch and e.pressed and finger>=0 and finger!=e.index and (tactics.active or teams.gesture or pressed.begins_with("banner/") or precision):
 		teams.cancel()
+		tactics.cancel()
 		end_precision()
 		map_press = true
 		pressed = ""
@@ -780,7 +788,7 @@ func _input(e: InputEvent) -> void:
 			if not drag_started:
 				last = origin
 			drag_started = true
-			if teams.motion(self):
+			if tactics.aiming or teams.motion(self):
 				queue_redraw()
 				return
 			if map_press:
@@ -812,7 +820,11 @@ func _input(e: InputEvent) -> void:
 		origin = e.position
 		pointer = origin
 		pressed = hit(origin)
-		teams.begin(self,pressed)
+		if tactics.active and (pressed=="ground" or pressed.begins_with("banner/")):
+			tactics.aiming = true
+			begin_precision("skill")
+		else:
+			teams.begin(self,pressed)
 		drag_started = false
 		map_press = pressed=="ground" and not (confirm_reset or _film()) and (
 			(phase==BATTLE and not hud.legend) or (phase==PREP and workshop.can_pan(self)))
@@ -827,7 +839,9 @@ func _input(e: InputEvent) -> void:
 		finger = -1
 		pointer = e.position
 		var action := hit(pointer)
-		if teams.gesture:
+		if tactics.aiming:
+			tactics.release(self,e.canceled)
+		elif teams.gesture:
 			teams.release(self,e.canceled)
 		elif not e.canceled and pressed=="floor" and phase==BATTLE:
 			activate("floor",pointer)
@@ -874,6 +888,8 @@ func activate(action: String, pos: Vector2) -> void:
 		action = action.get_slice("/",1)
 	if action != "ground":
 		sound.play("click")
+	if tactics.active and not action.begins_with("skill/"):
+		tactics.cancel()
 	if action == "save_again":
 		if checkpoint():
 			message_time = 0
@@ -933,6 +949,8 @@ func activate(action: String, pos: Vector2) -> void:
 	elif action.begins_with("rogue/"):
 		if rogue.act(self,action):
 			checkpoint()
+	elif phase==BATTLE and action.begins_with("skill/"):
+		tactics.act(self,action)
 	elif action.get_slice("/",0) in ["banner","team","portion","join","redirect"] and prep.has("flags"):
 		teams.act(self,action)
 	elif phase == PREP:
@@ -1016,6 +1034,7 @@ func _draw() -> void:
 	elif phase == BATTLE:
 		hud.draw(self)
 		teams.draw(self)
+		tactics.draw(self)
 	else:
 		reward.draw(self)
 	if sync_pending and phase in [Campaign.MAP, PREP] and not archive_error:

@@ -38,6 +38,17 @@ const START_MANA := 35 # 点
 # 规则 11 暂定经济。最低整批价也高于三级熔炉整批返灵。
 const SUPPLY_RULES := 11
 const FLAG_RULES := 12
+const TACTICS_RULES := 13
+const LORD_SKILLS := {
+	"warden":{"name":"城火壁垒","ticks":4*TICK_HZ,"radius":104.0,"reduction":0.40},
+	"stitcher":{"name":"续魂针","ticks":5*TICK_HZ,"heal":0.20},
+	"harbinger":{"name":"破阵号角","ticks":5*TICK_HZ,"speed":1.35,"frequency":1.20},
+}
+const SCOUT_LEAD := 10*TICK_HZ
+const POUNCE_WINDUP := 2*TICK_HZ
+const POUNCE_MIN_X := 260.0 # 像素，已贴近时不再蓄力
+const SCREEN_GAP := 82.0
+const RAID_RALLY := 4*TICK_HZ
 const FLAG_LIMIT := 4
 const PRECISE_SPEED := 0.35
 const REAR_GAP := 54.0 # 远程集结间距，像素
