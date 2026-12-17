@@ -91,6 +91,13 @@ const SLEEVE := {
 }
 const NO_GRAFTS := []
 const NO_VARIANTS := {}
+# Single transplants with a near-side socket. Combined grafts still use
+# the shared shell, hammock and compact positions below.
+const NEAR_CUTS := {
+	"iron_guard":["web_silk","venom_sac"],
+	"wolf":["web_silk","giant_heart","volatile_core"],
+	"wraith":["bone_marrow","web_silk","venom_sac","thorn_shell","soul_siphon"],
+}
 const LAYERS := {
 	"bat_wing":"back", "thorn_shell":"back", "bone_marrow":"back", "web_silk":"back",
 	"venom_sac":"back", "soul_siphon":"back", "iron_plate":"chest", "giant_heart":"chest",
@@ -292,6 +299,13 @@ static func _graft_layer(canvas: CanvasItem, layer: String, s: Dictionary, a: Di
 		# The cold reflected light falls behind the swinging wrist.
 		if a.get("graft_organ","") == "frost_touch" and "frost_touch" in a.mounts:
 			_light(canvas,s.near_arm.origin,.18*a.height,Color(ICE,.62*a.graft_pulse))
+		return
+	if a.mounts.size()==1 and a.host in NEAR_CUTS and a.mounts[0] in NEAR_CUTS[a.host]:
+		# The hound's leading leg crosses the ribs. Draw its flank after
+		# the leg and the guard's shoulder graft over the moving pauldron.
+		var surface := "front" if a.host=="iron_guard" else ("head" if a.host=="wolf" else "chest")
+		if layer==surface:
+			_attachment(canvas,a.mounts[0],s,a,a.mounts[0])
 		return
 	if layer == "front":
 		# The cuff goes on first. A palm eye and a nozzle lie on its outside.
@@ -553,6 +567,49 @@ static func _attachment(canvas: CanvasItem, id: String, s: Dictionary, a: Dictio
 				offset = Vector2(-.028,.042)
 				size *= .82
 			hue = ICE
+	if mounts.size()==1:
+		match kind:
+			"iron_guard":
+				if id=="web_silk":
+					joint = s.back
+					offset = Vector2(-.03,-.055-.068*a.attack_hit)
+					turn = .55+.06*stride-.25*a.attack_hit
+					size *= 1.05
+				elif id=="venom_sac":
+					joint = s.back
+					offset = Vector2(-.068,.10)
+					turn -= .23
+					size *= 1.27
+			"wolf":
+				if id=="web_silk":
+					offset = Vector2(.14,-.21)
+					turn = .72+.075*stride
+					size *= 1.16
+				elif id=="giant_heart":
+					offset = Vector2(-.26,-.055)
+					size *= 2.08
+				elif id=="volatile_core":
+					offset = Vector2(-.39,-.22)
+					size *= 1.42
+			"wraith":
+				match id:
+					"bone_marrow":
+						offset = Vector2(-.01,.026)
+						turn = .09+.07*wave
+						size *= 1.86
+					"web_silk":
+						offset = Vector2(.042,-.12)
+						size *= 1.65
+					"venom_sac":
+						offset = Vector2(.09,-.11)
+						size *= 1.58
+					"thorn_shell":
+						offset = Vector2(-.044,.045)
+						size *= 1.53
+					"soul_siphon":
+						joint = s.hip
+						offset = Vector2(-.024,-.05)
+						size *= 1.54
 	# Source bounds are tight, so the pivot and emitter always refer to
 	# the actual fitted ink, including non-square lantern and silk cuts.
 	var rig_scale: float = a.socket_scale
@@ -684,9 +741,12 @@ class BatchPose:
 	func dot(p, radius, col):
 		var count := clampi(ceili(sqrt(radius)*5),6,36)
 		var prev: Vector2 = p+Vector2.RIGHT*radius
-		for i in range(1,count+1):
-			var next: Vector2 = p+Vector2.from_angle(i*TAU/count)*radius
-			canvas.draw_primitive([p,prev,next,p],[col*body_tint],flat,SHEET)
+		var tint := PackedColorArray([col*body_tint])
+		# Adjacent triangles of the fan share a diagonal in one quad.
+		for i in range(1,count+1,2):
+			var mid: Vector2 = p+Vector2.from_angle(i*TAU/count)*radius
+			var next: Vector2 = p+Vector2.from_angle((i+1)*TAU/count)*radius if i<count else p
+			canvas.draw_primitive([p,prev,mid,next],tint,flat,SHEET)
 			prev = next
 
 	func spot(p, rx, ry, col):
@@ -705,6 +765,8 @@ static func uses_rig(kind: String, _enemy: bool) -> bool:
 # The rig uses plate pixels. Loose layers on the other units use local UI pixels.
 static func _root(a: Dictionary) -> Transform2D:
 	var arrival: float = a.get("arrival",0.0)
+	if arrival<=0. and not a.has("decay") and not a.has("recycle"):
+		return Transform2D(0,a.pos)
 	var drop := smoothstep(.58,1.,arrival)
 	var settle := sin(PI*smoothstep(.0,.65,arrival))
 	var size := Vector2(1.+.055*settle,1.-.10*settle+.05*drop)
@@ -1876,13 +1938,17 @@ func _monarch(step: float, reach: float) -> void:
 		_oval(p,Vector2(1.8,2.6),RED)
 
 
-static func prepare(u: Dictionary, bars: Array) -> void:
+static func prepare_body(u: Dictionary) -> void:
 	u.row = _row(u.kind,u.enemy)
 	u.mounts = _mounts(u.row,u.organs)
 	u.height = HEIGHT[u.row]
 	if u.kind == "boss_monarch" and u.get("enraged",false):
 		u.height *= 1.08
 	u.part = _region(u.kind,u.enemy,u.get("enraged",false))
+
+
+static func prepare(u: Dictionary, bars: Array) -> void:
+	prepare_body(u)
 	var height: float = u.height
 	if u.kind in ["wraith","enemy_wraith","bat","boss_crypt_lich"]:
 		height *= 1.18
@@ -1928,8 +1994,8 @@ func update_motion(units: Array, tick: int, delta: float, fx) -> void:
 	var alphas := {}
 	for u in units:
 		var id: int = u.uid
-		var state: Dictionary = motion.get(id,{"last":u.feet,"distance":0.0,"weight":0.0,
-			"dir":Vector2.LEFT if u.enemy else Vector2.RIGHT,"last_step":-1.0})
+		var state: Dictionary = motion[id] if motion.has(id) else {"last":u.feet,"distance":0.0,"weight":0.0,
+			"dir":Vector2.LEFT if u.enemy else Vector2.RIGHT,"last_step":-1.0}
 		if not paused and delta > 0:
 			var step: Vector2 = u.feet-state.last
 			var distance := step.length()

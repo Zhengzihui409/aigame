@@ -86,6 +86,7 @@ const STRIDES := {
 
 static var _shared_pose := _Pose.new()
 const EMPTY_ORGANS := []
+const EMPTY_VARIANTS := {}
 
 
 static func has_rig(kind: String) -> bool:
@@ -200,7 +201,7 @@ class _Pose:
 		archer = kind == "archer"
 		iron = kind == "iron_guard" or axe
 		winged = kind == "winged_skeleton"
-		var variants: Dictionary = p.get("variants",{})
+		var variants: Dictionary = p.get("variants",EMPTY_VARIANTS)
 		membrane = winged and variants.get("bat_wing") == "arm_membrane"
 		laced = winged and "web_silk" in p.get("mounts",EMPTY_ORGANS)
 		running = kind == "skeleton" or membrane or thrall or spear
@@ -246,7 +247,7 @@ class _Pose:
 		cross_weight = absf(travel_dir.y)
 		var beast := kind == "wolf" or kind == "spider" or kind == "enemy_spider"
 		var fall := (-.22 if beast else (-.14 if giant else -1.29)) * broken
-		var root: Transform2D = p.get("root_xf", Transform2D(0, p.get("pos", Vector2.ZERO)))
+		var root: Transform2D = p.root_xf if p.has("root_xf") else Transform2D(0,p.get("pos",Vector2.ZERO))
 		var sink := .57 if beast else .19
 		var offset := Vector2(-.27 if beast else -.05, -.12 if not beast else -.04)
 		if giant:
@@ -350,31 +351,34 @@ class _Pose:
 		canvas.draw_texture_rect_region(SHEET, Rect2(-19, -6, 39, limb.length() + 12), src, col * body_tint)
 		canvas.draw_set_transform_matrix(world)
 
-	func bonepoly(coords, base, end, st, en, tint = Color.WHITE, thick = 1.0):
-		var ang = (en - st).angle() - (end - base).angle()
-		var f = clampf(en.distance_to(st) / base.distance_to(end), .81, 1.21)
+	func bonepoly(coords: String, base: Vector2, end: Vector2, st: Vector2, en: Vector2, tint := Color.WHITE, thick := 1.0):
+		var ang := (en - st).angle() - (end - base).angle()
+		var f := clampf(en.distance_to(st) / base.distance_to(end), .81, 1.21)
 		cut(coords, base, st, ang, Vector2(f, f) * thick, tint)
 
-	func hinge(start, end, r1, r2, side):
-		var d = maxf(start.distance_to(end), .1)
-		var step = clampf((r1 * r1 + d * d - r2 * r2) / (2 * d), 0, r1)
-		var n = (end - start) / d
+	func hinge(start: Vector2, end: Vector2, r1: float, r2: float, side: float) -> Vector2:
+		var d := maxf(start.distance_to(end), .1)
+		var step := clampf((r1 * r1 + d * d - r2 * r2) / (2 * d), 0, r1)
+		var n := (end - start) / d
 		return start + n * step + Vector2(-n.y, n.x) * side * sqrt(maxf(0, r1 * r1 - step * step))
+
+	static func sole_at(s: float, d: float, height: float, y: float) -> Vector2:
+		var q := clampf((s - .55) / .45, 0., 1.)
+		var step_x := .55 * d - 2. * d * s + 2. * d * smoothstep(0., 1., q)
+		var lift := -height * pow(maxf(0, sin(q * PI)), 1.38) * (1.23 - .4 * q)
+		return Vector2(step_x, y + lift)
 
 	static func foot_at(left, cycle, d, height, body_alt = 1.0, out = null):
 		# World distance per two footfalls = 2*d. During support, -2*d
 		# exactly counters forward displacement. Swing transitions toe -> heel.
 		var s = fposmod(cycle + (.5 if left else 0.), 1.)
-		var q = clampf((s - .55) / .45, 0., 1.)
-		var step_x = .55 * d - 2. * d * s + 2. * d * smoothstep(0., 1., q)
-		var lift = -height * pow(maxf(0, sin(q * PI)), 1.38) * (1.23 - .4 * q)
 		var tilt = (
 			-.31 * (1 - smoothstep(0, .065, s))
 			+ .21 * smoothstep(.40, .555, s) * (1. - smoothstep(.55, .78, s))
 			- .31 * smoothstep(.77, .99, s)
 		)
 		var y = (0 if left else -4) * body_alt
-		var fixed_p = Vector2(step_x, y + lift)
+		var fixed_p := sole_at(s,d,height,y)
 		var basepoint = Vector2(40 if tilt > 0 else -9, 0)
 		var ankle = fixed_p + basepoint + (Vector2(0, -21) - basepoint).rotated(tilt)
 		if out == null:
@@ -872,9 +876,11 @@ class _Pose:
 				var k = i + side * 4
 				var start = b + SPIDER_HIPS[k]
 				var phase1 = fposmod(phase + i * .5 + side * .22 + .07 * i, 1.)
-				var toe = foot_at(false, phase1, pitch, 12, 1., feet[0])
-				var end = SPIDER_TOES[k] + toe.sole * move
-				end += Vector2(travel_dir.x - 1., travel_dir.y) * toe.sole.x * move * cross_weight
+				# These eight legs end at the toe. No ankle roll or knee
+				# pivot from the biped foot solver is consumed here.
+				var sole := sole_at(phase1,pitch,12.,-4.) if move > 0. else Vector2.ZERO
+				var end: Vector2 = SPIDER_TOES[k] + sole * move
+				end += Vector2(travel_dir.x - 1., travel_dir.y) * sole.x * move * cross_weight
 				var knee = (
 					start.lerp(end, .28) + Vector2(5 * signf(end.x - start.x), -17 + sin(phase1 * TAU) * 3 * move)
 				)

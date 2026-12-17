@@ -32,6 +32,7 @@ var plot_light := [0.0,0.0,0.0]
 var residents := []
 var work_site := Vector2.INF
 var work_left := 0.0
+var routes := {}
 
 
 func _init() -> void:
@@ -389,8 +390,15 @@ static func member(route_info: Dictionary, i: int, remaining := 0.0) -> Dictiona
 	return {}
 
 
-static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D, fraction := 0.0) -> void:
-	var info := route(b,spot,xf)
+static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D, fraction := 0.0,
+		cache := {}) -> void:
+	# One route per barracks. Never cache its card or departure time.
+	var info: Dictionary = cache.get(b.instance_id,{})
+	var cycle: int = b.get("cycle_ticks",b.interval_ticks)
+	if not info or info.spot != spot or info.xf != xf or info.speed != b.card.speed or info.cycle != cycle or info.lane != b.lane:
+		info = route(b,spot,xf)
+		info.merge({"spot":spot,"xf":xf,"speed":b.card.speed,"cycle":cycle,"lane":b.lane})
+		cache[b.instance_id] = info
 	var remaining: float = b.remaining_ticks*C.STEP-fraction
 	if remaining > info.lead:
 		return
@@ -406,12 +414,12 @@ static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D, 
 		queue.append(entry)
 
 
-static func rally(state: Dictionary, xf: Transform2D, fraction: float) -> Array:
+static func rally(state: Dictionary, xf: Transform2D, fraction: float, cache := {}) -> Array:
 	var queue := []
 	if state.window_open:
 		for b in state.city.barracks:
 			if not b.card.is_empty() and b.next_tick > 0 and b.next_tick < state.wave.time_limit_ticks:
-				_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction)
+				_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction,cache)
 	return queue
 
 
@@ -427,11 +435,8 @@ static func march(queue: Array, fx, tick: int, visible: Rect2, variants: Diction
 		var u := {"uid":-2-i,"kind":card.kind,"organs":card.organs,"enemy":false,
 			"feet":entry.feet,"facing_hint":1.0,"is_boss":false,"is_summoned_minion":false,
 			"target":-1,"root_until":0,"slow_until":0,"poison_until":0,"stable_ticks_left":1}
-		Actors.prepare(u,[])
-		u.pose = Actors.pose_for(u,tick,entry,fx)
-		var api: Script = Actors
-		if not variants.is_empty() and api.has_method("_unit_variants"):
-			u.pose.variants = api.call("_unit_variants",u,variants)
+		Actors.prepare_body(u)
+		u.pose = Actors.pose_for(u,tick,entry,fx,variants)
 		units.append(u)
 	return units
 

@@ -133,8 +133,10 @@ func act(u, key: String) -> bool:
 			modal = key.get_slice("/",0)
 			detail = id
 		"detach":
+			var host := _resolved(s,base)
 			var result := Forge.detach(s,base,detail)
 			if result.ok:
+				_commit_look(u,host,result.after)
 				modal = ""
 				mat = ""
 				pool = 1
@@ -155,8 +157,7 @@ func act(u, key: String) -> bool:
 			modal = ""
 			base = result.product.id
 			var creation: String = u.Profile.creation_key(result.after.kind,result.after.organs)
-			if draft_variants and creation==draft_creation:
-				u.visual_variants[creation] = draft_variants
+			_commit_look(u,result.before,result.after)
 			clear_draft()
 			stitch_left = STITCH_SECONDS
 			stitch_organs = []
@@ -326,6 +327,33 @@ static func _variant_index(group: Dictionary, choices: Dictionary) -> int:
 	return maxi(0,group.options.find_custom(func(option): return option.id==current))
 
 
+# A recipe may have an explicit default. Only a missing recipe inherits.
+func _look(u,host: Dictionary,product: Dictionary) -> Dictionary:
+	var key: String = u.Profile.creation_key(product.kind,product.organs)
+	if not key:
+		return {}
+	if key==draft_creation:
+		return draft_variants.duplicate()
+	if u.visual_variants.has(key):
+		return u.creation_variants(product.kind,product.organs).duplicate()
+	var source: Dictionary = u.creation_variants(host.kind,host.organs)
+	var inherited := {}
+	if source and host.kind==product.kind:
+		for group in u.variant_options(product.kind,product.organs):
+			if group.organ in host.organs:
+				for option in group.options:
+					if source.get(group.organ)==option.id:
+						inherited[group.organ] = option.id
+	return inherited
+
+
+func _commit_look(u,host: Dictionary,product: Dictionary) -> void:
+	var choices := _look(u,host,product)
+	var key: String = u.Profile.creation_key(product.kind,product.organs)
+	if choices and (draft_creation==key or not u.visual_variants.has(key)):
+		u.visual_variants[key] = choices
+
+
 func _cycle_variant(u,organ: String) -> bool:
 	if page!="forge" or not base or modal:
 		return false
@@ -337,9 +365,7 @@ func _cycle_variant(u,organ: String) -> bool:
 	for group in u.variant_options(c.kind,c.organs):
 		if group.organ!=organ or group.options.size()<2:
 			continue
-		var choices: Dictionary = u.creation_variants(c.kind,c.organs).duplicate()
-		if p.ok and draft_creation==creation:
-			choices = draft_variants
+		var choices := _look(u,p.before if p.ok else c,c)
 		var index: int = (_variant_index(group,choices)+1)%group.options.size()
 		choices[organ] = group.options[index].id
 		if p.ok:
@@ -398,7 +424,7 @@ func _forge(u,x: float) -> void:
 		c = _resolved(s,s.cards.keys()[0])
 	var frame := Rect2(x-178,80,356,282)
 	if c:
-		var choices := draft_variants if p.ok else {}
+		var choices := _look(u,p.before,c) if p.ok else {}
 		u.draw_circle(frame.get_center(),141,Color("0b1724bf"),true,-1,true)
 		var t := 1-stitch_left/STITCH_SECONDS
 		var flash := sin(t*PI)
@@ -613,7 +639,7 @@ func _dialog(u,x: float) -> void:
 		else:
 			var p := Forge.preview_fusion(s,base,mat)
 			var c: Dictionary = _resolved(s,detail) if detail in s.cards else (p.after if p.ok else _resolved(s,base))
-			_details(u,x,c,draft_variants if p.ok and detail in ["product","face"] else {})
+			_details(u,x,c,_look(u,p.before,c) if p.ok and detail in ["product","face"] else {})
 		return
 	if modal in ["part","remove"]:
 		_part(u,x,detail)

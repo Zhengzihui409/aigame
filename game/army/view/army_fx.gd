@@ -16,6 +16,8 @@ const LIMIT := 256
 const Citadel = preload("res://army/view/army_citadel.gd")
 const HOME := Vector2(C.GATE_X-34,300)
 var pool: Array[Dictionary] = []
+# Preserve the ring's compositing order, including after overflow.
+var _active: Array[int] = []
 var cursor := 0
 var clock := 0.0
 const GRAFT_TRIGGERS := {
@@ -44,6 +46,9 @@ func _init() -> void:
 
 func advance(delta: float) -> void:
 	clock += delta
+	for i in range(_active.size()-1,-1,-1):
+		if pool[_active[i]].end <= clock:
+			_active.remove_at(i)
 	if not graft_pulse.is_empty():
 		for uid in graft_pulse.keys():
 			if graft_pulse[uid].until <= clock:
@@ -83,6 +88,9 @@ func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE,
 				return
 			break
 	var f := pool[cursor]
+	var index := _active.bsearch(cursor)
+	if index == _active.size() or _active[index] != cursor:
+		_active.insert(index,cursor)
 	f.type = kind
 	f.p = p
 	f.q = q
@@ -362,7 +370,8 @@ func ground(c: Node2D, project: Callable, units: Array, tick: int) -> Array:
 		if u.is_boss:
 			var tint := Color("d5564b81") if u.get("enraged",false) else Color("d266573d")
 			c.draw_texture_rect(GLOW,Rect2(u.feet-Vector2(112,165),Vector2(224,192)),false,tint)
-	for f in pool:
+	for slot in _active:
+		var f := pool[slot]
 		if f.end <= clock or f.type not in ["boss_slam","boss_enrage","boss_summon","arrival"]:
 			continue
 		var t: float = (clock-f.start)/(f.end-f.start)
@@ -628,7 +637,8 @@ func _silk_origin(uid: int, feet: Vector2, target: Vector2) -> Vector2:
 func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true) -> void:
 	var lights := []
 	var webs := []
-	for f in pool:
+	for slot in _active:
+		var f := pool[slot]
 		if f.end <= clock:
 			continue
 		var t: float = (clock-f.start)/(f.end-f.start)
