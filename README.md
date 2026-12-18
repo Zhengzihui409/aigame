@@ -5,7 +5,7 @@
 双击原工作区的 `build/verify-v0.15.3/package/Nightwatch-Field-0.15.3.exe`，或安装同目录 `Nightwatch-Field-0.15.3-debug.apk`（`org.aigame.nightwatch.army.field153`、`versionCode=23`）。本版将倾斜程序砖墙替换为与游戏暗黑水彩统一的正交手绘西墙、东开门楼、城内双石街与路边井、临水南墩（`q1+w1`）、东北水彩松林与四级墙面裂纹（5 张贴图合计 1.42 MB，缩减 90.40%），同步落地小地图告警图集与渲染合批裁剪，`Aigame_API36` 三画幅配对 ABBA 实测帧率显著回升（1920：`21.37 → 40.31 FPS`，1600：`19.19 → 40.10 FPS`，1280：`16.83 → 29.60 FPS`）。
 
 - 模拟器 1920×1080 实战原图：`build/verify-v0.15.3/Nightwatch-0.15.3-Wall-1920x1080.png`
-- 图文对照页与总览：`build/verify-v0.15.3/compare/index.html`、`compare/compare_contact.jpg`
+- 图文对照页与总览：`build/verify-v0.15.3/index.html`（Orca 兼容入口，32 图与双视频均可直开）、`compare/compare_contact.jpg`
 - 1× 连续实机录像：`build/verify-v0.15.3/v0.15.3-wall-and-command-1280.mp4`、`v0.15.3-combat-and-finale-1600.mp4`
 - 完整报告与校验清单：`build/verify-v0.15.3/REPORT.md`、`desktop-results.md`、`SHA256SUMS.txt`
 
