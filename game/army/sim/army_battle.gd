@@ -70,7 +70,7 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 	paused = false
 	events = []
 	if wave.get("rules_version",0) >= C.SUPPLY_RULES:
-		if wave.rules_version == C.FIELD_RULES:
+		if wave.rules_version in C.FIELD_VERSIONS:
 			if not city.has("field"):
 				M.migrate(city)
 			M.forecast(city,wave)
@@ -119,7 +119,7 @@ func restore(data: Dictionary) -> bool:
 			return false
 	elif state.has("supply") or state.city.has("mana_floor"):
 		return false
-	if (state.wave.get("rules_version")==C.FIELD_RULES)!=state.city.has("field"):
+	if (state.wave.get("rules_version") in C.FIELD_VERSIONS)!=state.city.has("field"):
 		return false
 	if state.city.has("field") and not Field.valid(state):
 		return false

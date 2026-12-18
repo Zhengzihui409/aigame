@@ -36,6 +36,7 @@ const STITCH_SECONDS := 0.85
 var stitch_left := 0.0
 var stitch_organs := []
 var stitch_recorded := false
+var picker := preload("res://army/view/army_opening_ui.gd").new()
 var city := CityUI.new()
 var page := "city"
 var host_page := 0
@@ -79,6 +80,8 @@ func back() -> bool:
 
 
 func act(u, key: String) -> bool:
+	if picker.active(u):
+		return picker.act(u,key)
 	var s: Dictionary = u.prep
 	var id := key.get_slice("/",1)
 	var action := key.get_slice("/",0)
@@ -248,10 +251,13 @@ func act(u, key: String) -> bool:
 
 
 func can_pan(u) -> bool:
-	return page!="forge" and not (city.modal or modal or u.rogue.expanded or u.rogue.detail)
+	return not picker.active(u) and page!="forge" and not (city.modal or modal or u.rogue.expanded or u.rogue.detail)
 
 
 func draw(u) -> void:
+	if picker.active(u):
+		picker.draw(u)
+		return
 	var x: float = u.width/2
 	if page=="forge":
 		_forge(u,x)

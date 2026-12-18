@@ -9,10 +9,23 @@ const POSITIONS := {
 	"corrupted_forest":Vector2(.535,.475), "bone_wastes":Vector2(.52,.66),
 	"molten_abyss":Vector2(.728,.58), "sky_sanctuary":Vector2(.87,.43)}
 var selected := "fog_valley"
+var loadout := false
+
+
+func act(u, key: String) -> void:
+	if loadout:
+		if key == "close":
+			loadout = false
+		elif key.get_slice("/",0) in ["hall_tab","lord","starter"]:
+			u.hub.act(u,key)
+	elif key == "loadout":
+		loadout = true
 
 
 func can_depart(u, id: String) -> bool:
-	return Chapters.playable(id) and id in u.profile.d.unlocked_chapters
+	var d: Dictionary = u.profile.d
+	return Chapters.playable(id) and id in d.unlocked_chapters and d.selected_lord in d.unlocked_lords \
+		and d.selected_starter in d.unlocked_starters and d.selected_difficulty in d.unlocked_difficulties
 
 
 func difficulty(u, id: String) -> void:
@@ -51,6 +64,11 @@ static func path(u,a: Vector2,b: Vector2,tint: Color,solid: bool) -> void:
 func draw(u) -> void:
 	var w: float = u.width
 	ArmyTheme.draw_scene(u,"world_map",Rect2(0,0,w,720))
+	if loadout:
+		u.draw_rect(Rect2(0,0,w,720),Color("030810ca"))
+		ArmyTheme.action(u,"close",Rect2(w/2+533,47,54,54),"back")
+		u.hub._hall(u,w/2)
+		return
 	ArmyTheme.action(u,"close",Rect2(30,22,62,56),"gate")
 	u.label("世界地图",232,48,31,u.CREAM,true)
 	for edge in Chapters.WORLD_EDGES:
@@ -91,10 +109,12 @@ func _detail(u,x: float) -> void:
 		u.label("尚未开放",x-514,657,20,u.MUTED)
 		return
 	u.label("%d关   %d波"%[Chapters.STAGES,Chapters.wave_offset(Chapters.STAGES,10)],x-514,653,19,u.ICE)
-	ArmyTheme.draw_lord_art(u,d.selected_lord,Rect2(x-427,582,146,82))
-	u.label(u.RogueUI.Lords.DEFS[d.selected_lord].name,x-187,603,21,u.CREAM,true)
+	u.button("loadout",Rect2(x-439,573,353,110),"")
+	ArmyTheme.draw_lord_art(u,d.selected_lord,Rect2(x-428,589,134,76))
+	ArmyTheme.action_icon(u,"swap",Rect2(x-138,581,40,40),u.GOLD)
+	u.label(u.RogueUI.Lords.DEFS[d.selected_lord].name,x-212,603,21,u.CREAM,true)
 	for i in 2:
-		ArmyTheme.draw_unit_wc(u,Starters.DEF[d.selected_starter].units[i],Rect2(x-249+i*69,624,56,57))
+		ArmyTheme.draw_unit_wc(u,Starters.DEF[d.selected_starter].units[i],Rect2(x-269+i*69,622,56,55))
 	var trial: bool = d.selected_difficulty=="blood_moon"
 	var locked: bool = "blood_moon" not in d.unlocked_difficulties
 	u.button("difficulty/normal",Rect2(x-56,577,156,52),"普通","" if trial else "ice",20)
