@@ -599,13 +599,19 @@ func _snapshot_changed(d: Dictionary) -> bool:
 	return false
 
 
-func _refresh(delta := 0.0) -> void:
+func _refresh(delta := 0.0, snapshot := {}) -> void:
 	if _battle != null:
 		# consume_events can refresh several ticks before the corresponding
 		# visual delta arrives. Keep the remainder for smooth street movement.
 		if _snapshot_changed(_battle.d):
 			var previous := _state
-			_state = _battle.ui_state()
+			if snapshot:
+				# HUD and stage read the same public data for this tick. Depth
+				# sorting and render fields belong exclusively to the stage.
+				_state = snapshot.duplicate()
+				_state.units = snapshot.units.map(func(row): return row.duplicate())
+			else:
+				_state = _battle.ui_state()
 			_sync_layout()
 			if _layout:
 				_field_targets(previous)
@@ -1107,7 +1113,7 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 	return best
 
 
-func consume_events(events: Array) -> void:
+func consume_events(events: Array, snapshot := {}) -> void:
 	# Events may refer to a plot built since the previous UI snapshot.
 	var city: Dictionary = _battle.d.city if _battle != null else _state.get("city",{})
 	for e in events:
@@ -1120,7 +1126,8 @@ func consume_events(events: Array) -> void:
 	if _layout.has("wall_x"):
 		_open.wall.record(events,_fx.clock)
 	_fx.consume(events,city,_siege_contact)
-	sync_state()
+	_dirty = true
+	_refresh(0.0,snapshot)
 
 
 func tick_visual(delta: float, paused: bool) -> void:

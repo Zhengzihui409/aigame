@@ -349,12 +349,12 @@ func transition() -> void:
 	_trace("transition")
 
 
-func refresh(sync_stage := true) -> void:
+func refresh(sync_stage := true, snapshot := {}) -> void:
 	if stage.has_method("set_visual_variants"):
 		stage.set_visual_variants(visual_variants)
 	stage.visible = phase in [PREP,BATTLE,Campaign.REWARD] or finale_left>0
 	if phase == BATTLE:
-		view = battle.ui_state()
+		view = snapshot if snapshot else battle.ui_state()
 		if view.has("field"):
 			field.sync(self)
 		if battle != bound_battle:
@@ -632,11 +632,16 @@ func _process(delta: float) -> void:
 	accumulator += delta * eff
 	var events := []
 	var stepped := false
+	var snapshot := {}
 	while accumulator >= C.STEP:
 		accumulator -= C.STEP
 		stepped = true
 		var batch := battle.step()
-		stage.consume_events(batch)
+		# Only the last simulated step also needs a HUD update. Earlier steps
+		# still deliver every impact, spawn and death to the stage in order.
+		if accumulator < C.STEP and view.has("field"):
+			snapshot = battle.ui_state()
+		stage.consume_events(batch,snapshot)
 		events.append_array(batch)
 		for event in batch:
 			if event.type=="skill_lost":
@@ -657,7 +662,7 @@ func _process(delta: float) -> void:
 				return
 	if stepped:
 		sound.consume(events)
-		refresh(false)
+		refresh(false,snapshot)
 	stage.tick_visual(delta * eff, battle.paused)
 
 

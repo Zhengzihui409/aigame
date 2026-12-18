@@ -37,6 +37,10 @@ vec3 brush(sampler2D src, vec2 p, vec2 origin, vec2 extent) {
 		for (int i=0; i<2; i++) {
 			vec2 corner = vec2(float(i),float(j));
 			vec2 w = mix(1.-mixval,mixval,corner);
+			// Outside an overlap the second swatch has exactly zero weight.
+			if (w.x == 0. || w.y == 0.) {
+				continue;
+			}
 			vec2 region = (f-corner+.44)*.56+hash2(cell+corner)*.18;
 			vec2 sample_at = (origin+region*extent)/vec2(650.,365.);
 			color += textureLod(src,sample_at,0.).rgb*w.x*w.y;
