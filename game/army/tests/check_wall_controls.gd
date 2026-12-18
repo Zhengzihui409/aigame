@@ -241,6 +241,20 @@ func management(ids: Array) -> void:
 	check(ids.all(func(id): return u.field.by_id[id].intent.op=="hold"),"standing troops unchanged")
 
 
+func _resume_after_focus_loss(key: String) -> void:
+	# An OS pause replaces the battle regions with the pause menu. Exercise
+	# the real resume action before reading the next key from that layout.
+	var before := u.battle.state_hash()
+	var ids := u.field.ids.duplicate()
+	u.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	await frame()
+	check(u.battle.paused and u.hud.menu and not u.regions.has(key),"paused at "+key)
+	print("FOCUS_OUT ",screen," tick=",u.view.tick," key=",key)
+	await click("resume",true)
+	check(not u.battle.paused and u.battle.state_hash()==before and u.field.ids==ids,"resume keeps battle and selection")
+	check(u.regions.has(key),"restored "+key)
+
+
 func siege() -> void:
 	await click("field/select_camp/0",true)
 	var ids := u.field.ids.duplicate()
@@ -268,7 +282,13 @@ func siege() -> void:
 	var edges := u.field.points.keys().filter(func(k): return k=="field/locate/gate" or k.begins_with("field/locate/wall"))
 	check(edges.size()>=2,"two edge controls without overlap")
 	for key in edges:
+		if not u.field.points.has(key):
+			check(false,"missing alert after browsing "+key)
+			return
 		var mark: Vector2 = u.field.points[key]
+		if key=="field/locate/gate":
+			await _resume_after_focus_loss(key)
+			check(u.field.points.get(key)==mark,"resume keeps impact position")
 		await click(key,true)
 		check(world(mark).x<screen*.5 and u.field.ids==ids,"edge alert preserves selection")
 		await browse(u.view.field.camp)
@@ -338,6 +358,7 @@ func assemble() -> void:
 	await click("start",true)
 	await advance(5.9)
 	await browse(Vector2(-170,625))
+	await _resume_after_focus_loss("field/select_camp/0")
 	await click("field/select_camp/0",true)
 	check(not u.field.ids and not u.field.from_camp and u.view.field.teams[0].assembly==3,"3/7 waiting excluded")
 	await click("field/team/1",true)
