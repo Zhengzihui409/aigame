@@ -32,6 +32,7 @@ var _key := []
 var overview := {}
 var _brush := Node2D.new()
 var _detail := Node2D.new()
+var _deck := Node2D.new()
 var _scatter := Scatter.new()
 var _streams := []
 var _layout := {}
@@ -48,6 +49,12 @@ func _init() -> void:
 	_brush.material = paint
 	add_child(_brush)
 	add_child(_detail)
+	# The deck's many brush marks should be culled as one when fighting
+	# at the far wall. Keep legacy ordering inside the original shore layer.
+	add_child(_deck)
+	_deck.draw.connect(func():
+		if wall.visible and _streams.size()==2:
+			_bridge(_deck,_streams[0],_streams[1]))
 	add_child(wall.east)
 	wall.east.visible = false
 	add_child(wall)
@@ -110,6 +117,7 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 			solids.append({"box":area,"depth":area.end.y,"stone":i!=0,"rubble":_rubble(area,i!=0)})
 	_brush.queue_redraw()
 	_detail.queue_redraw()
+	_deck.queue_redraw()
 
 
 func _floor_rect() -> Rect2:
@@ -288,7 +296,7 @@ func _shore() -> void:
 	for r in _streams:
 		_water(c,r)
 	_scatter.flush(c)
-	if _streams.size()==2:
+	if not wall.visible and _streams.size()==2:
 		_bridge(c,_streams[0],_streams[1])
 	var shade: Color = Landscape.AIR.get(Landscape.THEMES.get(_key[5],_key[5]),Landscape.AIR.fog_crossing)[0]
 	c.draw_rect(_floor_rect() if wall.visible else land.grow(370),shade)
@@ -362,7 +370,8 @@ func _bridge(c: Node2D, north: Rect2, south: Rect2) -> void:
 		return
 	gap = gap.grow_individual(24,0,24,0)
 	_shade(c,gap.get_center(),gap.size*1.8)
-	_scatter.flush(c)
+	if not wall.visible:
+		_scatter.flush(c)
 	var slab := gap.size/Vector2(10,5)
 	if wall.visible:
 		# Unskew the original stone bridge and blend both ends into the
@@ -397,6 +406,7 @@ func _bridge(c: Node2D, north: Rect2, south: Rect2) -> void:
 			for j in 10:
 				var p := gap.position+slab*Vector2(j+0.5,i+0.5)
 				_slab(c,p,slab+Vector2.ONE,Color("dfd7d6"))
+	var highlights := PackedVector2Array()
 	for y in [gap.position.y,gap.end.y]:
 		for j in 10:
 			var p := Vector2(gap.position.x+slab.x*(j+0.5),y)
@@ -408,11 +418,13 @@ func _bridge(c: Node2D, north: Rect2, south: Rect2) -> void:
 					c.draw_texture_rect_region(CUTS,out,Rect2(752,449,26,39))
 				else:
 					c.draw_texture_rect_region(YARD,out,Rect2(1340+32*(j%4),351,34,21))
-					c.draw_line(out.position,out.position+Vector2(out.size.x,0),Color("cabda4"),1.4,true)
+					highlights.append_array([out.position,out.position+Vector2(out.size.x,0)])
 				continue
 			Landscape._quad(c,Rect2(p-Vector2(slab.x*0.5,h),Vector2(slab.x,h+4)),[Color("dde1eb")],YARD,Rect2(.837,.39,.038,.029))
 			_slab(c,p-Vector2(0,h),Vector2(slab.x,10),Color("b7b6c0"))
 			Landscape._quad(c,Rect2(p.x+slab.x*.5,p.y-h,1.5,h),[DARK],YARD,Rect2(.83,.39,.004,.033))
+	if highlights:
+		c.draw_multiline(highlights,Color("cabda4"),1.4,true)
 
 
 # Merge the clipped stones once. A character behind them only changes tint.
