@@ -76,8 +76,16 @@ static func tally(d: Dictionary, team: int) -> Dictionary:
 	var detail := {"ids":[],"arrived":0,"assembly":0,"en_route":0,"occupied":{},"waiting":true}
 	if not d:
 		return detail
+	var joining := 0
 	for u in _members(d,team):
-		detail.ids.append(u.uid)
+		if u.get("assembly")=="ready":
+			detail.assembly += 1
+		elif u.has("assembly"):
+			detail.en_route += 1
+		else:
+			detail.ids.append(u.uid)
+			if u.has("deployed") and u.intent.get("joining",false):
+				joining += 1
 		_add(detail.occupied,u.id,1)
 	for row in d.supply.get("assembly",[]):
 		if row.team == team:
@@ -88,7 +96,8 @@ static func tally(d: Dictionary, team: int) -> Dictionary:
 			detail.en_route += row.count
 			_add(detail.occupied,row.card_id,row.count)
 	detail.waiting = detail.ids.is_empty()
-	detail.arrived = detail.ids.size() + detail.assembly
+	detail.arrived = detail.ids.size() + detail.assembly - joining
+	detail.en_route += joining
 	return detail
 
 
@@ -107,9 +116,16 @@ static func decorate(city: Dictionary, d := {}) -> void:
 		t.missing = {}
 		t.unavailable = []
 		t.pos = city.field.gate
+		if city.field.has("wall_x") and not t.ids:
+			t.pos = _center(city,t.id)
+			if d and t.assembly:
+				var ready := _members(d,t.id).filter(func(u): return u.get("assembly")=="ready")
+				t.pos = Vector2(ready[0].x,ready[0].y)
 		if t.ids:
 			t.pos = Vector2.ZERO
 			for u in _members(d,t.id):
+				if u.has("assembly"):
+					continue
 				t.pos += Vector2(u.x,u.y)
 			t.pos /= t.ids.size()
 		for id in t.targets:
@@ -179,7 +195,7 @@ static func preview(city: Dictionary, o: Dictionary, battle = null) -> Dictionar
 		"team_depart":
 			if not battle or not now.waiting or not now.assembly:
 				return _reject("城门内还没有人等候")
-			if not battle.Combat.landings(d,battle.M.GATE,now.assembly):
+			if not city.field.has("wall_x") and not battle.Combat.landings(d,battle.M.GATE,now.assembly):
 				return _reject("城门前没有空位")
 			p.count = now.assembly
 		"team_reinforce":
@@ -194,6 +210,12 @@ static func preview(city: Dictionary, o: Dictionary, battle = null) -> Dictionar
 				return _reject("储兵不足")
 			p.ticket = d.supply.ticket
 			p.ticks = battle.C.COURTYARD_TICKS
+			if city.field.has("wall_x"):
+				var goal := _center(city,t.id)
+				if now.ids:
+					goal = battle.M.point(leader(_members(d,t.id)))
+				p.path = battle.M.route(city.field,city.field.origins[slot],goal)
+				p.ticks = battle.Field.march_ticks(city,card,p.path)
 			p.count = count
 		"team_disband":
 			pass
@@ -213,7 +235,7 @@ static func apply(city: Dictionary, o: Dictionary, p: Dictionary, battle = null)
 			city.field.teams.append(t)
 		"team_update","team_disband":
 			if battle:
-				_release(battle.d,t.id)
+				_release(battle,t.id)
 			if o.op == "team_disband":
 				city.field.teams.erase(t)
 			else:
@@ -238,9 +260,13 @@ static func apply(city: Dictionary, o: Dictionary, p: Dictionary, battle = null)
 				u.team = t.id
 
 
-static func _release(d: Dictionary, id: int) -> void:
+static func _release(battle, id: int) -> void:
+	var d: Dictionary = battle.d
 	for u in _members(d,id):
 		u.team = 0
+		if u.has("assembly"):
+			_return_to_camp_order(battle,u)
+		u.erase("assembly")
 		u.intent.erase("joining")
 	for row in d.supply.marches:
 		if row.get("team",0) == id:
@@ -262,7 +288,7 @@ static func send(battle, slot: int, card: String, count: int, id: int) -> void:
 	var marches: Array = d.supply.marches
 	if marches:
 		var last: Dictionary = marches.back()
-		if last.get("team",0) == id and last.slot == slot and last.card_id == card and last.next_tick == d.tick + battle.C.COURTYARD_TICKS:
+		if last.get("team",0) == id and last.slot == slot and last.card_id == card and last.next_tick == (d.tick if d.city.field.has("wall_x") else d.tick + battle.C.COURTYARD_TICKS):
 			last.count += count
 			return
 	battle.Supply.march(d,slot,card,camp.lane,count)
@@ -307,8 +333,82 @@ static func allocate(battle) -> void:
 				d.supply.last_team = pick
 
 
+static func _center(city: Dictionary, id: int) -> Vector2:
+	return Vector2(-46,430+city.field.teams.find(find(city,id))*136)
+
+
+# 规则 16 从离营到出击只有一个 uid。到队看实际脚点，不能把在途兵算成待发兵。
+static func enlist(battle, fresh: Array, id: int) -> void:
+	var d: Dictionary = battle.d
+	var veterans := _members(d,id).filter(func(u): return not u.has("assembly"))
+	var center := _center(d.city,id)
+	for u in fresh:
+		u.team = id
+		if veterans:
+			var lead := leader(veterans)
+			battle.Field.assign([u],"follow",battle.M.point(lead),lead.uid)
+			u.intent.joining = true
+		else:
+			u.assembly = "walking"
+			var seat: Vector2 = battle.Combat._watch_slot(d,center,false)
+			battle.Field.assign([u],"rally",seat)
+
+
+static func _street_muster(battle) -> void:
+	var d: Dictionary = battle.d
+	for t in d.city.field.teams:
+		var ready := 0
+		var active := false
+		for u in _members(d,t.id):
+			if not u.has("assembly"):
+				active = true
+			else:
+				var foot: Vector2 = battle.M.point(u)
+				# 同队前排已挡住预留站位时，直接在队列边缘站定，不穿人或换身份。
+				if u.queue>=6 and foot.distance_to(u.intent.slot)<3*battle.M.PITCH and battle.M.visible(d.city.field,foot,u.intent.slot):
+					u.intent.slot = foot
+				if foot.distance_to(u.intent.slot)<=battle.Combat.ARRIVE:
+					u.assembly = "ready"
+					ready += 1
+		if ready and (active or ready==_size(t.targets)):
+			depart(battle,t.id)
+
+
+static func _return_to_camp_order(battle, u: Dictionary) -> void:
+	var d: Dictionary = battle.d
+	var source: String = d.batches[u.batch_id].instance_id
+	for camp in d.city.barracks:
+		if camp.instance_id==source:
+			battle.Combat.stance(d,u,camp.behavior,camp.pos)
+			if u.intent.op=="attack":
+				u.intent.group = -u.team
+			break
+
+
+static func _release_street(battle, id: int) -> void:
+	var d: Dictionary = battle.d
+	var members := _members(d,id)
+	var veterans := members.filter(func(u): return not u.has("assembly"))
+	var fresh := []
+	for u in members:
+		if u.get("assembly")=="ready":
+			u.erase("assembly")
+			fresh.append(u)
+			if not veterans:
+				_return_to_camp_order(battle,u)
+	var lead := leader(veterans if veterans else fresh)
+	for u in members:
+		if u.has("assembly") or (veterans and u in fresh):
+			u.erase("assembly")
+			battle.Field.assign([u],"follow",battle.M.point(lead),lead.uid)
+			u.intent.joining = true
+
+
 static func muster(battle) -> void:
 	var d: Dictionary = battle.d
+	if d.city.field.has("wall_x"):
+		_street_muster(battle)
+		return
 	if not d.supply.get("assembly",[]):
 		return
 	for t in d.city.field.teams:
@@ -319,6 +419,9 @@ static func muster(battle) -> void:
 
 static func depart(battle, id: int) -> void:
 	var d: Dictionary = battle.d
+	if d.city.field.has("wall_x"):
+		_release_street(battle,id)
+		return
 	var veterans := _members(d,id)
 	var fresh := []
 	for row in d.supply.assembly.duplicate():
@@ -394,6 +497,8 @@ static func ledger(d: Dictionary) -> Dictionary:
 
 static func valid_battle(d: Dictionary) -> bool:
 	var s: Dictionary = d.supply
+	if d.city.field.has("wall_x") and s.get("assembly",[]):
+		return false
 	if not s.get("assembly",[]) is Array or not s.get("last_team",0) is int or not d.get("batches") is Array:
 		return false
 	if d.result and (s.get("assembly",[]) or s.marches or d.units):
@@ -424,6 +529,11 @@ static func valid_battle(d: Dictionary) -> bool:
 		living[u.batch_id] = living.get(u.batch_id,0)+1
 		if batch.card_id != u.id or batch.source == "enemy" or living[u.batch_id] > batch.count:
 			return false
+	if d.city.field.has("wall_x") and not d.result:
+		for j in d.batches.size():
+			var batch: Dictionary = d.batches[j]
+			if batch.source!="enemy" and (not batch.get("lost") is int or batch.lost<0 or living.get(j,0)+batch.lost!=batch.count):
+				return false
 	for t in d.city.field.teams:
 		if not _fits(tally(d,t.id).occupied,t.targets):
 			return false

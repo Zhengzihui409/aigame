@@ -101,7 +101,7 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 		if rules >= C.SUPPLY_RULES:
 			City.prepare_supply(d.city)
 		if rules in C.FIELD_VERSIONS:
-			Field.migrate(d.city)
+			Field.migrate(d.city,d.rules_version)
 		elif rules >= C.FLAG_RULES:
 			Battle.Flags.init(d.city)
 		var chapter_map := Chapters.generate_map(chapter_id, run_seed, d.rules_version)
@@ -109,7 +109,7 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 			"current_node":chapter_map.start_node, "visited_nodes":[chapter_map.start_node],
 			"stage_index":1, "stage_wave":1, "last_migration":{}})
 	Rogue.bind(d, Rogue.initial(d.mode == CHAPTER if enable_roguelike == null else enable_roguelike))
-	if d.rules_version == C.OPENING_RULES:
+	if d.rules_version in [C.OPENING_RULES,C.WALL_RULES]:
 		d.opening_offer = {"options":Opening.options(d), "picked":""}
 	d.wave = _wave_for(d)
 	if d.city.has("field"):
@@ -469,7 +469,7 @@ func choose_node(node_id: String) -> Dictionary:
 	d.current_node = node_id
 	d.visited_nodes.append(node_id)
 	if d.city.has("field"):
-		Field.migrate(d.city)
+		Field.migrate(d.city,d.rules_version)
 	d.stage_index += 1
 	d.stage_wave = 1
 	_advance_wave()
@@ -808,6 +808,8 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if (next.rules_version in C.FIELD_VERSIONS) != next.city.has("field") or (next.city.has("field") and not Field.valid(next.city)):
 		return false
+	if (next.rules_version==C.WALL_RULES)!=next.city.get("field",{}).has("wall_x"):
+		return false
 	if (next.rules_version in [C.FLAG_RULES,C.TACTICS_RULES]) != next.city.has("flags"):
 		return false
 	if next.city.has("flags") and not Battle.Flags.valid(next.city):
@@ -865,6 +867,10 @@ static func _matches_scout(active: Dictionary, scout: Dictionary) -> bool:
 				or not batch.get("cancelled") is bool:
 			return false
 		if scout.get("rules_version") in C.FIELD_VERSIONS and (batch.get("pos")!=scout.plan[i].pos or batch.get("post")!=scout.plan[i].post):
+			return false
+		if scout.get("rules_version")==C.WALL_RULES and (batch.get("task")!=scout.plan[i].task or batch.get("route")!=scout.plan[i].route \
+				or batch.due_tick<scout.plan[i].plan_tick or batch.due_tick>scout.plan[i].plan_tick+C.SUPPRESS_LIMIT \
+				or (batch.actual_tick!=-1 and batch.actual_tick<batch.due_tick)):
 			return false
 		for field in ["id","kind","lane","count","plan_tick"]:
 			if batch.get(field) != scout.plan[i][field]:

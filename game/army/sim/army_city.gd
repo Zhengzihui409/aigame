@@ -294,10 +294,10 @@ static func field_preview(s: Dictionary, order: Dictionary) -> Dictionary:
 	if not slot is int or slot<0 or slot>=s.barracks.size() or behavior not in Field.BEHAVIORS:
 		return _reject("请选择兵营和行动")
 	var pos = Field.CAMP if behavior=="attack" else order.get("pos",Field.WATCH)
-	if not Field.legal(pos):
+	if not Field.walkable(s.field,pos):
 		return _reject("请选空地")
 	return {"ok":true,"reason":"","ids":[],"cost":0,"ticks":0,"slot":slot,"behavior":behavior,
-		"pos":pos,"path":Field.path(Field.GATE,pos)}
+		"pos":pos,"path":Field.route(s.field,s.field.origins[slot] if s.field.has("wall_x") else Field.GATE,pos)}
 
 
 static func field_issue(s: Dictionary, order: Dictionary) -> Dictionary:

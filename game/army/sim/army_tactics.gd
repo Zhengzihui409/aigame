@@ -39,7 +39,7 @@ static func valid(d: Dictionary) -> bool:
 
 static func inside(u: Dictionary, t: Dictionary) -> bool:
 	if u.has("intent"):
-		return not u.enemy and M.point(u).distance_to(t.pos)<=M.SKILL_RADIUS
+		return not u.enemy and (not u.has("deployed") or u.x>=M.GATE.x) and M.point(u).distance_to(t.pos)<=M.SKILL_RADIUS
 	return not u.enemy and u.lane==t.lane and Vector2(u.x-t.x,u.y-C.LANE_Y[t.lane]).length()<=C.LORD_SKILLS.warden.radius
 
 
