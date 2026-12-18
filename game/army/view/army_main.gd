@@ -861,6 +861,8 @@ func _input(e: InputEvent) -> void:
 		return
 	if phase in [PREP,BATTLE] and prep.has("field") and not (confirm_reset or _film()) \
 			and (phase==BATTLE or field.aim or workshop.can_pan(self)):
+		if field.desktop.input(self,e):
+			return
 		if field.input(self,e):
 			return
 	if _gesture(e):

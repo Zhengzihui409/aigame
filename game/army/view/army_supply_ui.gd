@@ -1,4 +1,5 @@
 extends RefCounted
+const ThemeArt = preload("res://army/view/army_theme.gd")
 const City = preload("res://army/sim/army_city.gd")
 const C = preload("res://army/data/config.gd")
 const POLICIES := ["advance","stock","stop"]
@@ -178,26 +179,49 @@ func draw(u) -> void:
 
 # Free-field inspector uses the stock ledger with locked units removed.
 func field_camps(u) -> void:
+	# A late run can devote all three plots to barracks.
+	var compact: bool = u.view.city.barracks.size()>4
+	var width := 103 if compact else 129
+	var split := 54 if compact else 72
+	var size := 50 if compact else 66
 	for i in u.view.city.barracks.size():
 		var b: Dictionary = u.view.city.barracks[i]
-		var box: Rect2 = u.stage.city_slot_screen_rect(b.instance_id)
-		if not box.has_area() or box.get_center().x<0 or box.get_center().x>u.width:
-			continue
-		var p := Vector2(clampf(box.get_center().x,67,u.width-67),clampf(box.end.y,130,526))
-		var r := Rect2(p-Vector2(61,2),Vector2(122,53))
-		var ui = u.hud.field_ui
-		u.hud._plate(u,r,u.INK,u.EDGE)
+		var x: int = 18+(width+8)*i
+		var card := Rect2(x,618,width,86)
+		var members: Array = u.field.from_camp.get(b.instance_id,[])
+		var active: bool = u.city.id==b.instance_id or (members and members.all(func(uid): return uid in u.field.ids))
+		ThemeArt.thin_plate(u,card,ThemeArt.SLATE_GLASS,u.ICE if active else ThemeArt.HAIRLINE)
 		if b.card:
-			# Citadel already draws the card portrait and progress arc.
-			ui.icon(u,b.behavior,p+Vector2(-36,23),u.ICE,30)
-			if b.status:
-				u.label(str(b.total),p.x+15,p.y+11,18,u.CREAM)
-				u.label(b.status,p.x+15,p.y+35,18,u.RED)
-			else:
-				u.label(str(b.total),p.x+18,p.y+21,20,u.CREAM)
+			u.portrait(b.card,Rect2(x+2,624,size,68))
 		else:
-			ui.icon(u,"plus",p+Vector2(0,28),u.MUTED)
-		u.regions["field/camp/%d"%i] = r
+			ThemeArt.action_icon(u,"plus",Rect2(x+20,645,32,32),u.MUTED)
+		u.draw_line(Vector2(x+split,627),Vector2(x+split,695),u.EDGE)
+		ThemeArt.action_icon(u,b.policy,Rect2(x+split+9,626,32,32),u.RED if b.policy=="stop" else u.ICE)
+		ThemeArt.action_icon(u,b.behavior,Rect2(x+split+9,663,32,32),u.CREAM)
+		u.draw_rect(Rect2(x+7,697,(split-15)*b.progress,3),u.ICE)
+		u.draw_circle(Vector2(x+split-19,681),16,u.INK)
+		u.label(str(members.size()),x+split-19,681,18,u.ICE if members else u.MUTED)
+		if b.status and b.status not in ["就绪","停产","空营"]:
+			u.label("!",x+width-9,638,18,u.RED)
+		if u.field.aim:
+			u.regions["field/block_camp/%d"%i] = card
+		else:
+			u.regions["field/select_camp/%d"%i] = Rect2(x,618,split,86)
+			u.regions["field/manage/%d"%i] = Rect2(x+split,618,width-split,86)
+
+
+func quick_draw(u,i: int) -> Rect2:
+	var b: Dictionary = u.view.city.barracks[i]
+	var x: int = 18+(111 if u.view.city.barracks.size()>4 else 137)*i
+	var box := Rect2(x,488,360,121)
+	u.panel(box,Color("0c1420f5"))
+	u.label("%d 号营新兵"%(i+1),x+79,512,19,u.CREAM)
+	u.label(b.status if b.status else "储 %d"%b.total,x+199,512,18,u.RED if b.status else u.ICE)
+	for j in 3:
+		var stance: String = ["attack","defend","rally"][j]
+		u.hud.field_ui.action(u,"field/supply/stance/"+stance,stance,Rect2(x+12+j*64,534,58,60),b.behavior==stance)
+	u.button("city/details",Rect2(x+213,534,132,60),"生产","ice")
+	return box
 
 
 func field_act(u,key: String) -> void:
@@ -259,8 +283,8 @@ func field_draw(u,i: int,screen_x: float) -> Rect2:
 		height += 74
 		if next_card:
 			height += 62
-	var x: float = 18 if screen_x>u.width/2 else u.width-664
-	var y := 353.0-height*.5
+	var x: float = 18 if screen_x<u.width/2 else u.width-664
+	var y := 608.0-height
 	var box := Rect2(x,y,646,height)
 	u.panel(box,Color("0c1420f5"))
 	ui.action(u,"city/close","close",Rect2(x+579,y+12,54,54))

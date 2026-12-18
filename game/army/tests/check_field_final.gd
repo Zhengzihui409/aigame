@@ -75,7 +75,7 @@ func opening() -> void:
 	await button("field/team/1")
 	await shot("04-marching")
 	for key in u.regions:
-		if key.begins_with("field/camp/"):
+		if key.begins_with("field/select_camp/") or key.begins_with("field/manage/"):
 			for other in u.regions:
 				if other.begins_with("field/roster/") or other.begins_with("field/team_") or other=="field/clear":
 					check(not u.regions[key].intersects(u.regions[other]),"city controls separated "+key+" "+other)
@@ -92,6 +92,11 @@ func opening() -> void:
 		await rest(.3)
 	print("waiting ",u.view.field.teams)
 	await shot("06-gate")
+	check(not u.field.from_camp.has("barrack_0") and not u.field.ids,"assembly is not deployed")
+	if scenario=="manual":
+		check(u.field.from_camp.has("barrack_1"),"other camp still deploys independently")
+	await button("field/select_camp/0")
+	check(not u.field.ids and u.field.group==1,"empty card keeps waiting squad")
 	var count := 2 if scenario=="manual" else 3
 	check(u.view.field.teams[0].assembly==count,"real gate assembly")
 	if scenario!="full":
@@ -104,6 +109,7 @@ func opening() -> void:
 				break
 			await rest(.3)
 		check(u.view.field.teams[0].ids.size()==7,"full launch")
+	check(u.field.from_camp.has("barrack_0"),"deployed members keep their camp")
 	await shot("07-launch")
 	print("launched ",u.view.field.teams)
 	await rest(.8)

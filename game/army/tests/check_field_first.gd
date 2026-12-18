@@ -67,8 +67,7 @@ func rest(sec: float) -> void:
 
 
 func press(p: Vector2,down: bool) -> void:
-	var e := InputEventMouseButton.new()
-	e.button_index = MOUSE_BUTTON_LEFT
+	var e := InputEventScreenTouch.new()
 	e.pressed = down
 	e.position = p
 	root.push_input(e,true)
@@ -100,9 +99,8 @@ func sweep(a: Vector2,b: Vector2,hold := false) -> void:
 	if hold:
 		await rest(.48)
 	for j in 8:
-		var e := InputEventMouseMotion.new()
+		var e := InputEventScreenDrag.new()
 		e.position = a.lerp(b,(j+1)/8.0)
-		e.button_mask = MOUSE_BUTTON_MASK_LEFT
 		root.push_input(e,true)
 		await process_frame
 	press(b,false)
@@ -200,20 +198,23 @@ func opening() -> void:
 	check(u.view.skill.used,"skill activated")
 	await rest(1.25)
 	await button("city_view")
-	await button("field/camp/0")
+	await button("field/manage/0")
+	await button("city/details")
 	await shot("08-full")
 	check(u.view.city.barracks[0].status=="满营","full spider reserve")
 	await button("city/upgrade")
 	check(u.view.city.barracks[0].capacity==3 and u.view.city.gold==6,"spider upgrade")
 	await button("field/supply/priority/2")
 	await button("field/supply/teleport")
+	await button("front")
 	await point_at(world(Vector2(216,647)))
 	check(u.message_time<=0 and u.field.quote.get("ok",false),"no stale hint")
 	await shot("09-teleport")
 	await button("field/cast")
 	check(u.view.supply.ticket==1,"real teleport")
 	await button("city_view")
-	await button("field/camp/0")
+	await button("field/manage/0")
+	await button("city/details")
 	await button("field/supply/policy/advance")
 	await button("city/close")
 	await button("front")
@@ -346,8 +347,10 @@ func post() -> void:
 	check(u.view.field.posts[0].active,"captured by real troops")
 	await shot("32-held")
 	await button("city_view")
-	await button("field/camp/1")
+	await button("field/manage/1")
+	await button("city/details")
 	await button("field/supply/teleport")
+	await button("front")
 	await look(altar)
 	await point_at(world(altar+Vector2(83,0)))
 	await shot("33-gateway")

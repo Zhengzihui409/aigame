@@ -12,6 +12,7 @@ var choice := ""
 var offset := 0
 var bounds := Rect2()
 var selected_x := 0.0
+var quick := false
 
 
 func open() -> bool:
@@ -19,6 +20,7 @@ func open() -> bool:
 
 
 func close() -> void:
+	quick = false
 	id = ""
 	plot = -1
 	choice = ""
@@ -49,6 +51,7 @@ func act(u, key: String) -> bool:
 	var p := {}
 	match action:
 		"close": close()
+		"details": quick = false
 		"build":
 			p = u.battle.confirm_build(plot,arg)
 			if p.ok:
@@ -88,7 +91,7 @@ func draw(u) -> void:
 	var v: Dictionary = u.view
 	var slot := _slot(v.city)
 	if slot>=0 and v.has("field"):
-		bounds = u.hud.supply.field_draw(u,slot,selected_x)
+		bounds = u.hud.supply.quick_draw(u,slot) if quick else u.hud.supply.field_draw(u,slot,selected_x)
 		return
 	var b: Dictionary = v.city.buildings.get(id,{})
 	var upgrade: Dictionary = u.battle.preview_upgrade(id) if b and b.kind != "workshop" else {}
