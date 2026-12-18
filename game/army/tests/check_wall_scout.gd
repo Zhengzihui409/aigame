@@ -23,6 +23,9 @@ func run() -> void:
 
 
 func travel_box(key: String) -> Rect2:
+	if not u.regions.has(key):
+		check(false,"missing travel control "+key)
+		return Rect2()
 	var r: Rect2 = u.regions[key]
 	check(r.end.y<=68 and r.size.x>=60 and r.size.y>=62,"full size travel in header "+key)
 	for other in u.regions:
@@ -67,6 +70,7 @@ func scout_side(seed_value: int) -> void:
 	check(not u.minimap.approaches,"prep arrows retire at battle start")
 	await advance(8)
 	check(active(0).size()>=2 and active(1).size()>=1,"normal departures")
+	await _resume_after_focus_loss("field/select_camp/0")
 	await click("field/select_camp/0",true)
 	await browse(mark)
 	await shot(tag+"-5-defense")
