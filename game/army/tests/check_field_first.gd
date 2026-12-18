@@ -392,6 +392,7 @@ func gate() -> void:
 		await rest(.23)
 	await shot("36-warning")
 	print("gate ",u.view.field.danger," ",u.view.tick," ",u.view.units.map(func(row):return [row.kind,row.x,row.y]))
+	var danger: Vector2 = u.field.points["field/locate/gate"]
 	await button("field/locate/gate")
-	check(not u.is_in_city() and Rect2(0,64,screen,550).has_point(world(u.view.field.gate)),"warning locates gate")
+	check(not u.is_in_city() and Rect2(0,64,screen,550).has_point(world(danger)),"warning locates actual danger")
 	await shot("37-return")

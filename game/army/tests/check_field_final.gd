@@ -86,8 +86,11 @@ func opening() -> void:
 		await shot("05-reserve")
 		await button("field/roster/send")
 		check(u.view.supply.ticket==1,"one transfer")
+	# Members walk from different barracks. The first arrival is only
+	# one soldier, so wait for the requested party before clicking.
+	var count := 2 if scenario=="manual" else 3
 	for i in 45:
-		if u.view.field.teams[0].assembly>0:
+		if u.view.field.teams[0].assembly>=count:
 			break
 		await rest(.3)
 	print("waiting ",u.view.field.teams)
@@ -97,8 +100,7 @@ func opening() -> void:
 		check(u.field.from_camp.has("barrack_1"),"other camp still deploys independently")
 	await button("field/select_camp/0")
 	check(not u.field.ids and u.field.group==1,"empty card keeps waiting squad")
-	var count := 2 if scenario=="manual" else 3
-	check(u.view.field.teams[0].assembly==count,"real gate assembly")
+	check(u.view.field.teams[0].assembly==count,"actual assembly")
 	if scenario!="full":
 		await button("field/team_depart")
 		check(u.view.field.teams[0].ids.size()==count and u.view.field.teams[0].total==7,"early launch")
