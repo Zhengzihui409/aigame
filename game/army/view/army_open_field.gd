@@ -28,6 +28,7 @@ var xf: Transform2D
 var land: Rect2
 var solids: Array = []
 var _key := []
+var overview := {}
 var _brush := Node2D.new()
 var _detail := Node2D.new()
 var _scatter := Scatter.new()
@@ -58,6 +59,14 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 	_layout = layout
 	xf = Transform2D(Vector2.RIGHT*SCALE.x,Vector2.DOWN*SCALE.y,city*Citadel.ARCH-layout.gate*SCALE)
 	land = xf*layout.bounds
+	# The city still uses painted street coordinates. Express both plates
+	# in field space so the same inverse works on either side of the arch.
+	var to_world := xf.affine_inverse()
+	overview = {"bounds":layout.bounds,"gate":layout.gate,"camp":layout.camp,
+		"yard":to_world*Rect2(-width,0,width,720),"roads":[],
+		"obstacles":layout.obstacles.duplicate(),"water":[]}
+	for road in Citadel.road_segments():
+		overview.roads.append(PackedVector2Array([to_world*(city*road[0]),to_world*(city*road[1])]))
 	var paint := _brush.material as ShaderMaterial
 	_margin = Vector2(width/SCALE.x+8,300)
 	paint.set_shader_parameter("pad",_margin)
@@ -71,6 +80,7 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 		var area: Rect2 = xf*layout.obstacles[i]
 		if i in [2,3]:
 			_streams.append(area)
+			overview.water.append(layout.obstacles[i])
 		else:
 			solids.append({"box":area,"depth":area.end.y,"stone":i!=0})
 	_brush.queue_redraw()
