@@ -131,7 +131,10 @@ func draw(u) -> void:
 			u.button("upgrade/"+selected,rect,"升级 %s   %s"%[u.RogueUI.price(quote,"金"),balance],"" if quote.ok else "off",19)
 		if b.kind=="hall":
 			var repair := City.preview_repair(s)
-			var label := "修门 +%d    %d金"%[repair.repair,repair.cost] if repair.has("repair") else "城门完好"
+			var wall: bool = s.get("field",{}).has("wall_x")
+			var label := "城墙完好" if wall else "城门完好"
+			if repair.has("repair"):
+				label = ("修墙" if wall else "修门")+" +%d    %d金"%[repair.repair,repair.cost]
 			u.button("repair",Rect2(x-94,row,322,52),label,"ice" if repair.ok else "off",20)
 		elif b.kind=="workshop":
 			ArmyTheme.action(u,"workshop",Rect2(x-32,row,64,52),"forge","ice")

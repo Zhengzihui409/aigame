@@ -149,6 +149,11 @@ func _ready() -> void:
 		sound.muted = saved.snapshot.get("muted", sound.muted)
 		# Campaign.restore retains unknown top-level fields. Keep appearance out of its snapshots.
 		run.d.erase("visual_variants")
+		run.d.erase("wall_selection_v1")
+		if battle and prep.get("field",{}).has("wall_x"):
+			# Save only membership, never a half gesture or unconfirmed order.
+			# The first live sync also drops any team that no longer exists.
+			field.restore_selection(saved.snapshot.get("wall_selection_v1"),battle.d.units)
 		var choices = saved.snapshot.get("visual_variants",{})
 		if choices is Dictionary:
 			visual_variants = choices.duplicate(true)
@@ -206,6 +211,8 @@ func save_run() -> bool:
 	data.muted = sound.muted
 	if (prep.has("flags") or prep.has("field")):
 		data.play_speed = speed
+		if run.d.phase==BATTLE and prep.get("field",{}).has("wall_x") and (field.ids or field.group):
+			data.wall_selection_v1 = {"ids":field.ids.duplicate(),"team":field.group}
 	data.prep_page = workshop.page
 	data.visual_variants = visual_variants.duplicate(true)
 	if Store.save(data, slot):
@@ -353,7 +360,9 @@ func refresh(sync_stage := true) -> void:
 		if battle != bound_battle:
 			bound_battle = battle
 			stage.bind(battle)
-			if view.has("field") and stage.has_method("focus_gate"):
+			if continuous_field() and field.ids:
+				stage.focus_world(field.center(field.ids,view.field.gate))
+			elif view.has("field") and stage.has_method("focus_gate"):
 				stage.focus_gate()
 		if sync_stage:
 			stage.tick_visual(0.0, battle.paused)
@@ -409,8 +418,17 @@ func end_precision() -> void:
 			stage.set_overlay(hud.overlay(self))
 
 
+func continuous_field() -> bool:
+	var state := view if phase==BATTLE else prep
+	return state.has("field") and state.field.has("wall_x")
+
+
+func city_slow() -> bool:
+	return city.open() if continuous_field() else is_in_city()
+
+
 func playback_speed() -> float:
-	return Battle.effective_speed(speed,is_in_city(),battle.paused or hud.legend,
+	return Battle.effective_speed(speed,city_slow(),battle.paused or hud.legend,
 			precision!="" and prep.get("precise",prep.has("field")))
 
 
@@ -667,7 +685,12 @@ func travel(left: bool) -> void:
 	inspect({})
 	pan_from = _camera()
 	pan_to = _limit(left)
-	if not left and prep.has("field") and stage.has_method("focus_gate"):
+	if left and continuous_field():
+		# Only the explicit city shortcut recenters on the buildings.
+		stage.focus_world(prep.field.yard.get_center())
+		pan_to = _camera()
+		stage.set_camera_x(pan_from)
+	elif not left and prep.has("field") and not continuous_field() and stage.has_method("focus_gate"):
 		stage.focus_gate()
 		stage.set_camera_x(pan_from)
 	pan_elapsed = 0
@@ -1170,8 +1193,13 @@ func _draw() -> void:
 		var y := 546 if phase == BATTLE and not hud.menu else 95
 		if phase == BATTLE and hud.lane>=0:
 			y = 155
-		panel(Rect2(width / 2 - 218, y, 436, 44), INK, GOLD)
-		label(message, width / 2, y + 22, 18, GOLD)
+		var span := 436.0
+		if phase==BATTLE and continuous_field() and not hud.menu:
+			# Keep the squad controls and the cost of a change in production visible.
+			y = 132 if hud.enrage_left>0 else 74
+			span = minf(span,SANS.get_string_size(message,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x+46)
+		panel(Rect2((width-span)/2,y,span,44),INK,GOLD)
+		label(message,width/2,y+22,18,GOLD)
 	minimap.sync(self)
 
 

@@ -16,7 +16,7 @@ func reset() -> void:
 
 
 func _blocked(u) -> bool:
-	return u.field.roster.active or u.city.open() or u.battle.paused or u.hud.legend or u.hud.menu
+	return u.minimap.captured() or u.field.roster.active or u.city.open() or u.battle.paused or u.hud.legend or u.hud.menu
 
 
 func tick(u,delta: float) -> void:
@@ -89,8 +89,9 @@ func _start(u,e: InputEventMouseButton) -> void:
 		f.mode = "pan"
 		return
 	f.target = u.unit_at(e.position)
+	f.site = f.pick_site(u,e.position)
 	f.receipt = {}
-	if button==MOUSE_BUTTON_RIGHT:
+	if button==MOUSE_BUTTON_RIGHT and not f.site:
 		_right(u,e.ctrl_pressed)
 
 
@@ -115,7 +116,12 @@ func _finish(u,e: InputEventMouseButton) -> void:
 	u.pressed = ""
 	f.mode = ""
 	if not e.canceled and not _blocked(u):
-		if button==MOUSE_BUTTON_LEFT:
+		if button==MOUSE_BUTTON_LEFT and not box and f.target.has("assembly"):
+			u.tell("编队集结中")
+		elif button==MOUSE_BUTTON_LEFT and f.site and not box:
+			if u.hit(e.position)=="ground":
+				f.open_site(u,e.position)
+		elif button==MOUSE_BUTTON_LEFT:
 			var selected := []
 			if box:
 				selected = f.in_box(u)
@@ -172,7 +178,7 @@ func input(u,e: InputEvent) -> bool:
 	if e.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
 		return false
 	if e.pressed and u.finger==-1 and not u.pinching and not _blocked(u) and u.hit(e.position)=="ground":
-		if e.button_index==MOUSE_BUTTON_MIDDLE or (not u.is_in_city() and not u.field.aim):
+		if e.button_index==MOUSE_BUTTON_MIDDLE or (u.field.ground_allowed(u) and not u.field.aim):
 			_start(u,e)
 			return true
 	return e.button_index!=MOUSE_BUTTON_LEFT

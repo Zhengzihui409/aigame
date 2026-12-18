@@ -189,6 +189,8 @@ func field_camps(u) -> void:
 		var x: int = 18+(width+8)*i
 		var card := Rect2(x,618,width,86)
 		var members: Array = u.field.from_camp.get(b.instance_id,[])
+		if u.city.id==b.instance_id or (members and members.all(func(uid): return uid in u.field.ids)):
+			ThemeArt.thin_plate(u,card,Color.TRANSPARENT,u.ICE)
 		u.draw_rect(Rect2(x+7,697,(split-15)*b.progress,3),u.ICE)
 		u.label(str(members.size()),x+split-19,681,18,u.ICE if members else u.MUTED)
 		if b.status and b.status not in ["就绪","停产","空营"]:
