@@ -2,6 +2,8 @@
 
 四个 Java 源文件是本项目的原创 Java2D 绘制程序。JDK 17 仅用于重制纹理。游戏直接读取已入库 PNG 和 Godot 导入设置。
 
+V0.15.2 共用 `Foreshore.PIER_Y=808` 控制南端直墙、石墩、阴影及水纹。模型按 `y - 0.22x - 0.86h` 投影，必须给城垛高度和基座留出空间。最南脚点投影为 `(1236-625)×1.04=635.44`，立面下边界为 910。调整后用 [check_pier.gd](../../game/army/tests/check_pier.gd) 和 [check_west_wall.gd](../../game/army/tests/check_west_wall.gd) 的 `-- strict-pier` 复验。
+
 在仓库根目录用 PowerShell 运行以下命令。每次创建独立空目录，避免改写原图。
 
 ```powershell

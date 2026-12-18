@@ -6,7 +6,7 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
-| `game/army/art/rampart/{western_curtain,wall_apron,quay_stream}.png` | 2026-12-18 为本项目编写的原创正交投影绘制程序，JDK 17 Java2D 生成 | 本项目原创图形，未引入外部贴图 | 保留[绘制源码与生成说明](../tools/westwall/README.md)及导入元数据。基线已有建筑和兵种仍按原表登记 | V0.15.1 独立复查版西墙、接地阴影与河岸 |
+| `game/army/art/rampart/{western_curtain,wall_apron,quay_stream}.png` | 2026-12-18 为本项目编写的原创正交投影绘制程序，JDK 17 Java2D 生成 | 本项目原创图形，未引入外部贴图 | 保留[绘制源码与生成说明](../tools/westwall/README.md)及导入元数据。基线已有建筑和兵种仍按原表登记 | V0.15.1 原版 `e839b2b`。V0.15.2 由 `76d6940` 重制，`69ad3b0` 更新直墙、入水石墩、泡沫、接地阴影与草石 |
 | 本机 `build/nightwatch-contact/`、`build/Nightwatch-Contact-Play.zip`、`build/Nightwatch-Contact-Source.zip` | Orca 内置浏览器的 ChatGPT 图片功能生成空场 `valley.png`，沿用原军团 B、C 与蝠翼画稿，参考原敌军与器官图集。脚步、战斗与环境音由 `score.gd` 合成 | 内部评审，正式采用前复核生成服务与参考图权限。中文字体子集附 [OFL](../game/art/type/OFL.txt) | 见包内 `release/sources.csv` 和源码包内 `empty-stage-prompt.txt`。Godot 绘制，FFmpeg 编码 | [石桥相遇](stone-bridge.md)独立试验，未进入 V0.10 |
 | 本机 `build/nightwatch-jog/`、`build/Nightwatch-Jog-Play.zip`、`build/Nightwatch-Jog-Source.zip` | 沿用石桥相遇试镜 02 的原画、场景和程序音源。Godot 分件小跑，按新落脚时间合成脚步，FFmpeg 编码 | 与试镜 02 相同，限内部评审。字体子集附 [OFL](../game/art/type/OFL.txt) | 来源见包内 `release/sources.csv`，空场提示词和动作脚本随源码包保留 | [石桥相遇](stone-bridge.md)试镜 03，未进入 V0.10 |
 | 本机 `build/nightwatch-bridge/`、`build/Nightwatch-Bridge-Play.zip`、`build/Nightwatch-Bridge-Source.zip` | 沿用石桥空场和角色画稿。黑铁巨像取自军团美术评审原有的 Flow Nano Banana 3 `bossgrid.jpg`，按部位驱动。程序合成脚步、蓄力和交战声 | 内部评审，正式采用前复核生成服务与参考图权限。字体子集附 [OFL](../game/art/type/OFL.txt) | 来源见 `release/sources.csv`，工程含原始画稿、Godot 分件图集和录制说明 | [石桥驰援](stone-bridge.md)试镜 04，未进入 V0.10 |

@@ -1,10 +1,16 @@
 # 长夜孤城（军团版）
 
+## V0.15.2 西墙南墩修正版
+
+双击原工作区的 `build/rampart-20261218/pier-fix/package/Nightwatch-Field-0.15.2.exe`。在雾谷向南移镜，滚轮缩到最远，可同屏看到门楼、攻城兵和整座石墩。模拟器实战原图为 `build/rampart-20261218/pier-fix/Nightwatch-0.15.2-Wall-1920x1080.png`，同目录有 `REPORT.md` 和 `SHA256SUMS.txt`。
+
+本树用 Godot 4.8 stable 打开 [game/project.godot](game/project.godot) 按 F5。游戏提交 `f38dba1`，规则 16，存档独立。旧局请用对应版本继续。
+
 ## V0.15.1 西墙复查版
 
 本机双击原工作区的 `build/rampart-20261218/package/Nightwatch-Field-0.15.1.exe`。原图 `build/rampart-20261218/Nightwatch-0.15.1-Wall-1920x1080.png`，同目录有 `REPORT.md`。进入战场后向南移镜，滚轮缩小，可同屏检查门楼、中段和临水基座。复查版使用独立存档。全线攻防旧墙对照包在 `build/nightwatch-v015-20261218/join/Nightwatch-Field-0.15.0.exe`，旧局仍用原包。
 
-本树对应原图的源码提交为 `e839b2b`。用 Godot 4.8 stable 打开 [game/project.godot](game/project.godot) 按 F5。新局沿用规则 16。南岸最下端有一处脚点与石墩外缘重叠，见[复验记录](docs/progress.md)。
+旧图源码提交为 `e839b2b`。该版南岸最下端有一处脚点与石墩外缘重叠，见[复验记录](docs/progress.md)。
 
 ## V0.15.0 全线攻防 · 纵墙重做前基线
 
