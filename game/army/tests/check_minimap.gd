@@ -215,6 +215,35 @@ func tour() -> void:
 	await tap(map_point(f.camp),true)
 	check(keep==proof() and not u.battle.paused,"resume")
 	print("AFTER NAVIGATION ",screen," ",proof())
+	if not renders:
+		await boundaries(f)
+
+
+func boundaries(f: Dictionary) -> void:
+	var keep := proof()
+	var at := map_point(f.camp)
+	for button in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+		for down in [true,false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = button
+			e.position = at if down else Vector2(555,315)
+			e.pressed = down
+			check(u.minimap.capture(u,e),"consume extra mouse button across boundary")
+	for zoom in [.72,1.85]:
+		u.zoom_to(zoom,Vector2(screen*.5,360))
+		for p in [f.bounds.position,f.bounds.end,f.gate,f.camp]:
+			touch(map_point(p),true)
+			touch(map_point(p),false,0,true)
+			await frame()
+			visible_map("zoom edge")
+			check(u.minimap._held.is_empty() and keep==proof(),"cancel preserves simulation")
+	var cast := map_point(f.gate)
+	await click("field/skill",true)
+	touch(Vector2(420,300),true)
+	touch(cast,true,1)
+	touch(cast,false,1)
+	touch(Vector2(420,300),false)
+	check(not u.field.aim and not u.field.order and keep==proof(),"cancel field aim with second touch on map")
 
 
 func alarm() -> void:
