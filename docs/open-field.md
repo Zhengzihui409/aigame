@@ -1,6 +1,6 @@
 # 雾谷自由战场 · 本轮开发与验收
 
-**2026-12-18 · 推荐 V0.13.1 自由战场。** 独立分支 `Zhengzihui409/field-final`，游戏 `3130948`，交付记录 `f777c4c`。从 [README](../README.md) 顶部启动。V0.13.0、旧双路版本与各自存档保留。新局使用规则 14，按[操作与规则](interaction-review.md)验收。
+**V0.13.1 自由战场基线。** 独立分支 `Zhengzihui409/field-final`，游戏 `3130948`，交付记录 `f777c4c`。该版新局使用规则 14。当前推荐试玩入口见 [README](../README.md) 顶部。
 
 **本轮复验。** 证据在 `build/free-field-20261218/perf/`。最终 APK 在电脑模拟器从普通新档走完十波，详见 `journey/chapter.md`。本次全程未保存编队。两种画幅的缩放后连续发令、提前派出 3/7 与自动出门 7/7 另用副本验证，见 `controls.md`。同档无录屏拖动数据见 `performance.md`。V0.13.0 的 `final/` 仍供回退。详见[进度](progress.md)。
 
