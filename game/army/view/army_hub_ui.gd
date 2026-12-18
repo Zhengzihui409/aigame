@@ -39,7 +39,11 @@ func back() -> bool:
 func act(u, action: String) -> void:
 	var id := action.get_slice("/",1)
 	match action.get_slice("/",0):
-		"close": back()
+		"close","dismiss": back()
+		"stats": u.workshop.stats_tab = int(id)
+		"trait":
+			u.workshop.part_focus = id
+			u.workshop.stats_tab = 0
 		"creations","atlas","monument","hall":
 			page = action
 			sheet = 0
@@ -50,15 +54,19 @@ func act(u, action: String) -> void:
 		"organs": u.workshop.organ_page = int(id)
 		"sheet": sheet = int(id)
 		"entry":
-			u.workshop.organ_page = 0
+			u.workshop.stats_tab = 0
+			u.workshop.part_focus = ""
 			detail = _catalog(u)[category][int(id)]
+			if category=="units":
+				detail = _guide_card(u,Units.card("",detail.kind))
 		"creation":
-			u.workshop.organ_page = 0
+			u.workshop.stats_tab = 0
+			u.workshop.part_focus = ""
 			var found: Dictionary = u.profile.d.creations[id]
 			var card := Units.card("",found.kind)
 			for part in found.grafts_list:
 				card.grafts[part] = ""
-			detail = City.resolve_card(City.initial_state("default",u.profile.d.selected_lord,true),card)
+			detail = _guide_card(u,card)
 			detail.first_seed = found.first_seed
 			recipe = match_recipe(u,found)
 		"remake":
@@ -92,6 +100,12 @@ func act(u, action: String) -> void:
 					u.sound.play("forge")
 
 
+func _guide_card(u,card: Dictionary) -> Dictionary:
+	var state := City.initial_state("default",u.profile.d.selected_lord,true)
+	City.prepare_supply(state)
+	return City.resolve_card(state,card)
+
+
 # A recipe only opens the live preview. Never mint a card from the profile.
 func match_recipe(u,found: Dictionary) -> Dictionary:
 	if not u.unfinished or u.run.d.phase!=u.PREP or u.archive_error or u.sync_pending:
@@ -114,7 +128,7 @@ func draw(u) -> void:
 		return
 	var x: float = u.width/2
 	u.draw_rect(Rect2(0,0,u.width,720),Color("030810bd"))
-	u.button("close",Rect2(x+481,49,106,49),"返回")
+	ArmyTheme.action(u,"close",Rect2(x+533,47,54,54),"close")
 	match page:
 		"monument": _monument(u,x)
 		"hall": _hall(u,x)
@@ -122,10 +136,7 @@ func draw(u) -> void:
 	if detail:
 		if page == "creations" or category == "units":
 			u.workshop._details(u,x,detail)
-			if page == "creations":
-				u.label("初见种子  %d"%detail.first_seed,x-362,308,18,u.MUTED)
-				if recipe:
-					u.button("remake",Rect2(x-432,593,213,55),"复刻试装","ice",21)
+
 		else:
 			_info(u,x,detail)
 
@@ -173,7 +184,7 @@ func _district(u) -> void:
 		var d: Dictionary = u.run.d
 		var stop: String = "选路" if d.phase==u.Campaign.MAP else "第 %d 波"%d.wave_index
 		u.panel(Rect2(x-116,422,232,42))
-		u.label(d.wave.get("node_name","雾谷")+" · "+stop,x,443,19)
+		u.label(d.wave.get("node_name","雾谷")+"   "+stop,x,443,19)
 		u.button("restart",Rect2(w-149,640,124,52),"另开新局")
 	u.button(gate,Rect2(x-94,475,188,59),"继续远征" if active else "出 征","primary",25)
 	u.regions["landmark/"+gate] = Rect2(x-86,213,172,258)
@@ -290,40 +301,48 @@ func _specimen(u,r: Rect2,c: Dictionary,index: int) -> void:
 
 
 func _info(u,x: float,c: Dictionary) -> void:
+	if category in ["organs","relics"]:
+		var lines: Array = u.workshop.effect_lines(c.id) if category=="organs" else [u.RogueUI.guide_rule(c.id)]
+		var size := Vector2(624,136+33*lines.size() if category=="organs" else 146)
+		var at: Vector2 = u.workshop._popup(u,size,Vector2(x,360))
+		var rect := Rect2(at+Vector2(18,21),Vector2(104,104))
+		u.label(c.name,at.x+140,at.y+39,25,u.GOLD,true,true)
+		if category=="organs":
+			u._draw_organ_badge(u,c.id,rect)
+			u.label("负荷 %d"%c.load,at.x+471,at.y+39,19,u.MUTED)
+			var names := []
+			for kind in c.sources:
+				names.append(Units.DEFS[kind].name)
+			if names:
+				u.label("可从以下遗骸提取    "+"、".join(names),x,at.y+size.y-32,19,u.ICE)
+		else:
+			ArmyTheme.draw_relic_wc(u,c.id,rect)
+		for i in lines.size():
+			u.label(lines[i],at.x+140,at.y+88+i*33,19,u.CREAM,false,true)
+		return
 	u.dialog(824,476)
 	u.label(c.name,x,183,32,u.GOLD,true)
 	var box := Rect2(x-340,234,218,206)
 	u.glow(box.get_center(),359,Color(FROST,0.22))
-	if category=="relics":
-		ArmyTheme.draw_relic_wc(u,c.id,box)
-		u.label(Relics.DEFS[c.id].effect,x+117,330,20,u.ICE)
-	elif category == "organs":
-		u._draw_organ_badge(u,c.id,box.grow(-22))
-		u.label("负荷  %d"%c.load,x+124,259,21,u.GOLD)
-		u.label(u.workshop.EFFECT.get(c.id,c.effect),x+124,318,22)
-		var names := []
-		for kind in c.sources:
-			names.append(Units.DEFS[kind].name)
-		u.label("提取  ·  "+" / ".join(names),x+124,393,20,u.ICE)
+	if c.is_boss:
+		ArmyTheme.draw_boss_splash(u,c.kind,Rect2(x-397,242,319,180))
 	else:
-		if c.is_boss:
-			ArmyTheme.draw_boss_splash(u,c.kind,Rect2(x-397,242,319,180))
-		else:
-			ArmyTheme.draw_unit_wc(u,c.kind,box,true)
-		u.label("遭遇 %d    击杀 %d"%[c.seen,c.kills],x+124,246,22,u.RED)
-		u.label("生命 %s    攻击 %s    射程 %s"%[c.hp,c.damage,c.reach],x+124,296,20)
-		u.label("攻间 %ss    移速 %s"%[c.cooldown*C.STEP,c.speed],x+124,337,20)
-		if c.is_boss:
-			u.label(u.workshop.boss_trait(c.kind),x+124,379,19,u.RED)
-		if c.pool:
-			u.label("复活  ·  "+Units.DEFS[c.revive_kind].name,x+124,416 if c.is_boss else 387,20,u.GOLD)
-			u.label("提取",x-81,459,19,u.MUTED)
-			for i in c.pool.size():
-				u._draw_organ_badge(u,c.pool[i],Rect2(x-46+143*i,437,44,44))
-				u.label(Organs.DEFS[c.pool[i]].name,x+42+143*i,459,19,u.ICE)
-		else:
-			u.label("首领  ·  无遗骸",x+124,434,20,u.GOLD)
-	u.button("close",Rect2(x-107,501,214,55),"返回","ice",21)
+		ArmyTheme.draw_unit_wc(u,c.kind,box,true)
+	u.label("遭遇 %d    击杀 %d"%[c.seen,c.kills],x+124,246,22,u.RED)
+	u.label("生命 %s    攻击 %s    射程 %s"%[c.hp,c.damage,c.reach],x+124,296,20)
+	u.label("每%s秒攻击一次    移速 %s"%[c.cooldown*C.STEP,c.speed],x+124,337,20)
+	if c.is_boss:
+		u.label(u.workshop.boss_trait(c.kind,14),x+124,379,19,u.RED)
+	if c.pool:
+		u.label("复活    "+Units.DEFS[c.revive_kind].name,x+124,416 if c.is_boss else 387,20,u.GOLD)
+		u.label("提取",x-81,459,19,u.MUTED)
+		for i in c.pool.size():
+			u._draw_organ_badge(u,c.pool[i],Rect2(x-46+143*i,437,44,44))
+			u.label(Organs.DEFS[c.pool[i]].name,x+42+143*i,459,19,u.ICE)
+	else:
+		u.label("首领    无遗骸",x+124,434,20,u.GOLD)
+	ArmyTheme.action(u,"close",Rect2(x+343,139,52,52),"close")
+
 
 
 func _monument(u,x: float) -> void:
@@ -464,7 +483,20 @@ func _hall(u,x: float) -> void:
 			var key := ("lord/" if lords else "starter/")+id
 			u.button(key,Rect2(cx-117,525,234,55),"选用","ice",21)
 			u.regions[key] = r
-	u.label(("起手  ·  "+Starters.DEF[d.selected_starter].name) if lords else Lords.DEFS[d.selected_lord].name,x,649,20,u.MUTED)
+	if lords:
+		var skill: Dictionary = C.LORD_SKILLS[selection]
+		var action := ""
+		match selection:
+			"warden":
+				action = "圈内友军受到的伤害减少%d%%"%roundi(skill.reduction*100)
+			"stitcher":
+				action = "立即为友军恢复%d%%生命，暂停衰败"%roundi(skill.heal*100)
+			"harbinger":
+				action = "友军移动加快%d%%，攻击加快%d%%"%[roundi((skill.speed-1)*100),roundi((skill.frequency-1)*100)]
+		ArmyTheme.action_icon(u,"skill",Rect2(x-334,638,32,32),u.GOLD)
+		u.label(skill.name+"    "+action+"，持续%d秒"%(skill.ticks*C.STEP),x+12,654,20,u.ICE)
+	else:
+		u.label(Lords.DEFS[d.selected_lord].name,x,649,20,u.MUTED)
 
 
 func _lord(u,x: float,id: String,owned: bool,tint: Color) -> void:
@@ -473,14 +505,14 @@ func _lord(u,x: float,id: String,owned: bool,tint: Color) -> void:
 	var trade := ""
 	match id:
 		"warden":
-			good = "修门 +%d  ·  迁城修复 %d%%损伤"%[C.REPAIR_HP+def.repair_bonus,roundi(def.migration_ratio*100)]
+			good = "修门 +%d    迁城修复 %d%%损伤"%[C.REPAIR_HP+def.repair_bonus,roundi(def.migration_ratio*100)]
 			trade = "开局 %d金"%C.START_GOLD
 		"stitcher":
-			good = "拆件 %d灵  ·  超载每点加价 %d%%"%[C.REMOVE_COST-def.detach_discount,def.load_cost]
+			good = "拆件 %d灵    超载每点多花 %d%%"%[C.REMOVE_COST-def.detach_discount,def.load_cost]
 			trade = "开局 %d金"%[C.START_GOLD+def.start_gold]
 		"harbinger":
-			good = "灵限 %d  ·  回灵 +%d%%"%[C.MANA_CAP+def.cap,def.regen_pct]
-			trade = "大厅 %d金/波"%def.hall_income
+			good = "灵力上限 %d    回灵 +%d%%"%[C.MANA_CAP+def.cap,def.regen_pct]
+			trade = "大厅每波少收%d金"%(-def.hall_income)
 	var art := Rect2(x-160,236,320,180)
 	ArmyTheme.draw_lord_art(u,id,art)
 	if not owned:

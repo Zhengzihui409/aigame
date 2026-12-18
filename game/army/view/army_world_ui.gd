@@ -51,7 +51,7 @@ static func path(u,a: Vector2,b: Vector2,tint: Color,solid: bool) -> void:
 func draw(u) -> void:
 	var w: float = u.width
 	ArmyTheme.draw_scene(u,"world_map",Rect2(0,0,w,720))
-	u.button("close",Rect2(30,24,105,52),"← 主城")
+	ArmyTheme.action(u,"close",Rect2(30,22,62,56),"gate")
 	u.label("世界地图",232,48,31,u.CREAM,true)
 	for edge in Chapters.WORLD_EDGES:
 		var lit: bool = edge[0]=="hub" and can_depart(u,edge[1])
@@ -90,7 +90,7 @@ func _detail(u,x: float) -> void:
 		u.label(info.subtitle,x,628,23,u.MUTED,true)
 		u.label("尚未开放",x-514,657,20,u.MUTED)
 		return
-	u.label("%d关 · %d波"%[Chapters.STAGES,Chapters.wave_offset(Chapters.STAGES,10)],x-514,653,19,u.ICE)
+	u.label("%d关   %d波"%[Chapters.STAGES,Chapters.wave_offset(Chapters.STAGES,10)],x-514,653,19,u.ICE)
 	ArmyTheme.draw_lord_art(u,d.selected_lord,Rect2(x-427,582,146,82))
 	u.label(u.RogueUI.Lords.DEFS[d.selected_lord].name,x-187,603,21,u.CREAM,true)
 	for i in 2:
@@ -102,6 +102,6 @@ func _detail(u,x: float) -> void:
 	if locked:
 		u.hub._lock(u,Vector2(x+137,601))
 	var diff: Dictionary = u.C.DIFFICULTIES.blood_moon
-	var caption := "敌军+%d%% · 首领血量+%d%% · 金币+%d%%"%[diff.threat-100,diff.boss_hp-100,diff.income-100]
+	var caption := "敌军+%d%%   首领血量+%d%%   金币+%d%%"%[diff.threat-100,diff.boss_hp-100,diff.income-100]
 	u.label(caption if trial else "雾谷通关 %d 次"%u.profile.chapter_clears(selected),x+126,658,19,u.RED if trial else u.MUTED)
 	u.button("embark",Rect2(x+354,596,219,62),"覆盖并启程" if u.unfinished else "启 程","primary",24)
