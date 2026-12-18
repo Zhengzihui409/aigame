@@ -108,7 +108,7 @@ func _guide_card(u,card: Dictionary) -> Dictionary:
 
 # A recipe only opens the live preview. Never mint a card from the profile.
 func match_recipe(u,found: Dictionary) -> Dictionary:
-	if not u.unfinished or u.run.d.phase!=u.PREP or u.archive_error or u.sync_pending:
+	if not u.unfinished or u.run.d.phase!=u.PREP or u.run.opening_pending() or u.archive_error or u.sync_pending:
 		return {}
 	var s: Dictionary = u.prep
 	for host in s.cards:
