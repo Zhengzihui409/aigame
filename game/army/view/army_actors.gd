@@ -2089,6 +2089,8 @@ static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx, preference
 		"walk_phase":phase,"attack_wind":wind*(1.0-state.weight),"attack_hit":hit,"released":hit > 0,
 		"hurt":hurt,"brace":maxf(hurt,float(in_reach or hit > 0.)),"bump":hurt*0.55,
 		"slam_rise":rise,"slam_pound":hit if fx.slam.has(id) else 0.0}
+	if u.get("field_walk",false):
+		pose.field_walk = true
 	if not preferences.is_empty() and FUSION_VARIANTS.has(u.kind):
 		pose.variants = _unit_variants(u,preferences)
 	return pose
@@ -2134,7 +2136,8 @@ static func _exit(canvas: CanvasItem, entry: Dictionary, clock: float) -> void:
 				Color(ICE if i%2 else Color("c69cff"),fade),1.4,true)
 
 
-func render_army(canvas: Node2D, units: Array, tick: int, fx) -> void:
+func render_army(canvas: Node2D, units: Array, tick: int, fx, scenery := [], paint := Callable(),
+		include_exits := true) -> void:
 	c = canvas
 	for u in units:
 		var r := Vector2(clampf(u.height*0.42,22,57),u.height*0.102)
@@ -2145,11 +2148,16 @@ func render_army(canvas: Node2D, units: Array, tick: int, fx) -> void:
 			Ink.arc(c,Vector2.ZERO,36,0,TAU,40,Color(ICE,0.32),9,true)
 			Ink.arc(c,Vector2.ZERO,36,0,TAU,40,ICE,3,true)
 			c.draw_set_transform(Vector2.ZERO)
-	for entry in fx.exits:
-		_exit(c,entry,fx.clock)
+	if include_exits:
+		for entry in fx.exits:
+			_exit(c,entry,fx.clock)
 	# Keep contact geometry in rig order, then submit the soft halos together.
 	var lights := []
+	var item := 0
 	for u in units:
+		while item < scenery.size() and scenery[item].depth < u.feet.y:
+			paint.call(canvas,scenery[item])
+			item += 1
 		var attached: bool = not u.mounts.is_empty()
 		if attached:
 			u.pose.mounts = u.mounts
@@ -2164,6 +2172,9 @@ func render_army(canvas: Node2D, units: Array, tick: int, fx) -> void:
 			u.pose.erase("lights")
 		if attached:
 			u.graft_points = u.pose.graft_points
+	while item < scenery.size():
+		paint.call(canvas,scenery[item])
+		item += 1
 	for glow in lights:
 		_light(c,glow[0],glow[1],glow[2])
 	for u in units:
