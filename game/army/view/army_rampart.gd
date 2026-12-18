@@ -41,7 +41,13 @@ func _cut(sheet: Texture2D, coords: Array, pivot: Vector2, anchor: Vector2,
 		var v := Vector2(coords[i],coords[i+1])
 		poly.append(anchor+(v-pivot)*scale_by)
 		uv.append(v/sheet.get_size())
-	draw_polygon(poly,[tint],uv,sheet)
+	# Share the sheet batch with the adjacent wall, even at a tower cut.
+	var tris := Geometry2D.triangulate_polygon(poly)
+	for i in range(0,tris.size(),3):
+		var a := tris[i]
+		var b := tris[i+1]
+		var c := tris[i+2]
+		draw_primitive([poly[a],poly[b],poly[c],poly[c]],[tint],[uv[a],uv[b],uv[c],uv[c]],sheet)
 
 
 func _shadow(p: Vector2, span: Vector2, strength := .86) -> void:
@@ -56,7 +62,7 @@ func _stone(a: Vector2, b: Vector2, c: Vector2, d: Vector2, src: Rect2, tint: Co
 
 func _bend(y: float) -> float:
 	# Setbacks at the towers affect the crest, never the contact line.
-	return -48.+12.*sin(y*.013)+7.*sin(y*.022)
+	return -40.+7.*sin(y*.013)+3.*sin(y*.022)
 
 
 func _fir(base: Vector2, h: float, seed: int) -> void:
@@ -110,57 +116,105 @@ func _brook(p: Vector2) -> void:
 				Vector2(u,v[strip+1])/size],river)
 
 
+# Start each curtain inside the tower above it. Keep the masonry upright,
+# sampling successive courses of stone at the same scale as the tower.
+func _curtain(sheet: Texture2D, top: float, bottom: float) -> void:
+	var size := sheet.get_size()
+	var y := top
+	var steps := ceili((bottom-top)/81.)
+	var course := (bottom-top)/steps
+	var joint := Color("364055")
+	for i in steps:
+		var end := top+(i+1)*course
+		var a := Vector2(_bend(y),y-12)
+		var b := Vector2(_bend(end),end-12)
+		var foot := Vector2(8+3*sin(y*.017),y-18)
+		var next := Vector2(8+3*sin(end*.017),end-18)
+		var inset := Vector2(-45,-10)
+		var source := Vector2(363,232+5*sin(i*7.+top))
+		var extent := Vector2(49,course*1.08)
+		var u := source/size
+		var v := Vector2(extent.x,0)/size
+		var h := Vector2(0,extent.y)/size
+		var light := Color("93a1b8")
+		var shade := Color("677992")
+		var dark := Color("465366")
+		var left := dark if i==0 else light
+		var right := dark if i==0 else shade
+		# The underlap joins successive strips without magnifying a single
+		# mortar joint into a diagonal stripe.
+		draw_primitive([a,foot,next,b],[left,right,shade,light],[u,u+v,u+v+h,u+h],sheet)
+		if i>0:
+			var lip := Vector2.UP*6
+			var dv := Vector2.UP*7/size
+			draw_primitive([a+lip,foot+lip,foot,a],[Color(light,0),Color(shade,0),shade,light],
+				[u+dv,u+v+dv,u+v,u],sheet)
+		# Recessed walk, with a narrow raised stone lip on each side.
+		var edge := Vector2(-12,-3)
+		var inside := Vector2(-9,9)
+		var uv := Vector2(364,225+7*cos(top+i))/size
+		var span := Vector2(46,0)/size
+		var walk := Color("525f77")
+		var rim := Color("8a95a4")
+		draw_primitive([a+inset,a,b,b+inset],[joint,walk,walk,joint],[uv,uv+span,uv+span+h,uv+h],sheet)
+		draw_primitive([a+inset+inside,a+inset,b+inset,b+inset+inside],[joint,walk,walk,joint],
+			[uv,uv+span*.24,uv+span*.24+h,uv+h],sheet)
+		draw_primitive([a+edge,a,b,b+edge],[walk,rim,rim,walk],[u,u+v*.29,u+v*.29+h,u+h],sheet)
+		var drop := Vector2(2,0)
+		draw_primitive([foot,next,next+drop,foot+drop],[joint],[u,u+h,u+h,u],sheet)
+		draw_primitive([a,b,b+drop,a+drop],[joint],[u,u+h,u+h,u],sheet)
+		y = end
+
+
+func _footing(sheet: Texture2D, base: Vector2, half: float) -> void:
+	# Irregular sill and grass on the outer foot of the tower.
+	var corner := base+Vector2(half-9,-8)
+	_cut(sheet,[361,382,368,375,385,373,386,369,392,374,396,362,399,369,409,357,410,365,
+		418,359,416,367,432,359,429,365,438,367,452,378,423,389,392,397,373,394],
+		Vector2(405,373),corner,Vector2(.49,.55),Color("98a4b5"))
+
+
 func _draw() -> void:
 	if layout.is_empty():
 		return
 	var yard: Rect2 = xf*layout.yard
 	var start := yard.position.y-415
-	var count := ceili((yard.size.y+845)/32.)
-	for j in count:
+	for j in ceili((yard.size.y+845)/32.):
 		var y := start+j*32
 		_shadow(Vector2(-58,y),Vector2(310,167),.68)
 		_shadow(Vector2(0,y),Vector2(99,101),.82)
-	var joints := PackedVector2Array()
-	# Continuous facade, inclined cap and alternating merlons.
-	for j in count:
-		var y := start+j*32
-		var a := Vector2(_bend(y),y-38)
-		var b := Vector2(_bend(y+32),y-6)
-		var foot := Vector2(9+3*sin(j*.62),y)
-		var end := Vector2(9+3*sin((j+1)*.62),y+32)
-		var inner := Vector2(-51,-11)
-		var block := Rect2(1330+(j%3)*21,345+(j%5)*29,82,35)
-		_stone(a,foot,end,b,block,Color("d2d2ca"))
-		_stone(a+inner,b+inner,b,a,Rect2(1342+j%3*30,364,39,86),Color("a4a8b7"))
-		_stone(a+inner+Vector2(-11,13),b+inner+Vector2(-11,13),b+inner,a+inner,block,Color("747889"))
-		var h := Vector2(-7,-16)
-		var step := b.lerp(a,.37)
-		var cap := Vector2(-15,-5)
-		_stone(a+h,step+h,step, a,block,Color("dbd7ce"))
-		_stone(a+h+cap,step+h+cap,step+h,a+h,block,Color("fff5de"))
-		_stone(step+cap+h,step+h,step,step+cap,block,Color("797e90"))
-		joints.append_array([a+h,step+h,a,step,foot,end])
-	draw_multiline(joints,Color("141f2ba6"),1.7,true)
 	var gate: Vector2 = xf*layout.gate
-	for row in [-3,-2,-1,1,2,3]:
+	var sheet := Art.atlas("structures_wc")
+	# Submit all soft contact shadows together, behind the masonry.
+	for row in range(-3,4):
 		var base := gate+Vector2(-43,321*row+48)
-		var s := .73 if abs(row)%2 else .88
-		if abs(row)==2:
-			base.x -= 2
-			_shadow(base,Vector2(250,111))
-			# Tie the shaded return into the tower's projecting cap.
-			var o := base-Vector2(7,0)
-			_stone(o+Vector2(-43,-151),o+Vector2(8,-151),o+Vector2(8,7),o+Vector2(-43,-14),
-				Rect2(1340,345,70,183),Color("798597"))
-			_cut(Art.atlas("structures_wc"),[294,118,354,98,427,115,427,154,415,172,415,328,
+		_shadow(base,Vector2(276 if row else 432,107 if row else 158))
+		_shadow(base+Vector2(0,4),Vector2(247,49),.93)
+	# Back to front. The continuing parapet covers the centre of each
+	# plinth instead of leaving a rectangular cutout floating on a wall.
+	for row in range(-3,4):
+		var base := gate+Vector2(-43,321*row+48)
+		_curtain(sheet,start,base.y+28)
+		start = base.y+5
+		if row==0:
+			Art.draw_structure_wc(self,"gatehouse_intact",Rect2(gate-Vector2(194,239),Vector2(306,300)),Color("cdd1df"))
+			start += 11
+		elif abs(row)==2:
+			# Dark return, cropped from the shaded side of the same tower.
+			_cut(sheet,[85,125,146,112,146,365,86,351],Vector2(146,365),
+				base+Vector2(2,3),Vector2(.75,.67),Color("a2b2c7"))
+			_cut(sheet,[294,118,354,98,427,115,427,154,415,172,415,328,
 				424,367,349,383,349,151,294,145],Vector2(357,372),
-				base,Vector2(.91,.66),Color("c3ccdc"))
-			continue
-		_shadow(base,Vector2(265,93))
-		_cut(Art.atlas("structures_wc"),TOWER,Vector2(155,414),base,Vector2(s*1.2,s*.74),Color("adbcd0"))
-		_shadow(base+Vector2(0,4),Vector2(214,50),.52)
-	_shadow(gate,Vector2(400,143))
-	Art.draw_structure_wc(self,"gatehouse_intact",Rect2(gate-Vector2(194,239),Vector2(306,300)),Color("cdd1df"))
+				base,Vector2(.91,.66),Color("b3bfd3"))
+			_footing(sheet,base,59)
+		else:
+			# The old crop ended halfway down the shadow side of the flag
+			# tower. Continue the return down to its foot.
+			_cut(sheet,[88,132,145,124,145,359,110,358,88,351],Vector2(145,359),
+				base-Vector2(13,6),Vector2(.77,.79),Color("8196ae"))
+			_cut(sheet,TOWER,Vector2(155,414),base,Vector2(.82,.6),Color("adbcd0"))
+			_footing(sheet,base,71)
+	_curtain(sheet,start,yard.end.y+440)
 
 
 func _entrances() -> void:
