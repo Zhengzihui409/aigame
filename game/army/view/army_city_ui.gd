@@ -124,22 +124,23 @@ func draw(u) -> void:
 		u.dialog(780 if stored else 496,h)
 		_building(u,x,y,b,quote)
 		var paired: bool = stored or b.kind in ["workshop","hall","barrack"] or quote.has("cost")
-		u.button("close",Rect2(x-228 if paired else x-110,row,122 if paired else 220,52),"返回")
+		ArmyTheme.action(u,"close",Rect2(x-204 if paired else x-29,row,58,52),"close")
 		if quote.has("cost"):
 			var balance := "余%d金"%quote.gold_after if quote.ok else "差%d金"%(quote.cost-s.gold)
 			var rect := Rect2(x-162,y+140,324,52) if separate else Rect2(x-94,row,322,52)
 			u.button("upgrade/"+selected,rect,"升级 %s   %s"%[u.RogueUI.price(quote,"金"),balance],"" if quote.ok else "off",19)
 		if b.kind=="hall":
 			var repair := City.preview_repair(s)
-			var label := "修门 +%d  ·  %d金"%[repair.repair,repair.cost] if repair.has("repair") else "城门完好"
+			var label := "修门 +%d    %d金"%[repair.repair,repair.cost] if repair.has("repair") else "城门完好"
 			u.button("repair",Rect2(x-94,row,322,52),label,"ice" if repair.ok else "off",20)
 		elif b.kind=="workshop":
-			u.button("workshop",Rect2(x-94,row,322,52),"缝魂","ice",20)
+			ArmyTheme.action(u,"workshop",Rect2(x-32,row,64,52),"forge","ice")
 		elif b.kind=="barrack":
 			var slot: int = s.barracks.find_custom(func(entry): return entry.instance_id==selected)
 			var camp: Dictionary = s.barracks[slot]
-			u.button("camp/%d"%slot,Rect2(x-94,row,212,52),"换产" if camp.card_id else "空营 · 编入","ice",20)
-			u.button("lane/%d"%slot,Rect2(x+130,row,98,52),u.LANES[camp.lane])
+			u.button("camp/%d"%slot,Rect2(x-94,row,212,52),"换兵" if camp.card_id else "编入兵种","ice",20)
+			if not s.has("field"):
+				u.button("lane/%d"%slot,Rect2(x+130,row,98,52),u.LANES[camp.lane])
 		elif stored:
 			page = mini(page,s.morgue.size()-1)
 			RewardUI.remains(u,s.morgue[page],Rect2(x-365,row+63,730,99),true)
@@ -152,12 +153,12 @@ func _effect(b: Dictionary,next := {}) -> String:
 	var text := ""
 	match b.kind:
 		"workshop": return "核心"
-		"barrack": text = "间隔 %d%%"%b.interval_pct
+		"barrack": text = "训练新兵"
 		"mine","hall": text = "+%d金/波"%b.income
 		"furnace":
 			if next:
-				return "阵亡炼灵 +%d→+%d · 上限%d→%d"%[b.furnace_mana,next.furnace_mana,b.furnace_cap,next.furnace_cap]
-			return "阵亡炼灵 +%d · 上限%d"%[b.furnace_mana,b.furnace_cap]
+				return "阵亡炼灵 +%d→+%d   上限%d→%d"%[b.furnace_mana,next.furnace_mana,b.furnace_cap,next.furnace_cap]
+			return "阵亡炼灵 +%d   上限%d"%[b.furnace_mana,b.furnace_cap]
 		"morgue": text = "寄存 %d"%b.capacity
 		"altar": text = "回灵+%d%%  上限+%d"%[b.regen_pct,b.cap]
 	if next:
@@ -183,18 +184,23 @@ func _building(u,x: float,y: float,b: Dictionary,p: Dictionary) -> void:
 	else:
 		_crest(u,b.kind,Vector2(x-115,y+54),b.level)
 	u.label(title,x+34,y+38,23,u.GOLD,true)
-	var period := "   "+("%.2f"%c.interval_sec).trim_suffix("0")+"s" if c else ""
+	var period := ""
 	if b.kind=="furnace" and p.has("cost"):
-		period = "  ·  地契不减免"
+		period = "    地契不减免"
 	elif b.kind != "workshop" and not p.has("cost"):
-		period += "  ·  已满级"
+		period += "    已满级"
 	u.label("Lv%d"%b.level+period,x+34,y+74,18,u.MUTED)
-	u.label(_effect(b,p.get("after",{})),x,y+113,19,u.ICE)
+	var effect := _effect(b,p.get("after",{}))
+	if b.kind=="barrack":
+		effect = "空营" if not c else "每批"+u.workshop.seconds(c.interval_sec)
+		if c and p.has("after"):
+			effect += " → "+u.workshop.seconds(City.resolve_card(s,s.cards[c.id],p.after.interval_pct).interval_sec)
+	u.label(effect,x,y+113,19,u.ICE)
 
 
 func _picker(u,x: float) -> void:
 	u.dialog(1040,372)
-	u.label("空地 %d   ·   %d 金"%[plot+1,u.prep.gold],x,205,25,u.GOLD,true)
+	u.label("空地 %d      %d 金"%[plot+1,u.prep.gold],x,205,25,u.GOLD,true)
 	for i in OPTIONS.size():
 		var k: String = OPTIONS[i]
 		var p := City.preview_build(u.prep,plot,k)

@@ -28,7 +28,7 @@ static func meter(u, v: Dictionary) -> void:
 	u.label("留%d"%value,450,29,18,u.GOLD)
 	for o in v.orders:
 		if o.status == "pending":
-			u.button("recall/%d"%o.seq,Rect2(186,72,258,48),"撤销传送 ×%d  ·  占用%d灵"%[o.count,v.reserved],"ice")
+			u.button("recall/%d"%o.seq,Rect2(186,72,258,48),"撤销传送 ×%d    占用%d灵"%[o.count,o.cost],"ice")
 			break
 
 
@@ -174,3 +174,168 @@ func draw(u) -> void:
 		u.button("walk/%d"%i,Rect2(395+76*i,526,71,54),["步行↑","步行↓"][i],"ice" if n else "off")
 	var p := preview(u,b.lane if not flag else u.Battle.Flags.get_flag(v.city,flag).lane,C.NEAR_END)
 	u.button("aim",Rect2(548,526,151,54),"传送 %d灵"%p.cost if p.ok else p.reason,"gold" if p.ok else "off")
+
+
+# Free-field inspector uses the stock ledger with locked units removed.
+func field_camps(u) -> void:
+	for i in u.view.city.barracks.size():
+		var b: Dictionary = u.view.city.barracks[i]
+		var box: Rect2 = u.stage.city_slot_screen_rect(b.instance_id)
+		if not box.has_area() or box.get_center().x<0 or box.get_center().x>u.width:
+			continue
+		var p := Vector2(clampf(box.get_center().x,67,u.width-67),clampf(box.end.y,130,526))
+		var r := Rect2(p-Vector2(61,2),Vector2(122,53))
+		var ui = u.hud.field_ui
+		u.hud._plate(u,r,u.INK,u.EDGE)
+		if b.card:
+			# Citadel already draws the card portrait and progress arc.
+			ui.icon(u,b.behavior,p+Vector2(-36,23),u.ICE,30)
+			if b.status:
+				u.label(str(b.total),p.x+15,p.y+11,18,u.CREAM)
+				u.label(b.status,p.x+15,p.y+35,18,u.RED)
+			else:
+				u.label(str(b.total),p.x+18,p.y+21,20,u.CREAM)
+		else:
+			ui.icon(u,"plus",p+Vector2(0,28),u.MUTED)
+		u.regions["field/camp/%d"%i] = r
+
+
+func field_act(u,key: String) -> void:
+	var i: int = u.city._slot(u.view.city)
+	if i<0:
+		return
+	var b: Dictionary = u.view.city.barracks[i]
+	var a := key.get_slice("/",2)
+	var arg := key.get_slice("/",3)
+	match a:
+		"policy":
+			if u.battle.configure_supply(i,arg,b.priority):
+				u.tell(NAMES[POLICIES.find(arg)])
+				u.save_run()
+		"priority":
+			if u.battle.configure_supply(i,b.policy,int(arg)):
+				u.tell("先给高优先级的营分灵力，同级轮流")
+				u.save_run()
+		"stance":
+			u.begin_field_aim({"op":"stance","slot":i,"behavior":arg})
+		"stock":
+			id = arg
+			count = 1
+		"count":
+			count = clampi(count+int(arg),1,maxi(1,b.ready.get(id,0)))
+		"walk","teleport":
+			if count<=b.ready.get(id,0):
+				u.begin_field_aim({"op":"dispatch","slot":i,"card_id":id,"count":count,
+					"ticket":u.view.supply.ticket,"teleport":a=="teleport"})
+
+
+static func seconds(ticks: int) -> String:
+	return ("%.2f"%(ticks*C.STEP)).trim_suffix("0").trim_suffix(".0")+" 秒"
+
+
+func field_draw(u,i: int,screen_x: float) -> Rect2:
+	var v: Dictionary = u.view
+	var b: Dictionary = v.city.barracks[i]
+	var ui = u.hud.field_ui
+	var upgrade: Dictionary = u.battle.preview_upgrade(b.instance_id)
+	var next_card: Dictionary = v.city.cards.get(u.city.choice,{})
+	var keys := []
+	for k in b.ready:
+		if b.ready[k]>0:
+			keys.append(k)
+	if slot!=i or id not in keys:
+		slot = i
+		id = "" if not keys else keys[0]
+		count = 1
+	var reserved := 0
+	for k in b.stock:
+		reserved += b.stock[k]-b.ready[k]
+	var height := 193
+	if upgrade.has("cost"):
+		height += 66
+	if reserved or keys:
+		height += 93
+	if v.idle_cards:
+		height += 74
+		if next_card:
+			height += 62
+	var x: float = 18 if screen_x>u.width/2 else u.width-664
+	var y := 353.0-height*.5
+	var box := Rect2(x,y,646,height)
+	u.panel(box,Color("0c1420f5"))
+	ui.action(u,"city/close","close",Rect2(x+579,y+12,54,54))
+	if b.card:
+		u.portrait(b.card,Rect2(x+16,y+7,75,80))
+		u.label(b.card.name+" ×%d"%b.card.batch,x+106,y+30,21,u.CREAM,true,true)
+		u.icon("soul",Vector2(x+308,y+31),33)
+		u.label("%d / 批"%b.card.cost,x+364,y+31,19,u.ICE)
+		u.label("储 %s/%d 批"%[str(b.used).trim_suffix(".0"),b.capacity],x+486,y+31,19,u.CREAM)
+		if b.status:
+			var cause: String = {"满营":"营里没空位了，先派兵出去。","降低保留":"拖动灵力条，降低保留量。","排队":"等待前面的兵营用灵力"}.get(b.status,b.status)
+			u.label(cause,x+108,y+68,19,u.RED,false,true)
+		else:
+			u.draw_rect(Rect2(x+108,y+65,277,6),u.EDGE)
+			u.draw_rect(Rect2(x+108,y+65,277*b.progress,6),u.ICE)
+			u.label(seconds(b.remaining_ticks),x+476,y+67,19,u.ICE)
+	else:
+		u.label("空营",x+92,y+49,22,u.MUTED)
+	y += 104
+	for j in 3:
+		var stance: String = ["attack","defend","rally"][j]
+		ui.action(u,"field/supply/policy/"+POLICIES[j],POLICIES[j],Rect2(x+16+j*62,y,56,56),b.policy==POLICIES[j])
+		ui.action(u,"field/supply/stance/"+stance,stance,Rect2(x+228+j*62,y,56,56),b.behavior==stance)
+	# One tap cycles priority without changing training or destination.
+	var next_priority: int = (b.priority+1)%3
+	var priority := Rect2(x+460,y,170,56)
+	u.hud._plate(u,priority,u.INK,u.EDGE)
+	ui.icon(u,"priority%d"%b.priority,Vector2(x+492,y+28),u.GOLD)
+	u.label("优先级 "+GRADES[b.priority],x+563,y+28,18,u.CREAM)
+	u.regions["field/supply/priority/%d"%next_priority] = priority
+	y += 72
+	if upgrade.has("cost"):
+		var after: Dictionary = upgrade.after
+		var text := "%d → %d 批"%[b.capacity,C.STOCK_BATCHES[after.level-1]]
+		if b.card:
+			var upgraded := City.resolve_card(v.city,v.city.cards[b.card_id],after.interval_pct)
+			text = seconds(b.interval_ticks)+" → "+seconds(upgraded.interval_ticks)+"     "+text
+		var r := Rect2(x+16,y,614,54)
+		u.hud._plate(u,r,u.INK,u.GOLD if upgrade.ok else u.EDGE)
+		ui.icon(u,"upgrade",Vector2(x+50,y+27),u.GOLD if upgrade.ok else u.MUTED)
+		u.label(text,x+93,y+27,19,u.CREAM,false,true)
+		u.icon("gold",Vector2(x+441,y+27),35)
+		u.label("%d    %s"%[upgrade.cost,u.city._balance(upgrade,v.city.gold)],x+542,y+27,19,u.GOLD if upgrade.ok else u.RED)
+		if upgrade.ok:
+			u.regions["city/upgrade"] = r
+		y += 66
+	if reserved or keys:
+		if keys:
+			count = clampi(count,1,b.ready[id])
+			var card := City.resolve_card(v.city,v.city.cards[id])
+			var next: String = keys[(keys.find(id)+1)%keys.size()]
+			u.portrait(card,Rect2(x+19,y+3,61,67))
+			u.regions["field/supply/stock/"+next] = Rect2(x+15,y,144,75)
+			u.label("可派 %d"%b.ready[id],x+122,y+23,18,u.ICE)
+			if keys.size()>1:
+				ui.icon(u,"swap",Vector2(x+75,y+57),u.GOLD,23)
+			ui.action(u,"field/supply/count/-1","minus",Rect2(x+203,y+9,54,54),false,count>1)
+			u.label(str(count),x+292,y+35,22,u.ICE)
+			ui.action(u,"field/supply/count/1","plus",Rect2(x+325,y+9,54,54),false,count<b.ready[id])
+			ui.action(u,"field/supply/walk","advance",Rect2(x+481,y+9,64,56))
+			ui.action(u,"field/supply/teleport","teleport",Rect2(x+560,y+9,64,56))
+		if reserved:
+			u.label("预留 %d"%reserved,x+133,y+56,18,u.GOLD)
+		y += 93
+	if v.idle_cards:
+		var offset: int = u.city.offset if u.city.offset<v.idle_cards.size() else 0
+		for j in range(offset,mini(offset+7,v.idle_cards.size())):
+			var key: String = v.idle_cards[j]
+			var r := Rect2(x+16+80*(j-offset),y,70,66)
+			u.hud._plate(u,r,u.INK,u.ICE if key==u.city.choice else u.EDGE)
+			u.portrait(City.resolve_card(v.city,v.city.cards[key]),r.grow(-3))
+			u.regions["city/pick/"+key] = r
+		if v.idle_cards.size()>7:
+			ui.action(u,"city/page/%d"%((offset+7) if offset+7<v.idle_cards.size() else 0),"next",Rect2(x+578,y+5,52,56))
+		if next_card:
+			var cost: int = City.resolve_card(v.city,next_card).cost
+			u.button("city/assign",Rect2(x+16,y+75,614,54),"换兵后重新计时，每批 %d 灵，保留储兵"%cost,"gold")
+	return box

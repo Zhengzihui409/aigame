@@ -79,8 +79,8 @@ func act(u, action: String) -> bool:
 	if key == "info":
 		if u.phase == u.BATTLE:
 			# Reuse the transient order hint. Never pause or change the active command.
-			var def: Dictionary = Relics.DEFS[id]
-			u.tell(def.name+" · "+short_rule(id))
+			var text := guide_rule(id) if u.prep.has("field") and id in ["soul_bell","lantern_path"] else short_rule(id)
+			u.tell(text if text.length()>17 else Relics.DEFS[id].name+"  "+text)
 		else:
 			detail = id
 		return false
@@ -108,7 +108,7 @@ func act(u, action: String) -> bool:
 		if u.workshop.mat == target:
 			u.workshop.mat = ""
 			u.workshop.clear_draft()
-		u.tell(("已入库 · " if id=="take" else "换得 ")+Organs.DEFS[p.organ].name)
+		u.tell(("已入库  " if id=="take" else "换得 ")+Organs.DEFS[p.organ].name)
 	if id and id != "skip":
 		u.sound.play("relic")
 	expanded = false
@@ -116,11 +116,18 @@ func act(u, action: String) -> bool:
 	return true
 
 
+static func guide_rule(id: String) -> String:
+	match id:
+		"soul_bell": return "首次行军或撤退加速50%，到达或改令后结束"
+		"lantern_path": return "每波首次传送到引魂台，引导时间缩短25%"
+	return Relics.DEFS[id].effect
+
+
 static func short_rule(id: String) -> String:
 	match id:
-		"blank_deed": return "上波留地，整备首升普通建筑 -2金"
-		"vigil_candle": return "整备首次复活旧寄存遗骸 -3灵"
-		"empty_coffin_drum": return "单营有移植，第二批提前至多2秒"
+		"blank_deed": return "上波留空地，首升普通建筑省2金"
+		"vigil_candle": return "首次复活旧寄存遗骸省3灵"
+		"empty_coffin_drum": return "只用一营且有移植，第二批最多早2秒"
 	return Relics.DEFS[id].effect
 
 
@@ -162,18 +169,19 @@ func header(u,_x: float) -> void:
 		match e.event_id:
 			"gatekeeper_bet": u.label("无损胜返 %d金"%e.return_gold,x,34,18,u.GOLD)
 			"mine_iou": u.label("大厅 -%d金"%e.debt,x,34,18,u.GOLD)
-			"fog_lantern": u.label("提灯 · "+u.LANES[e.lane],x,34,18,u.ICE)
+			"fog_lantern": u.label(("照亮北侧" if e.lane==0 else "照亮南侧") if u.prep.has("field") else "提灯   "+u.LANES[e.lane],x,34,18,u.ICE)
 
 
 func draw(u,x: float) -> void:
 	if detail:
 		var def: Dictionary = Relics.DEFS[detail]
-		u.dialog(674,346)
-		ArmyTheme.draw_relic_wc(u,detail,Rect2(x-48,205,96,96))
-		u.label(def.name,x,330,27,u.GOLD,true)
-		u.label(def.effect,x,383,21,u.CREAM)
-		var spent := used(u.run.d.roguelike,detail,false)
-		u.button("rogue/close",Rect2(x-125,438,250,56),"已用 · 返回" if spent else "返回","ice",21)
+		u.dialog(648,168)
+		ArmyTheme.draw_relic_wc(u,detail,Rect2(x-298,304,104,104))
+		u.label(def.name,x-166,327,25,u.GOLD,true,true)
+		u.label(guide_rule(detail) if u.prep.has("field") else def.effect,x-166,387,19,u.CREAM,false,true)
+		if used(u.run.d.roguelike,detail,false):
+			u.label("已用",x+162,327,19,u.MUTED)
+		ArmyTheme.action(u,"rogue/close",Rect2(x+256,290,53,53),"close")
 		return
 	if not expanded or not pending(u):
 		return
@@ -199,7 +207,7 @@ func draw(u,x: float) -> void:
 		u.button("rogue/event/skip",Rect2(x-149,586,298,49),"离开","",20)
 		return
 	var id: String = offer.event_id
-	u.label(QUOTES[id],x,172,22,u.CREAM,true)
+	u.label("「灯还亮着。」" if id=="fog_lantern" and u.prep.has("field") else QUOTES[id],x,172,22,u.CREAM,true)
 	match id:
 		"blind_bonesmith": _trade(u,x,offer)
 		"mine_iou": _loan(u,x,offer)
@@ -210,7 +218,7 @@ func draw(u,x: float) -> void:
 			u.icon("tower",Vector2(x,305),165)
 			u.label("修门不抵损伤" if p.ok else p.reason,x,427,20,u.MUTED if p.ok else u.RED)
 			u.button("rogue/event/bet",Rect2(x-295,479,590,62),
-				"押 %d金  ·  下波零门损获胜返 %d金"%[offer.stake,offer.return_gold],"gold" if p.ok else "off",22)
+				"押%d金，下波获胜且城门未受伤就返%d金"%[offer.stake,offer.return_gold],"gold" if p.ok else "off",22)
 	u.button("rogue/event/skip",Rect2(x-133,577,266,54),DECLINE[id],"",20)
 
 
@@ -225,7 +233,7 @@ func _dossiers(u,x: float,options: Array) -> void:
 		u.glow(Vector2(cx,269),333,Color(tint,0.15))
 		u.hud._mark(u,Vector2(cx-119,210),"ATTACK" if elite else "HOLD",tint,1.1)
 		u.label(dossier.name,cx+15,209,30,tint,true)
-		u.label("%s    ·    共 %d"%[dossier.template_name,dossier.enemy_count],cx,260,22,ArmyTheme.PARCHMENT_INK)
+		u.label("%s，共 %d"%[dossier.template_name,dossier.enemy_count],cx,260,22,ArmyTheme.PARCHMENT_INK)
 		var kinds: Array = dossier.counts.keys()
 		var step := minf(147.0,489.0/kinds.size())
 		for i in kinds.size():
@@ -235,7 +243,7 @@ func _dossiers(u,x: float,options: Array) -> void:
 			u.label("× %d"%dossier.counts[k],px,390,21,tint)
 		if elite:
 			u.hud._plate(u,Rect2(cx-186,412,372,42),Color("4a1821"),u.GOLD,15)
-			u.label("+%d金 赏金 · 保底遗骸"%dossier.bounty_gold,cx,433,21,u.GOLD,true)
+			u.label("+%d金 赏金，必得遗骸"%dossier.bounty_gold,cx,433,21,u.GOLD,true)
 		else:
 			u.hub._rule(u,cx,433,160,tint)
 		u.button(key,Rect2(cx-153,471,306,58),"迎战强袭" if elite else "迎战前锋","gold" if elite else "ice",22)
@@ -256,9 +264,14 @@ func _cards(u,x: float,options: Array) -> void:
 
 		ArmyTheme.draw_relic_wc(u,id,Rect2(cx-69,213,138,138))
 		u.label(def.name,cx,390,28,ArmyTheme.PARCHMENT_INK,true)
-		u.label(short_rule(id),cx,431,19,ArmyTheme.PARCHMENT_INK)
+		var rule := guide_rule(id) if id in ["soul_bell","lantern_path"] and u.prep.has("field") else short_rule(id)
+		if u.SANS.get_string_size(rule,HORIZONTAL_ALIGNMENT_LEFT,-1,19).x>330:
+			u.label(rule.left(13),cx,419,19,ArmyTheme.PARCHMENT_INK)
+			u.label(rule.substr(13),cx,444,19,ArmyTheme.PARCHMENT_INK)
+		else:
+			u.label(rule,cx,431,19,ArmyTheme.PARCHMENT_INK)
 		u.button("rogue/pick/"+id,Rect2(cx-123,466,246,56),"领取" if ok else "条件已变化","thin" if ok else "off",22)
-	u.button("rogue/pick/",Rect2(x-142,577,284,54),"跳过 · 无补偿","",20)
+	u.button("rogue/pick/",Rect2(x-142,577,284,54),"放弃遗物","",20)
 
 
 func _lantern(u,x: float) -> void:
@@ -269,14 +282,24 @@ func _lantern(u,x: float) -> void:
 		var key: String = ["upper","lower"][i]
 		var p: Dictionary = u.run.preview_event(key)
 		ArmyTheme.parchment_card(u,Rect2(cx-216,226,432,298))
+		if u.prep.has("field"):
+			var zone: String = ["北侧和中线","南侧"][i]
+			var lit := lineup.filter(func(b): return b.lane==i)
+			u.label("前往"+zone+"的首批新兵",cx,261,22,ArmyTheme.PARCHMENT_INK,true)
+			for j in lit.size():
+				var card: Dictionary = u.prep.cards[lit[j].card_id]
+				ArmyTheme.draw_unit_wc(u,card.kind,Rect2(cx+(j-lit.size()*.5)*68,288,66,63))
+			u.label("移动加快%d%%，另一侧减慢%d%%"%[roundi((fog.light-1)*100),roundi((1-fog.dark)*100)],cx,391,21,ArmyTheme.PARCHMENT_INK)
+			u.button("rogue/event/"+key,Rect2(cx-154,438,308,60),"照亮"+zone if p.ok else p.reason,"ice" if p.ok else "off",22)
+			continue
 		ArmyTheme.draw_relic_wc(u,"lantern_path",Rect2(cx-43,243,86,86))
 		for lane in 2:
 			var n := lineup.filter(func(b): return b.lane == lane).size()
 			var speed: float = fog.light if i == lane else fog.dark
-			u.label("%s首批  ·  %d 营   %+d%%"%[u.LANES[lane],n,roundi((speed-1)*100)],cx,348+lane*37,
+			u.label("%s首批，%d 营   %+d%%"%[u.LANES[lane],n,roundi((speed-1)*100)],cx,348+lane*37,
 				21,Color("195466") if i == lane else Color("833632"))
 		u.button("rogue/event/"+key,Rect2(cx-154,438,308,60),"照"+u.LANES[i] if p.ok else p.reason,"ice" if p.ok else "off",23)
-	u.label("最长 %ds  ·  接敌或调兵即止"%(fog.ticks*C.STEP),x,548,18,u.MUTED)
+	u.label("最多持续%d秒，接敌或调兵时结束"%(fog.ticks*C.STEP),x,548,18,u.MUTED)
 
 
 func _trade(u,x: float,offer: Dictionary) -> void:
@@ -307,14 +330,14 @@ func _trade(u,x: float,offer: Dictionary) -> void:
 	var part: Dictionary = offer.targets[chosen]
 	var p: Dictionary = u.run.preview_event("trade",chosen)
 	var pool: Array = part.candidates
-	u.label("等概率换取" if target else "选一枚散件 · 预览 "+Organs.DEFS[part.organ].name+" 可换器官",x,365,19,u.ICE)
+	u.label("等概率换取" if target else "可用"+Organs.DEFS[part.organ].name+"换取",x,365,19,u.ICE)
 	for i in pool.size():
 		var cx := x+(i-(pool.size()-1)*0.5)*88
 		u._draw_organ_badge(u,pool[i],Rect2(cx-24,383,48,48))
 		u.label(Organs.DEFS[pool[i]].name,cx,451,18,u.MUTED)
-	var text := "交出 %s + %d灵  ·  换取随机普通器官"%[Organs.DEFS[part.organ].name,offer.mana_cost]
+	var text := "交出 %s + %d灵，换取随机普通器官"%[Organs.DEFS[part.organ].name,offer.mana_cost]
 	if not target:
-		text = "选择散件  ·  另付 %d灵"%offer.mana_cost
+		text = "选择散件，另付 %d灵"%offer.mana_cost
 	u.button("rogue/event/trade",Rect2(x-303,487,606,60),text if p.ok else p.reason,"gold" if target and p.ok else "off",22)
 
 
@@ -345,8 +368,8 @@ func _loan(u,x: float,offer: Dictionary) -> void:
 			var cx := x+(i%columns-(columns-1)*0.5)*stride
 			var y := 293+floori(float(i)/columns)*49
 			u.hud._plate(u,Rect2(cx-minf(238,stride/2-6),y-21,minf(476,stride-12),42),u.INK,u.hub.BRASS)
-			u.label(key+("   ·   地块 "+"/".join(slots) if slots else ""),cx,y,19,u.CREAM)
+			u.label(key+("    地块 "+"/".join(slots) if slots else ""),cx,y,19,u.CREAM)
 	else:
 		u.label(p.reason,x,356,23,u.RED)
-	u.button("rogue/event/borrow",Rect2(x-282,487,564,60),"预支 %d金  ·  下波获胜扣 %d金"%[offer.advance,offer.debt],
+	u.button("rogue/event/borrow",Rect2(x-282,487,564,60),"预支 %d金，下波获胜扣 %d金"%[offer.advance,offer.debt],
 		"gold" if p.ok else "off",22)

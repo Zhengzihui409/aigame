@@ -39,6 +39,7 @@ const START_MANA := 35 # 点
 const SUPPLY_RULES := 11
 const FLAG_RULES := 12
 const TACTICS_RULES := 13
+const FIELD_RULES := 14
 const LORD_SKILLS := {
 	"warden":{"name":"城火壁垒","ticks":4*TICK_HZ,"radius":104.0,"reduction":0.40},
 	"stitcher":{"name":"续魂针","ticks":5*TICK_HZ,"heal":0.20},

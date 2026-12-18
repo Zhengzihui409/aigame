@@ -69,7 +69,7 @@ static func _valid(data: Dictionary, schema: Dictionary) -> bool:
 				"outcome":"", "waves_cleared":0, "total_ticks":0, "kills":0, "gate_hp":0, "lineup":[]}) \
 				or record.run_id not in data.settled_runs:
 			return false
-		if record.get("rules_version",10) not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES]:
+		if record.get("rules_version",10) not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES,C.FIELD_RULES]:
 			return false
 		if not record.get("furnace_built", false) is bool or not record.get("bosses_defeated", []) is Array \
 				or not C.DIFFICULTIES.has(record.get("difficulty","normal")):

@@ -1,0 +1,246 @@
+extends RefCounted
+## 规则14的指令、传送与占点。只读报价与提交都重新读取同一份战场。
+const M = preload("res://army/data/field_map.gd")
+const C = preload("res://army/data/config.gd")
+const Supply = preload("res://army/sim/army_supply.gd")
+const City = preload("res://army/sim/army_city.gd")
+const R = preload("res://army/data/relics.gd")
+const Tactics = preload("res://army/sim/army_tactics.gd")
+
+
+static func preview(b, o: Dictionary) -> Dictionary:
+	var d: Dictionary = b.d
+	if not d.city.has("field") or d.result:
+		return b._reject("当前不能下令")
+	var op = o.get("op")
+	if op=="stance":
+		return City.field_preview(d.city,o)
+	if op=="dispatch":
+		return _dispatch(b,o)
+	var pos = o.get("pos")
+	if op=="skill":
+		if not M.legal(pos):
+			return b._reject("请选空地")
+		var p := Tactics.preview(d,{"pos":pos})
+		if not p.ok:
+			return b._reject("本波已用" if d.skill.used or d.skill.pending else "范围内没有可用目标")
+		p.merge({"reason":"","path":[],"cost":0,"ticks":C.LORD_SKILLS[d.city.lord_id].ticks,
+			"radius":M.SKILL_RADIUS,"pos":pos})
+		return p
+	if op not in M.ORDERS or not o.get("ids") is Array:
+		return b._reject("请选择部队")
+	var ids := []
+	var start := Vector2.ZERO
+	var target = o.get("target",0)
+	if not target is int:
+		return b._reject("请重新选择目标")
+	var mark := {}
+	for u in d.units:
+		if u.uid==target:
+			mark = u
+		if not u.enemy and u.uid in o.ids:
+			ids.append(u.uid)
+			start += M.point(u)
+	if ids.is_empty():
+		return b._reject("请选择部队")
+	start /= ids.size()
+	if op=="focus" and target==0:
+		if d.camp_hp<=0 or d.wave.camp_invulnerable:
+			return b._reject("无法攻击敌营")
+		pos = M.CAMP
+	elif op in ["follow","focus"]:
+		if not mark or mark.enemy!=(op=="focus") or target in ids:
+			return b._reject("请重新选择目标")
+		pos = M.point(mark)
+	else:
+		target = 0
+		if op=="retreat":
+			pos = M.GATE
+		elif op=="hold" and pos==null:
+			pos = start
+	if not M.legal(pos):
+		return b._reject("请选空地")
+	if not M.legal(start):
+		for u in d.units:
+			if u.uid==ids[0]:
+				start = M.point(u)
+	var path := M.path(start,pos)
+	if not path:
+		return b._reject("此处无法到达")
+	return {"ok":true,"reason":"","ids":ids,"path":path,"pos":pos,"target":target,"cost":0,"ticks":0}
+
+
+static func issue(b, o: Dictionary) -> Dictionary:
+	if b.paused:
+		return b._reject("请先继续战斗")
+	var p := preview(b,o)
+	if not p.ok:
+		return p
+	var d: Dictionary = b.d
+	match o.op:
+		"stance":
+			City.field_issue(d.city,o)
+		"skill":
+			if not b.issue_skill({"pos":p.pos}):
+				return b._reject("无法施放")
+			return p
+		"dispatch":
+			if o.get("ticket")!=d.supply.ticket:
+				return b._reject("请重新选择储兵")
+			d.supply.ticket += 1
+			if p.teleport:
+				b._reserve(p)
+			else:
+				Supply.take(d.city.barracks[p.slot],p.card_id,p.count)
+				Supply.march(d,p.slot,p.card_id,p.lane,p.count)
+				if o.has("pos"):
+					d.supply.marches.back().pos = p.pos
+				p.seq = b._record("march",p.duplicate(true))
+			return p
+	p.seq = b._record("field",o.duplicate(true))
+	if o.op!="stance":
+		var members := []
+		for u in d.units:
+			if u.uid in p.ids:
+				members.append(u)
+		assign(members,o.op,p.pos,p.target,p.seq)
+		if o.op in ["move","attack_move","retreat"] and R.has_relic(d.city,"soul_bell") and not d.roguelike.battle_used.has("soul_bell"):
+			d.roguelike.battle_used.soul_bell = {"seq":p.seq,"uids":p.ids.duplicate()}
+			for u in members:
+				u.intent.bell = true
+	return p
+
+
+static func assign(members: Array, op: String, pos: Vector2, target := 0, group := 0) -> void:
+	var origin := Vector2.ZERO
+	var front := 0
+	for u in members:
+		origin += M.point(u)
+		front += int(u.reach<=C.MELEE)
+	var heading := (origin/maxi(members.size(),1)).direction_to(pos)
+	if heading.is_zero_approx():
+		heading = Vector2.RIGHT
+	var index := [0,0]
+	for u in members:
+		var rear := int(u.reach>C.MELEE)
+		var size := front if not rear else members.size()-front
+		var i: int = index[rear]
+		var column := (i%5-(mini(5,size-5*floori(i/5.0))-1)*0.5)*M.PITCH
+		var depth := floori(i/5.0)*M.PITCH
+		if rear and front:
+			depth += C.REAR_GAP+floori((front-1)/5.0)*M.PITCH
+		index[rear] += 1
+		var slot := pos+heading.orthogonal()*column-heading*depth
+		u.intent = {"op":op,"pos":pos,"target":target,"group":group,
+			"slot":slot if M.legal(slot) else pos,"heading":heading}
+		u.erase("waypoint")
+		u.erase("detour")
+		u.queue = 0
+
+
+static func controlled(d: Dictionary, pos: Vector2) -> bool:
+	if not M.legal(pos):
+		return false
+	if M.GATE.distance_to(pos)<=M.GATE_RADIUS:
+		return true
+	for p in d.city.field.posts:
+		if p.active and pos.distance_to(p.pos)<=p.radius:
+			return true
+	return false
+
+
+static func _dispatch(b, o: Dictionary) -> Dictionary:
+	var d: Dictionary = b.d
+	var slot = o.get("slot")
+	var id = o.get("card_id")
+	var count = o.get("count")
+	var teleport = o.get("teleport",false)
+	if not slot is int or slot<0 or slot>=d.city.barracks.size() or not count is int or count<1 or not teleport is bool:
+		return b._reject("请选择储兵")
+	var camp: Dictionary = d.city.barracks[slot]
+	if not id is String or camp.stock.get(id,0)-Supply.locked(d,slot,id)<count:
+		return b._reject("储兵不足")
+	var pos = o.get("pos",null if teleport else camp.pos)
+	if not M.legal(pos):
+		return b._reject("请选空地")
+	if teleport and not b._open():
+		return b._reject("本波已停止传送")
+	if teleport and not controlled(d,pos):
+		return b._reject("请选城门或我方据点附近")
+	if teleport and not b.Combat.landings(d,pos,count):
+		return b._reject("落点已被占满")
+	var cost: int = count*C.TELEPORT_PER_UNIT if teleport else 0
+	if d.city.mana-d.reserved<cost:
+		return b._reject("可用灵力不足")
+	var base := C.FAR_CHANNEL if teleport and M.GATE.distance_to(pos)>M.GATE_RADIUS else 0
+	var lamp: bool = base>0 and R.has_relic(d.city,"lantern_path") and not d.roguelike.battle_used.has("lantern_path")
+	var channel := ceili(base*R.DEFS.lantern_path.channel) if lamp else base
+	var ticks := channel if teleport else C.COURTYARD_TICKS
+	return {"ok":true,"reason":"","ids":[],"path":[pos] if teleport else M.path(M.GATE,pos),
+		"cost":cost,"pos":pos,"x":pos.x,"y":pos.y,"lane":int(pos.y>M.GATE.y),"teleport":teleport,
+		"count":count,"card_id":id,"slot":slot,"instance_id":camp.instance_id,"ticket":d.supply.ticket,
+		"tick":d.tick,"ticks":ticks,"channel_ticks":channel,"base_channel_ticks":base,"lantern_path":lamp,
+		"due_tick":d.tick+ticks,"eta_sec":ticks*C.STEP}
+
+
+static func capture(b, closing := false) -> void:
+	var d: Dictionary = b.d
+	for p in d.city.field.posts:
+		var n := [0,0]
+		if not closing:
+			for u in d.units:
+				if M.point(u).distance_squared_to(p.pos)<=p.radius*p.radius:
+					n[int(u.enemy)] += 1
+		var side := "enemy" if n[1] else ("ally" if n[0] else "neutral")
+		var frozen: bool = n[0]>0 and n[1]>0
+		p.contested = frozen or (side!="neutral" and p.owner!="neutral" and p.owner!=side)
+		if not frozen:
+			if side=="neutral" or p.owner==side:
+				p.elapsed = 0
+				p.claim = "neutral"
+			else:
+				if side!=p.claim:
+					p.claim = side
+					p.elapsed = 0
+				p.elapsed += mini(4,1+n[0]+n[1])
+				if p.elapsed>=M.CAPTURE*2:
+					p.owner = side
+					p.claim = "neutral"
+					p.elapsed = 0
+					p.contested = false
+					b._emit("captured",{"id":p.id,"owner":side,"pos":p.pos})
+		p.progress = float(p.elapsed)/(M.CAPTURE*2)
+		p.active = p.owner=="ally" and not p.contested
+		d.report.post_owner = p.owner
+
+
+static func valid(d: Dictionary) -> bool:
+	if not M.valid(d.city) or not d.report.get("gate_hits") is Array or d.report.get("post_owner")!=d.city.field.posts[0].owner:
+		return false
+	var seen := {}
+	var tickets := {}
+	if not d.get("uid") is int:
+		return false
+	for u in d.units:
+		if not u is Dictionary or not u.get("uid") is int or u.uid<1 or u.uid>d.uid or seen.has(u.uid) or not u.get("x") is float or not u.get("y") is float \
+				or not M.legal(M.point(u)) or not u.get("facing") is Vector2 or not u.get("team") is int or not u.get("intent") is Dictionary:
+			return false
+		seen[u.uid] = true
+		var i: Dictionary = u.intent
+		if not i.get("group") is int or not i.get("heading") is Vector2 or not M.legal(i.get("pos")) or not M.legal(i.get("slot")) or not i.get("target") is int \
+				or (i.get("op") not in M.ORDERS and i.get("op") not in ["attack","rally","capture"]):
+			return false
+	for row in d.supply.marches:
+		if row.has("pos") and not M.legal(row.pos):
+			return false
+	for order in d.orders:
+		if not M.legal(order.get("pos")) or order.pos.x!=order.x or order.pos.y!=order.get("y") \
+				or not order.get("ticket") is int or order.ticket>=d.supply.ticket or order.ticket<0 or tickets.has(order.ticket) \
+				or not order.get("tick") is int or order.tick>d.tick or order.get("channel_ticks") not in [0,C.FAR_CHANNEL,ceili(C.FAR_CHANNEL*R.DEFS.lantern_path.channel)] \
+				or order.due_tick!=order.tick+order.channel_ticks:
+			return false
+		tickets[order.ticket] = true
+	for row in d.wave.plan:
+		if not row is Dictionary or row.get("post") not in [0,1] or not M.legal(row.get("pos")):
+			return false
+	return true

@@ -3,6 +3,7 @@ extends RefCounted
 ## same world frame as marching troops. The hearth is not a production timer.
 const C = preload("res://army/data/config.gd")
 const Landscape = preload("res://army/view/army_landscape.gd")
+const City = preload("res://army/sim/army_city.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const ArmyTheme = preload("res://army/view/army_theme.gd")
 const Ink = preload("res://army/view/army_ink.gd")
@@ -418,13 +419,61 @@ static func _rally(queue: Array, b: Dictionary, spot: Vector2, xf: Transform2D, 
 		queue.append(entry)
 
 
+# Team IDs are persistent and can exceed four after a disband. Only the
+# current roster order chooses a file. Totals never create visual soldiers.
+static func assembly_point(state: Dictionary, xf: Transform2D, team: int, index: int) -> Vector2:
+	var file: int = state.field.teams.find_custom(func(t): return t.id==team)
+	var scale := Landscape.city_scale(xf)
+	return xf*ARCH+Vector2((-92-104*maxi(file,0)-44*(index%2))*scale,96+37*floori(index/2.))
+
+
+static func _waiting(queue: Array, state: Dictionary, xf: Transform2D, counts: Dictionary) -> void:
+	for row in state.supply.get("assembly",[]):
+		var card := City.resolve_card(state.city,state.city.cards[row.card_id])
+		for i in row.count:
+			var index: int = counts.get(row.team,0)
+			var p := assembly_point(state,xf,row.team,index)
+			queue.append({"feet":p,"card":card,"dir":Vector2.RIGHT,"weight":0.,"distance":0.,
+				"barrack":row.instance_id,"index":index,"lane":-1,"tick":state.tick})
+			counts[row.team] = index+1
+
+
+static func _assemble(queue: Array, state: Dictionary, xf: Transform2D, b: Dictionary,
+		spot: Vector2, fraction: float, counts: Dictionary) -> void:
+	var road := route(b,spot,xf)
+	var t := clampf(1.-(b.remaining_ticks*C.STEP-fraction)/road.lead,0.,1.)
+	for i in b.count:
+		var index: int = counts.get(b.team,0)
+		counts[b.team] = index+1
+		var point := assembly_point(state,xf,b.team,index)
+		var delay := minf(.34,.065*index)
+		var step := clampf((t-delay)/(1.-delay),0.,1.)
+		var entry := member(road,0,(1.-minf(step/.66,1.)*.68)*road.lead)
+		if entry.is_empty():
+			continue
+		if step>=.66:
+			entry.dir = entry.feet.direction_to(point)
+			entry.distance += entry.feet.distance_to(point)*(step-.66)/.34
+			entry.feet = entry.feet.lerp(point,(step-.66)/.34)
+		entry.card = b.card
+		entry.facing = -1.0 if entry.dir.x<-.05 else 1.
+		queue.append(entry)
+
+
 static func rally(state: Dictionary, xf: Transform2D, fraction: float, cache := {}) -> Array:
 	var queue := []
 	if state.has("supply"):
+		var counts := {}
+		if state.has("field"):
+			_waiting(queue,state,xf,counts)
 		for b in state.supply.marches:
 			if b.next_tick == 0:
 				continue
-			_rally(queue,b,anchor(b.instance_id,state.city),xf,fraction,cache)
+			var spot := anchor(b.instance_id,state.city)
+			if state.has("field") and b.get("team",0)>0:
+				_assemble(queue,state,xf,b,spot,fraction,counts)
+			else:
+				_rally(queue,b,spot,xf,fraction,cache)
 	elif state.window_open:
 		for b in state.city.barracks:
 			if not b.card.is_empty() and b.next_tick > 0 and b.next_tick < state.wave.time_limit_ticks:
@@ -442,7 +491,7 @@ static func march(queue: Array, fx, tick: int, visible: Rect2, variants: Diction
 			continue
 		var card: Dictionary = entry.card
 		var u := {"uid":-2-i,"kind":card.kind,"organs":card.organs,"enemy":false,
-			"feet":entry.feet,"facing_hint":1.0,"is_boss":false,"is_summoned_minion":false,
+			"feet":entry.feet,"facing_hint":entry.get("facing",1.0),"is_boss":false,"is_summoned_minion":false,
 			"target":-1,"root_until":0,"slow_until":0,"poison_until":0,"stable_ticks_left":1}
 		Actors.prepare_body(u)
 		u.pose = Actors.pose_for(u,tick,entry,fx,variants)

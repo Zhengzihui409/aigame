@@ -240,15 +240,15 @@ func _check_preview(expected := "") -> void:
 		expected = "新增能力："+Main.PrepUI.EFFECT.get(id,Organs.DEFS[id].effect)
 	check(w.preview_ability_text(p)==expected,"inherited ability "+expected)
 	var material: String = p.lost.name if p.lost else Organs.DEFS[u.prep.materials[w.mat].organ].name
-	var cost := "消耗 "+material+"  ·  本次 0 灵"
+	var cost := "消耗 "+material+"，不花灵力"
 	if p.empty_slot>=0:
-		cost += "  ·  %d号营将空"%(p.empty_slot+1)
+		cost += "，%d号营将空"%(p.empty_slot+1)
 	_workshop_layout(expected,p.after.name,cost,p.conflicts.size())
 	for key in Main.PrepUI.STAT_NAMES:
 		check(u.labels.has(Main.PrepUI.STAT_NAMES[key])==(p.before[key]!=p.after[key]),"delta only "+key)
-	check(u.labels.has_all(["出兵间隔","每批增援","负荷"]),"ongoing production costs")
+	check(u.labels.has_all(["训练时间","每批增援","负荷"]),"ongoing production costs")
 	if p.after.overload:
-		check(u.labels.has(w.burden(p.after)),"overload and decay")
+		check(u.labels.has(w.burden(p.after)),"overload before fusion")
 	check(u.labels.has("召援费超过灵力上限")==p.after.over_mana_cap,"mana cap warning")
 
 
@@ -273,7 +273,7 @@ func _workshop_pool(pool: int,count: int) -> void:
 	await page("forge")
 	var s := u.prep
 	var untouched := u.run.snapshot()
-	check(u.labels.has_all(["每批 2 · 间隔","6s","增援","10 灵","负荷","1 / 1","点 i 查看详情"]),"idle host summary")
+	check(u.labels.has_all(["每批 2 人","6秒","增援","10 灵","负荷","1 / 1"]),"idle host summary")
 	# A one-card unit tab contains the host itself. Carry a valid organ preview back to it.
 	var from_organs := pool==1 or count==1
 	var ids: Array = s.materials.keys() if from_organs else s.cards.keys()
@@ -283,7 +283,7 @@ func _workshop_pool(pool: int,count: int) -> void:
 		await click("pool/0")
 	check(u.workshop.pool==pool and u.workshop.mat==ids[mini(5,count-1)],"selected material in pool %d size %d"%[pool,count])
 	_check_preview()
-	check(u.labels.has_all(["6 → 7.5s","10 → 13 灵","1 → 2 / 1"]),"future batch cost, interval and load")
+	check(u.labels.has_all(["6 → 7.5秒","10 → 13 灵","1 → 2 / 1"]),"future batch cost, interval and load")
 	if count==7:
 		await click("more/6")
 		_check_preview()
@@ -319,7 +319,7 @@ func _workshop_pool(pool: int,count: int) -> void:
 	var again: Vector2 = u.regions.fuse.get_center()
 	await click("fuse",true)
 	await skip_reveal()
-	check(u.labels.has_all(["点 i 查看详情",u.workshop.burden(plan.after)]),"idle overload matches preview")
+	check("info/product" in u.regions and u.workshop.burden(plan.after) in u.labels,"idle overload matches preview")
 	check(s.mana==mana and s.next_id==before_id+1 and u.run.d.meta_log.created.size()==1 and
 		s.barracks[0].card_id==plan.product.id and s.cards.get(plan.product.id)==plan.product and
 		s.barracks[1].card_id==("" if count==1 else "p2") and
@@ -340,7 +340,7 @@ func _workshop_effects() -> void:
 	s.materials.m3.organ = "bone_marrow"
 	await click("select/m3")
 	_check_preview()
-	check(u.labels.has_all(["6s","10 灵","1 → 2 / 2"]),"within capacity, unchanged batch cost and interval")
+	check(u.labels.has_all(["6秒","10 灵","1 → 2 / 2"]),"within capacity, unchanged batch cost and interval")
 	await click("host/s1")
 	check("重复器官" in u.labels and "fuse" not in u.regions,"duplicate-only material clears preview")
 	for id in Organs.DEFS:
@@ -352,24 +352,22 @@ func _workshop_effects() -> void:
 	await click("pool/0")
 	s.cards.p2.grafts.web_silk = "fixture"
 	await click("select/p2")
-	_check_preview("新增 2 项：织网蛛丝 · 重铁甲片")
+	_check_preview("新增 2 项：织网蛛丝、重铁甲片")
 	for id in Organs.DEFS:
 		if id!="iron_plate":
 			s.cards.p2.grafts[id] = "fixture"
 	s.mana_cap = s.mana
 	u.refresh()
 	await frame()
-	_check_preview("新增 12 项：织网蛛丝 · 裂喉狼牙 · 暗夜蝠翼等")
+	_check_preview("新增 12 项：织网蛛丝、裂喉狼牙、暗夜蝠翼等")
 	check("召援费超过灵力上限" in u.labels,"all organs over cap")
 	if renders:
 		await shot("v11-forge-all")
 	var organs: Array = Forge.preview_fusion(s,"s1","p2").after.organs
 	await click("info/product")
-	for i in organs.size():
-		if i==10:
-			await click("organs/1")
-		var id: String = organs[i]
-		check(u.labels.has_all([Organs.DEFS[id].name,Main.PrepUI.EFFECT.get(id,Organs.DEFS[id].effect)]),"detail "+id)
+	for id in organs:
+		await click("trait/"+id)
+		check(Organs.DEFS[id].name in u.labels and u.labels.has_all(Main.PrepUI.effect_lines(id,true)),"detail "+id)
 	await click("close")
 	s.mana_cap = C.MANA_CAP
 	var untouched := u.run.snapshot()
@@ -399,11 +397,11 @@ func _variant_flow(kind: String,organ: String,group: Dictionary) -> void:
 	check(r.size.y>=48 and not r.intersects(u.regions["info/face"]),"separate switch hit area")
 	_check_preview()
 	if u.actors_script == Main.Actors:
-		check("外形 · "+group.options[0].label in u.labels,"default appearance label")
+		check("外形  "+group.options[0].label in u.labels,"default appearance label")
 		await shot("v114-"+organ+"-default")
 	await click(button,true)
 	if u.actors_script == Main.Actors:
-		check("外形 · "+group.options[1].label in u.labels,"chosen appearance label")
+		check("外形  "+group.options[1].label in u.labels,"chosen appearance label")
 		await shot("v114-"+organ+"-alternate")
 	check(u.workshop.draft_variants==chosen and u.visual_variants.is_empty() and c.snapshot()==original,
 		"preview leaves campaign and inventory untouched")
@@ -795,7 +793,8 @@ func archer_journey() -> void:
 	check(u.profile.d.selected_starter=="archer_vanguard","starter selection persisted")
 	await click("depart")
 	await click("embark")
-	var fresh := Campaign.new(u.run.d.run_seed,"archer_vanguard","fog_valley")
+	var fresh := Campaign.start_chapter("fog_valley",u.run.d.run_seed,"archer_vanguard","warden",null,"normal",C.FIELD_RULES)
+	fresh.d.city.precise = u.profile.d.get("precise",true)
 	check(u.run.d.run_seed != 1214 and u.run.d.run_id!=id and u.prep == fresh.d.city,
 		"horizontal start without legacy assets")
 	await click("menu")
@@ -950,6 +949,10 @@ func controls() -> void:
 	await click("restart")
 	await click("new")
 	await click("embark")
+	# This transfer regression needs a two-lane record, even after a fresh
+	# departure defaults to the open field.
+	check(u.run.d.rules_version==C.FIELD_RULES,"restart uses field")
+	u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":C.TACTICS_RULES})
 	await click("start")
 	await click("lane/0")
 	check(not u.regions.has("ratio/third"), "no troops disabled")
@@ -1135,6 +1138,9 @@ func check_wave(wave: int) -> bool:
 
 
 func loss() -> void:
+	# Exercise the original per-lane warning and defeat/retry UI on its save version.
+	u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":C.TACTICS_RULES})
+	await frame()
 	await click("camp/0")
 	await click("assign/")
 	await click("camp/1")
@@ -1143,7 +1149,8 @@ func loss() -> void:
 	check(u.phase==Main.PREP and u.workshop.modal=="empty","empty force confirm")
 	await shot("v06-empty-confirm")
 	await click("regroup")
-	check(u.workshop.page=="forge","regroup at workshop")
+	check(u.workshop.modal=="camp" and "assign/s1" in u.regions,"regroup directly at empty camp")
+	await click("close")
 	await page("scout")
 	await click("start")
 	await click("force_start")
@@ -1200,9 +1207,11 @@ func drag(path: Array) -> void:
 func swipe(left: bool) -> void:
 	var a := Vector2(42,151)
 	var b := Vector2(screen-42,151)
-	for i in 2:
+	for i in (4 if left and u.prep.has("field") else 2):
 		drag([b,a] if left else [a,b])
-	check(u.is_in_city() == left and is_equal_approx(u._camera(),u._limit(left)),"swipe endpoint")
+	# Free panning can pass the gate camera and stop at any field coordinate.
+	var arrived := u._camera()>=u._limit(false) if not left and u.prep.has("field") else is_equal_approx(u._camera(),u._limit(left))
+	check(u.is_in_city() == left and arrived,"swipe endpoint")
 	await frame()
 
 
@@ -2184,7 +2193,7 @@ func _v10_branch(id: String) -> void:
 		check(p.waves.size()==(2 if option=="n3" else 3) and p.waves.back().boss_kind==p.node.stage_boss,
 			"variable branch and boss "+option)
 		if option.begins_with("n2"):
-			var target := "限时攻城 75s" if option=="n2a" else "极限坚守 55s"
+			var target := "75秒内破营" if option=="n2a" else "守住城门55秒"
 			check(u.route._goal(p.waves[1])==target and p.node.stage_trophy_gold==10,target)
 		elif option.begins_with("n1"):
 			check(p.node.blueprint_reward=="furnace" and p.node.stage_trophy_gold==8,"blueprint preview")
@@ -2438,7 +2447,7 @@ func _v10_fight(n: int,blood: bool) -> void:
 	if u.recycle_time>0 or u.finale_left>0:
 		if n==10:
 			await shot("v11-final-victory")
-			var caption := "雾谷既平，孤城再迁" if blood else "无冕骨王伏诛 · 雾谷既平，孤城再迁"
+			var caption := "雾谷既平，孤城再迁" if blood else "无冕骨王伏诛，雾谷既平，孤城再迁"
 			check(u.phase==Campaign.CAMPAIGN_WIN and u.finale_left>0 and u.recycle_time==0 and
 				u.first_boss==("" if blood else "boss_monarch") and caption in (u as WorkshopProbe).labels,
 				"monarch first win and departure share a single film")
@@ -2681,7 +2690,7 @@ func skip_reveal() -> void:
 
 func page(id: String) -> void:
 	await frame()
-	if u.workshop.city.modal:
+	if u.workshop.city.modal or u.workshop.modal=="camp":
 		await click("close")
 	if u.workshop.page=="forge" and id!="forge":
 		await click("page/city")
@@ -2699,7 +2708,10 @@ func prep_site(id: String) -> void:
 	var p := city_point(id)
 	check(u.hit(p)=="ground","real prep footprint "+id)
 	await tap(p,true)
-	check(u.workshop.city.modal==("build" if id.begins_with("plot/") else "site"),"prep site "+id)
+	if id.begins_with("barrack_") and u.prep.has("mana_floor"):
+		check(u.workshop.modal=="camp" and u.prep.barracks[u.workshop.camp].instance_id==id,"prep camp "+id)
+	else:
+		check(u.workshop.city.modal==("build" if id.begins_with("plot/") else "site"),"prep site "+id)
 
 
 func upgrade(action: String) -> void:

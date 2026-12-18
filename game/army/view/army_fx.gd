@@ -249,7 +249,7 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 			"suppress":
 				suppressed[lane] = e.tick
 			"summon_land","summon_cancel":
-				_add("land" if e.type == "summon_land" else "cancel",Vector2(e.x,C.LANE_Y[lane]),0.83)
+				_add("land" if e.type == "summon_land" else "cancel",Vector2(e.x,e.y if city.has("field") and e.has("y") else C.LANE_Y[lane]),0.83)
 			"kill":
 				_add("death",_at(id),0.51,Vector2.ZERO,Color("d9c7ac"),id)
 			"split_spawn":
@@ -268,7 +268,7 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 						_add("withdraw",_at(id),1.25,HOME,ICE,id)
 			"wave_end":
 				if e.result in ["VICTORY_BREACH","VICTORY_SIEGE"]:
-					_add("breach",siege_anchor("breach",0),1.3,Vector2.ZERO,RED,0,-1,"camp")
+					_add("breach",city.field.camp if city.has("field") else siege_anchor("breach",0),1.3,Vector2.ZERO,RED,0,-1,"camp")
 	for e in events:
 		if e.type in ["kill","despawn","recycle"]:
 			var actor: Dictionary = last_seen.get(e.uid,{})
@@ -303,6 +303,10 @@ func sync_warnings(units: Array, tick: int) -> void:
 		var locked: Dictionary = warnings.get(u.uid,{})
 		if locked.get("due_tick",-1) != u.slam_tick:
 			locked = {"x":u.x,"y":u.y,"due_tick":u.slam_tick}
+		var stop = u.get("warning")
+		if stop is Dictionary and stop.has("pos"):
+			locked.x = stop.pos.x
+			locked.y = stop.pos.y
 		var radius := C.ENRAGE_RADIUS if u.get("enraged",false) else C.SLAM_RADIUS
 		locked.radius = u.get("warned_radius",locked.get("radius",radius))
 		locked.duration = duration
