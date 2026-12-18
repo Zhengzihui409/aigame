@@ -30,6 +30,34 @@ var transfer_rect := Rect2()
 var pulse := 0.0
 const ENRAGE_SECONDS := 2.2
 var enrage_left := 0.0
+var top_plate: Sprite2D
+var _cache: SubViewport
+var _canvas: Node2D
+var _controls := {}
+var _appearance := []
+
+
+# Keep the plate under the live numbers and modal UI at native pixel density.
+func attach_top(u) -> void:
+	top_plate = Sprite2D.new()
+	top_plate.show_behind_parent = true
+	top_plate.centered = false
+	top_plate.hide()
+	var blend := CanvasItemMaterial.new()
+	blend.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	top_plate.material = blend
+	u.add_child(top_plate)
+	_cache = SubViewport.new()
+	_cache.disable_3d = true
+	_cache.gui_disable_input = true
+	_cache.transparent_bg = true
+	_cache.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	top_plate.add_child(_cache)
+	top_plate.texture = _cache.get_texture()
+	_canvas = Node2D.new()
+	_canvas.texture_filter = u.texture_filter
+	_cache.add_child(_canvas)
+	_canvas.draw.connect(_paint_top.bind(u))
 
 
 func close_legend(battle: Battle) -> void:
@@ -368,7 +396,11 @@ func _objective(u,v: Dictionary,x: float) -> void:
 		_meter(u,x-136,272,goal.text,goal.value,goal.cap,CRIMSON)
 
 
-func _top(u,v: Dictionary,w: float) -> void:
+func _paint_top(u) -> void:
+	if not _appearance:
+		return
+	var w: float = _appearance[0]
+	var hover: String = _appearance[5]
 	# Leave the painted crescent clear between the objective and buttons.
 	var cuts := [0.0,w*0.48+165,w*0.661,w*0.726,w-250,w]
 	var shade := [0.89,0.89,0.21,0.21,0.89,0.89]
@@ -377,13 +409,25 @@ func _top(u,v: Dictionary,w: float) -> void:
 		var b := Color("091422",shade[i])
 		var x: float = cuts[i-1]
 		var end: float = cuts[i]
-		u.draw_primitive([Vector2(x,0),Vector2(end,0),Vector2(end,44),Vector2(x,44)],
+		_canvas.draw_primitive([Vector2(x,0),Vector2(end,0),Vector2(end,44),Vector2(x,44)],
 			[a,b,Color(b,b.a*0.82),Color(a,a.a*0.82)],[])
-		u.draw_primitive([Vector2(x,44),Vector2(end,44),Vector2(end,78),Vector2(x,78)],
+		_canvas.draw_primitive([Vector2(x,44),Vector2(end,44),Vector2(end,78),Vector2(x,78)],
 			[Color(a,a.a*0.82),Color(b,b.a*0.82),Color(b,0),Color(a,0)],[])
-	u.icon("shield",Vector2(32,31),46)
+	ArmyTheme.draw_resource_wc(_canvas,"shield",Rect2(9,8,46,46))
+	ArmyTheme.draw_resource_wc(_canvas,"soul",Rect2(229,7,46,46))
+	for key in _controls:
+		var r: Rect2 = _controls[key]
+		var text: String = {"speed":"%d×"%_appearance[2],"zoom_reset":"复位","help":"?"}.get(key,"")
+		var style := "ice" if key=="speed" and _appearance[2]==2 else "thin"
+		ArmyTheme.btn(_canvas,r,text,u.SANS,style,18 if key=="zoom_reset" else 21,hover==key)
+		if key=="mute":
+			_mark(_canvas,r.get_center(),"silent" if _appearance[3] else "mute",u.CREAM,.78)
+		elif key=="pause":
+			_mark(_canvas,r.get_center(),"menu" if _appearance[4] else "pause",u.CREAM,.78)
+
+
+func _top(u,v: Dictionary,w: float) -> void:
 	_meter(u,62,146,"%d / %d"%[v.city.gate_hp,C.GATE_HP],v.city.gate_hp,C.GATE_HP,Color("c98d64"))
-	u.icon("soul",Vector2(252,30),46)
 	_meter(u,279,128,"%d / %d"%[v.available_mana,v.city.mana_cap],v.available_mana,v.city.mana_cap,u.ICE)
 	if v.has("supply"):
 		SupplyUI.meter(u,v)
@@ -396,16 +440,30 @@ func _top(u,v: Dictionary,w: float) -> void:
 		u.label("0.25×" if u.continuous_field() else "城内 0.25×",slow_x,31,19,u.ICE,true)
 	elif u.get("precision") and u.playback_speed()==C.PRECISE_SPEED:
 		u.label("0.35×",slow_x,31,19,u.GOLD,true)
-	if not is_equal_approx(u.zoom_level(),1):
-		u.button("zoom_reset",Rect2(w-328,6,74,50),"复位")
-	for i in 4:
-		var key: String = ["speed","mute","pause","help"][i]
-		var r := Rect2(w-245+i*60,6,54,50)
-		u.button(key,r,["%d×"%u.speed,"","","?"][i],"ice" if i==0 and u.speed==2 else "",21)
-		if i==1:
-			_mark(u,r.get_center(),"silent" if u.sound.muted else "mute",u.CREAM,.78)
-		elif i==2:
-			_mark(u,r.get_center(),"menu" if v.paused else "pause",u.CREAM,.78)
+	var reset := not is_equal_approx(u.zoom_level(),1)
+	if not _appearance or w!=_appearance[0] or reset!=_appearance[1]:
+		_controls.clear()
+		if reset:
+			_controls.zoom_reset = Rect2(w-328,6,74,50)
+		for i in 4:
+			_controls[["speed","mute","pause","help"][i]] = Rect2(w-245+i*60,6,54,50)
+	var hover := ""
+	for key in _controls:
+		u.regions[key] = _controls[key]
+		if _controls[key].has_point(u.pointer):
+			hover = key
+	# canvas_items stretch is applied by the root viewport after CanvasItem
+	# transforms. Include it when allocating the offscreen texture.
+	var density := maxf(1.,float(u.get_viewport().size.y)/u.get_viewport_rect().size.y)
+	var pixels := Vector2i((Vector2(w,78)*density).ceil())
+	var appearance := [w,reset,u.speed,u.sound.muted,v.paused,hover,pixels]
+	if _appearance!=appearance:
+		_appearance = appearance
+		_cache.size = pixels
+		_canvas.scale = Vector2(pixels)/Vector2(w,78)
+		top_plate.scale = Vector2.ONE/_canvas.scale
+		_cache.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_canvas.queue_redraw()
 	u.rogue.strip(u,v.roguelike,Vector2(w-224,70),true)
 
 

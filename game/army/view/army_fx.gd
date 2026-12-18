@@ -13,6 +13,7 @@ const HOWL := Color("deefff")
 const ROUTINE := ["slash","spark","arrow","shot"]
 const RIM_SEGMENTS := 88
 const LIMIT := 256
+const Rampart = preload("res://army/view/army_rampart.gd")
 const Citadel = preload("res://army/view/army_citadel.gd")
 const HOME := Vector2(C.GATE_X-34,300)
 var pool: Array[Dictionary] = []
@@ -78,7 +79,7 @@ func _at(id: int) -> Vector2:
 
 
 func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE, seed_id := 0,
-		source := -1, siege := "") -> void:
+		source := -1, siege := "", impact_offset := Vector2.ZERO) -> void:
 	# On overflow reuse a short-lived strike before a control or boss effect.
 	var start := cursor
 	while pool[cursor].end > clock and pool[cursor].type not in ROUTINE:
@@ -100,6 +101,7 @@ func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE,
 	f.seed_id = seed_id
 	f.source = source
 	f.siege = siege
+	f.impact_offset = impact_offset
 	cursor = (cursor+1)%LIMIT
 
 
@@ -167,6 +169,7 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 				attack[id] = clock+0.28
 				var impact: Vector2
 				var siege := ""
+				var offset := Vector2.ZERO
 				if e.type == "hit":
 					hurt[e.target] = clock+0.20
 					if not last_seen.has(e.target):
@@ -176,6 +179,7 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 					var key: String = e.type.trim_suffix("_hit")
 					if key == "gate" and e.has("pos") and city.get("field",{}).has("wall_x"):
 						impact = e.pos
+						offset = Rampart.IMPACT_OFFSET
 					else:
 						impact = contact.call(key,lane) if contact.is_valid() else siege_anchor(key,lane)
 					siege = key+str(lane) if key == "post" else key
@@ -183,20 +187,20 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 				# Retain the target UID as well as the last known impact. The
 				# latter is authoritative once a victim dies in this very tick.
 				var victim: int = e.get("target",-1)
-				_add("spark",impact,0.22,Vector2.ZERO,Color("d88e74"),victim,id,siege)
+				_add("spark",impact,0.22,Vector2.ZERO,Color("d88e74"),victim,id,siege,offset)
 				if last_seen.has(id):
 					var actor: Dictionary = last_seen[id]
 					var origin: Vector2 = e.get("from",_at(id)) if siege=="gate" and city.get("field",{}).has("wall_x") else _at(id)
 					var tint := Color("e4beac") if actor.enemy else Color("dbe1dd")
 					match actor.kind:
 						"archer":
-							_add("arrow",origin,0.18,impact,Color("d4caba"),victim,id,siege)
+							_add("arrow",origin,0.18,impact,Color("d4caba"),victim,id,siege,offset)
 						"spider","enemy_spider","boss_broodmother":
-							_add("shot",origin,0.18,impact,Color("a7bf86"),victim,id,siege)
+							_add("shot",origin,0.18,impact,Color("a7bf86"),victim,id,siege,offset)
 						"necromancer","enemy_mage","boss_crypt_lich":
-							_add("shot",origin,0.18,impact,Color("9dcbd8"),victim,id,siege)
+							_add("shot",origin,0.18,impact,Color("9dcbd8"),victim,id,siege,offset)
 						_:
-							_add("slash",origin,0.14,impact,tint,victim,id,siege)
+							_add("slash",origin,0.14,impact,tint,victim,id,siege,offset)
 			"furnace_distill":
 				_add(e.type,Vector2(e.x,e.y),1.1,_home(city,"furnace"),FROST)
 			"boss_enrage":
@@ -657,7 +661,9 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 			continue
 		var t: float = (clock-f.start)/(f.end-f.start)
 		var p: Vector2 = project.call(f.p)
-		var shift := Vector2.ZERO
+		# Keep f.p and f.q in world space. Move only the projected contact,
+		# shared by a slash, projectile end and spark, never the source.
+		var shift: Vector2 = f.impact_offset
 		if shake_structures and f.siege != "" and f.siege != "gate":
 			shift = shake(f.siege)
 		if f.type in ["plate_block","thorn_reflect","poison_apply","poison_tick","net","frost_apply"] and last_seen.has(f.seed_id):

@@ -705,6 +705,7 @@ class BatchPose:
 	const PAPER := Vector2(97.5,116.5)
 	static var uv := {}
 	static var flat := PackedVector2Array()
+	static var pieces := {}
 
 	static func _static_init() -> void:
 		var size := SHEET.get_size()
@@ -728,12 +729,17 @@ class BatchPose:
 			canvas.draw_primitive([start+inner,end+inner,end-inner,start-inner],[tint],flat,SHEET)
 
 	func cut(id: String, src: Vector2, dst: Vector2, ang := 0.0, sz := Vector2.ONE, col := Color.WHITE):
-		var original: Rect2 = CUTS[id][1]
-		var a := original.position-src
-		var b := original.end-src
-		canvas.draw_set_transform_matrix(world*Transform2D(ang,sz,0,dst))
-		canvas.draw_primitive([a,Vector2(b.x,a.y),b,Vector2(a.x,b.y)],[col*body_tint],uv[id],SHEET)
-		canvas.draw_set_transform_matrix(world)
+		# The atlas pivot is local to the cut. Retain those four corners
+		# and move them together under the rig's existing world transform.
+		var piece: Array = pieces[id] if pieces.has(id) else []
+		if not piece or piece[0]!=src:
+			var original: Rect2 = CUTS[id][1]
+			var a := original.position-src
+			var b := original.end-src
+			piece = [src,PackedVector2Array([a,Vector2(b.x,a.y),b,Vector2(a.x,b.y)])]
+			pieces[id] = piece
+		var local: PackedVector2Array = piece[1]
+		canvas.draw_primitive(Transform2D(ang,sz,0,dst)*local,[col*body_tint],uv[id],SHEET)
 
 	func lines(points, col, width):
 		for i in range(1,points.size()):
@@ -962,8 +968,8 @@ static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dict
 
 static func _paint_body(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary) -> void:
 	if uses_rig(kind,a.enemy):
-		if kind in ["spider","enemy_spider","boss_iron_colossus","archer","bone_guard"] or (
-				a.has("draw_layer") and kind in ["skeleton","iron_guard"]):
+		if kind in ["spider","enemy_spider","boss_iron_colossus","archer","bone_guard",
+				"skeleton","iron_guard","armored"]:
 			var pose := _shared_batch if _shared_batch.canvas == null else BatchPose.new()
 			pose.render(canvas,kind,a)
 			canvas.draw_set_transform(Vector2.ZERO)
@@ -1994,11 +2000,14 @@ func seed_motion(uid: int, feet: Vector2, distance: float, dir: Vector2, clock: 
 	motion[uid] = {"last":feet,"distance":distance,"weight":weight,"dir":dir,"last_step":clock}
 
 
-func update_motion(units: Array, tick: int, delta: float, fx) -> void:
+func update_motion(units: Array, tick: int, delta: float, fx, view := Rect2(), defer_pose := false) -> void:
 	# The visible path is sampled once per visual tick, in unzoomed pixels.
 	# Multiple simulation updates between frames cannot advance a foot twice.
 	var next := {}
 	var alphas := {}
+	var clip := view.has_area()
+	var near := view.grow(165)
+	var bosses := view.grow(265)
 	for u in units:
 		var id: int = u.uid
 		var state: Dictionary = motion[id] if motion.has(id) else {"last":u.feet,"distance":0.0,"weight":0.0,
@@ -2041,11 +2050,27 @@ func update_motion(units: Array, tick: int, delta: float, fx) -> void:
 		next[id] = state
 		var target := float(wants_bar(u))
 		alphas[id] = target if paused or u.is_boss else move_toward(opacity.get(id,target),target,delta*8)
-		u.pose = pose_for(u,tick,state,fx,visual_variants)
-		if u.pose.has("variants"):
-			u.pose.variant_revision = _variant_revision
+		if clip and (defer_pose or not (bosses if u.is_boss else near).has_point(u.feet)):
+			# Keep the live direction available to travelling FX. Camera-only
+			# redraws and departures can resolve the full pose without a step.
+			u.pose = {"facing":u.facing_hint,"deferred":true}
+		else:
+			_pose(u,tick,state,fx)
 	motion = next
 	opacity = alphas
+
+
+func _pose(u: Dictionary, tick: int, state: Dictionary, fx) -> void:
+	u.pose = pose_for(u,tick,state,fx,visual_variants)
+	if u.get("mounts",NO_GRAFTS):
+		u.pose.mounts = u.mounts
+	if u.pose.has("variants"):
+		u.pose.variant_revision = _variant_revision
+
+
+func resolve_pose(u: Dictionary, tick: int, fx) -> void:
+	if u.pose.has("deferred"):
+		_pose(u,tick,motion[u.uid],fx)
 
 
 static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx, preferences := {}) -> Dictionary:
@@ -2144,7 +2169,7 @@ static func _exit(canvas: CanvasItem, entry: Dictionary, clock: float) -> void:
 
 
 func render_army(canvas: Node2D, units: Array, tick: int, fx, scenery := [], paint := Callable(),
-		include_exits := true) -> void:
+		include_exits := true, view := Rect2()) -> void:
 	c = canvas
 	for u in units:
 		var r := Vector2(clampf(u.height*0.42,22,57),u.height*0.102)
@@ -2156,8 +2181,10 @@ func render_army(canvas: Node2D, units: Array, tick: int, fx, scenery := [], pai
 			Ink.arc(c,Vector2.ZERO,36,0,TAU,40,ICE,3,true)
 			c.draw_set_transform(Vector2.ZERO)
 	if include_exits:
+		var bounds := view.grow(340)
 		for entry in fx.exits:
-			_exit(c,entry,fx.clock)
+			if not view.has_area() or bounds.has_point(entry.pose.pos):
+				_exit(c,entry,fx.clock)
 	# Keep contact geometry in rig order, then submit the soft halos together.
 	var lights := []
 	var item := 0
@@ -2196,6 +2223,7 @@ func render_army(canvas: Node2D, units: Array, tick: int, fx, scenery := [], pai
 		var alpha: float = opacity.get(u.uid,0)
 		if alpha > 0.01:
 			_bar(u.bar,u,alpha)
+	c.draw_set_transform(Vector2.ZERO)
 
 
 func _status(u: Dictionary, feet: Vector2, time: float, tick: int) -> void:
@@ -2227,34 +2255,109 @@ static func health_segments(u: Dictionary) -> Vector3:
 	return Vector3(health,cap-health,1.0-cap)
 
 
+# Local quads stay in the untextured batch. A separate mesh per soldier
+# would trade CPU work for one extra submission per health bar.
+class HealthBar:
+	var signature := []
+	var points: Array[PackedVector2Array] = []
+	var colors: Array[PackedColorArray] = []
+	var faded: Array[PackedColorArray] = []
+	var opacity := -1.
+
+	func quad(vertices: PackedVector2Array, tint: PackedColorArray) -> void:
+		points.append(vertices)
+		colors.append(tint)
+
+	func stroke(a: Vector2,b: Vector2,tint: Color,h: float,aa := false) -> void:
+		var normal := (b-a).orthogonal().normalized()
+		var edge := normal*(h*.5)
+		if aa:
+			var inner := normal*maxf(0,h*.5-.5)
+			var outer := edge+normal*.5
+			var fade := Color(tint,0)
+			quad([a+outer,b+outer,b+inner,a+inner],[fade,fade,tint,tint])
+			quad([a-outer,b-outer,b-inner,a-inner],[fade,fade,tint,tint])
+			if h<=1:
+				return
+			edge = inner
+		quad([a+edge,b+edge,b-edge,a-edge],[tint])
+
+	func cap(p: Vector2,r: float,color: Color) -> void:
+		if r<=4:
+			var x := Vector2(r*.42,0)
+			var y := Vector2(0,r)
+			var a := Vector2(0,r*.42)
+			var b := Vector2(r,0)
+			quad([p-x-y,p+x-y,p+x+y,p-x+y],[color])
+			quad([p+x-y,p+b-a,p+b+a,p+x+y],[color])
+			quad([p-x-y,p-b-a,p-b+a,p-x+y],[color])
+			return
+		var count := ceili(sqrt(r)*5)
+		var prev := Vector2.RIGHT
+		var fade := Color(color,0)
+		for i in range(1,count+1):
+			var next := Vector2.from_angle(i*TAU/count)
+			quad([p,p+prev*(r-.4),p+next*(r-.4),p],[color])
+			quad([p+prev*(r-.4),p+prev*(r+.4),p+next*(r+.4),p+next*(r-.4)],[color,fade,fade,color])
+			prev = next
+
+	func draw(canvas: CanvasItem, origin: Vector2, alpha: float) -> void:
+		if alpha!=opacity and alpha<1.:
+			faded.clear()
+			for group in colors:
+				var tints := PackedColorArray()
+				for color in group:
+					tints.append(Color(color,color.a*alpha))
+				faded.append(tints)
+			opacity = alpha
+		var paint := colors if alpha>=1. else faded
+		canvas.draw_set_transform(origin)
+		for i in points.size():
+			canvas.draw_primitive(points[i],paint[i],[])
+
+
 func _bar(p: Vector2, u: Dictionary, alpha: float) -> void:
 	var width := _bar_width(u)
+	var left := (p-Vector2(width*.5,0)).round()
+	var state: Dictionary = motion[u.uid]
+	var key := [u.hp,u.initial_max_hp,u.current_max_hp,u.enemy,width,u.mounts,c.scale]
+	if not state.has("bar") or state.bar.signature!=key:
+		var geometry := HealthBar.new()
+		geometry.signature = key
+		_build_bar(geometry,u,width)
+		state.bar = geometry
+	state.bar.draw(c,left,alpha)
+
+
+static func _build_bar(bar: HealthBar, u: Dictionary, width: float) -> void:
 	var h := 6.0 if u.is_boss else 4.0
-	var left := (p-Vector2(width*0.5,0)).round()
 	var parts := health_segments(u)*width
 	var tint := Color("d65f57") if u.enemy else Color("60ccca")
-	var edge_color := Color("101523",alpha*.92)
-	var empty := Color("462435" if u.enemy else "18333a",alpha*.87)
+	var edge_color := Color("101523",.92)
+	var empty := Color("462435" if u.enemy else "18333a",.87)
+	var left := Vector2.ZERO
+	var end := Vector2(width,0)
 	if u.is_boss:
-		capsule(c,left,width,h+2.5,edge_color)
-		capsule(c,left,width,h,empty)
+		for color: Color in [edge_color,empty]:
+			var thick := h+2.5 if color==edge_color else h
+			bar.stroke(left,end,color,thick,true)
+			bar.cap(left,thick*.5,color)
+			bar.cap(end,thick*.5,color)
 	else:
-		# At four pixels high use a bevel instead of four separate cap fans.
-		var end := left+Vector2(width,0)
 		var d := Vector2(0,3.25)
-		c.draw_primitive([left-d,end-d,end+d,left+d],[edge_color],[])
+		bar.quad([left-d,end-d,end+d,left+d],[edge_color])
 		for side in [-1,1]:
 			var at := left if side<0 else end
 			var tip := at+Vector2(2*side,0)
-			c.draw_primitive([at-d,tip-Vector2.DOWN,tip+Vector2.DOWN,at+d],[edge_color],[])
-		Ink.line(c,left,end,empty,h)
-	Ink.line(c,left,left+Vector2(parts.x,0),Color(tint,alpha),h)
-	Ink.line(c,left+Vector2(0,-h*0.35),left+Vector2(parts.x,-h*0.35),Color(tint.lightened(0.52),alpha),1)
-	if parts.z > 0:
+			bar.quad([at-d,tip-Vector2.DOWN,tip+Vector2.DOWN,at+d],[edge_color])
+		bar.stroke(left,end,empty,h)
+	bar.stroke(left,Vector2(parts.x,0),tint,h)
+	bar.stroke(Vector2(0,-h*.35),Vector2(parts.x,-h*.35),tint.lightened(.52),1)
+	if parts.z>0:
 		var edge := width-parts.z
-		Ink.line(c,left+Vector2(edge,0),left+Vector2(width,0),Color("50475f",alpha),h)
-		while edge < width:
-			Ink.line(c,left+Vector2(edge,h*0.5),left+Vector2(minf(edge+3,width),-h*0.5),Color("b0a1b4",alpha),1,true)
+		bar.stroke(Vector2(edge,0),end,Color("50475f"),h)
+		while edge<width:
+			bar.stroke(Vector2(edge,h*.5),Vector2(minf(edge+3,width),-h*.5),Color("b0a1b4"),1,true)
 			edge += 4
 
 

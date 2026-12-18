@@ -120,6 +120,12 @@ var last_back_ms := -1000
 var recycle_time := 0.0
 
 
+# Own the viewport caches even in lightweight views that override _ready.
+func _init() -> void:
+	add_child(camp_art)
+	add_child(minimap)
+
+
 func _ready() -> void:
 	SANS.allow_system_fallback = false
 	SERIF.allow_system_fallback = false
@@ -132,8 +138,9 @@ func _ready() -> void:
 	scout_marks.show_behind_parent = true
 	add_child(scout_marks)
 	scout_marks.draw.connect(_draw_scout_marks)
-	add_child(camp_art)
-	add_child(minimap)
+	move_child(camp_art,-1)
+	hud.attach_top(self)
+	move_child(minimap,-1)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
 	var archive := profile.load_profile(profile_slot)
@@ -325,7 +332,10 @@ func transition() -> void:
 	rogue = RogueUI.new()
 	rogue.expanded = phase == PREP and rogue.pending(self)
 	reward = RewardUI.new()
+	if hud.top_plate:
+		hud.top_plate.free()
 	hud = Hud.new()
+	hud.attach_top(self)
 	message_time = 0
 	regions.clear()
 	if phase == BATTLE:
@@ -1130,8 +1140,14 @@ func tell(s: String) -> void:
 
 
 func _draw() -> void:
+	camp_art.requested = false
+	_draw_page()
+	camp_art.visible = camp_art.requested
+	hud.top_plate.visible = phase==BATTLE and not (world or migration_left>0 or in_hub or _film())
+
+
+func _draw_page() -> void:
 	regions.clear()
-	camp_art.hide()
 	minimap.reserve(self)
 	_tray_page = _tray_mode()
 	if scout_marks:

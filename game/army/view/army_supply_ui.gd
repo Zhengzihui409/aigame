@@ -180,10 +180,9 @@ func draw(u) -> void:
 # Free-field inspector uses the stock ledger with locked units removed.
 func field_camps(u) -> void:
 	# A late run can devote all three plots to barracks.
-	var compact: bool = u.view.city.barracks.size()>4
-	var width := 103 if compact else 129
-	var split := 54 if compact else 72
 	u.camp_art.sync(u,true)
+	var width: int = u.camp_art.card_width()
+	var split: int = u.camp_art.card_split()
 	for i in u.view.city.barracks.size():
 		var b: Dictionary = u.view.city.barracks[i]
 		var x: int = 18+(width+8)*i

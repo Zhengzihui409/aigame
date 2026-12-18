@@ -2,23 +2,23 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dvsofisa702w3"
-path="res://.godot/imported/quay_stream.png-f83aef651bca39d291ee560937d8bbaa.ctex"
+uid="uid://dgj6sw0lpinvc"
+path="res://.godot/imported/courtyard_street.webp-7d5a3826debd0c3aea926deeaea7fa98.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://army/art/rampart/quay_stream.png"
-dest_files=["res://.godot/imported/quay_stream.png-f83aef651bca39d291ee560937d8bbaa.ctex"]
+source_file="res://army/art/rampart/courtyard_street.webp"
+dest_files=["res://.godot/imported/courtyard_street.webp-7d5a3826debd0c3aea926deeaea7fa98.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
 compress/high_quality_mode=0
-compress/lossy_quality=0.94
+compress/lossy_quality=0.93
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

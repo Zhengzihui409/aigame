@@ -8,6 +8,7 @@ var cache := SubViewport.new()
 var canvas := Node2D.new()
 var rows := []
 var combat := false
+var requested := false
 # Six visible selection faces and at most two per saved squad.
 const TILE := 72
 const COLUMNS := 7
@@ -52,7 +53,7 @@ func sync(u, in_battle: bool) -> void:
 		var kind: String = c.get("kind","")
 		var organs: Array = c.get("organs",[])
 		next.append([kind,organs,u.creation_variants(kind,organs) if kind else {},b.policy,b.behavior])
-	var density := maxf(1.0,get_screen_transform().y.length()/scale.y)
+	var density := maxf(1.,float(u.get_viewport().size.y)/u.get_viewport_rect().size.y)
 	var pixels := Vector2i((AREA*density).ceil())
 	if combat!=in_battle or next!=rows or cache.size!=pixels:
 		combat = in_battle
@@ -63,7 +64,7 @@ func sync(u, in_battle: bool) -> void:
 		cache.render_target_update_mode = SubViewport.UPDATE_ONCE
 		canvas.queue_redraw()
 	cursor = 0
-	show()
+	requested = true
 
 
 # Batch only the art. Counts, orders and selection rings stay live.
@@ -94,11 +95,19 @@ func _paint_faces() -> void:
 		Actors.draw_portrait(portraits,data[0],data[1],stamp[1],false,false,data[2])
 
 
+func card_width() -> int:
+	return 103 if combat and rows.size()>4 else 129
+
+
+func card_split() -> int:
+	return 54 if combat and rows.size()>4 else 72
+
+
 func _paint() -> void:
 	var u = get_parent()
-	var compact := combat and rows.size()>4
-	var width := 103 if compact else 129
-	var split := 54 if compact else 72
+	var width := card_width()
+	var split := card_split()
+	var compact := width==103
 	for i in rows.size():
 		var r: Array = rows[i]
 		var x := 4+(width+8)*i

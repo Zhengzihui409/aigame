@@ -2,23 +2,23 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cljt3ek8yqb7g"
-path="res://.godot/imported/wall_apron.png-bfabad2f1802707ce3824b788306f92b.ctex"
+uid="uid://b3bse6p8go4f1"
+path="res://.godot/imported/rampart_props_wc.png-87f21d9a7dcd5023317a08889a13e8af.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://army/art/rampart/wall_apron.png"
-dest_files=["res://.godot/imported/wall_apron.png-bfabad2f1802707ce3824b788306f92b.ctex"]
+source_file="res://army/art/rampart/rampart_props_wc.png"
+dest_files=["res://.godot/imported/rampart_props_wc.png-87f21d9a7dcd5023317a08889a13e8af.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
 compress/high_quality_mode=0
-compress/lossy_quality=0.94
+compress/lossy_quality=0.93
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

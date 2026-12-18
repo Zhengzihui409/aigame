@@ -38,6 +38,8 @@ var _streams := []
 var _layout := {}
 var _margin := Vector2.ZERO
 var _random := RandomNumberGenerator.new()
+var _deck_random := RandomNumberGenerator.new()
+var _rings := {}
 
 
 func _init() -> void:
@@ -55,8 +57,9 @@ func _init() -> void:
 	_deck.draw.connect(func():
 		if wall.visible and _streams.size()==2:
 			_bridge(_deck,_streams[0],_streams[1]))
-	add_child(wall.east)
-	wall.east.visible = false
+	# Separate retained canvases let the renderer cull each flank independently.
+	add_child(wall.north_pines)
+	add_child(wall.south_brook)
 	add_child(wall)
 	_brush.draw.connect(_floor)
 	_detail.draw.connect(_shore)
@@ -83,7 +86,6 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 		overview.roads.append(PackedVector2Array([to_world*(city*road[0]),to_world*(city*road[1])]))
 	var paint := _brush.material as ShaderMaterial
 	wall.visible = layout.has("wall_x")
-	wall.east.visible = wall.visible
 	paint.set_shader_parameter("interior",wall.visible)
 	_margin = Vector2(width/SCALE.x+8,300)
 	if wall.visible:
@@ -306,15 +308,15 @@ func _shore() -> void:
 	c.draw_rect(_floor_rect() if wall.visible else land.grow(370),shade)
 
 
-func _slab(c: Node2D, p: Vector2, s: Vector2, tint: Color) -> void:
+func _slab(c: Node2D, p: Vector2, s: Vector2, tint: Color, rng := _random) -> void:
 	if wall.visible:
 		# Whole weathered cobbles taken from the open courtyard. Vary the
 		# silhouette and fade to moss where the approach meets the road.
-		var q := p+Vector2(_random.randf_range(-3,3),_random.randf_range(-2,2))
+		var q := p+Vector2(rng.randf_range(-3,3),rng.randf_range(-2,2))
 		var w := s.x*.52
 		var h := s.y*.52
-		var r := _random.randf_range(-.17,.17)
-		var uv := Rect2(465+_random.randi_range(0,3)*56,611+_random.randi_range(0,1)*26,62,25)
+		var r := rng.randf_range(-.17,.17)
+		var uv := Rect2(465+rng.randi_range(0,3)*56,611+rng.randi_range(0,1)*26,62,25)
 		var down := Vector2(-3,h)
 		var side := Vector2(w,r*h)
 		var ink := Color(tint,tint.a*.77)
@@ -323,12 +325,12 @@ func _slab(c: Node2D, p: Vector2, s: Vector2, tint: Color) -> void:
 		c.draw_primitive([q-down-side,q-down+side,q+down+side,q+down-side],[ink,edge,ink,ink],
 			[uv.position/tex,Vector2(uv.end.x,uv.position.y)/tex,uv.end/tex,Vector2(uv.position.x,uv.end.y)/tex],YARD)
 		return
-	var jitter := Vector2(_random.randf_range(-2,2),_random.randf_range(-1,1))
+	var jitter := Vector2(rng.randf_range(-2,2),rng.randf_range(-1,1))
 	var a := p-s*0.5+jitter
 	var b := a+Vector2(s.x-2,0)
 	var d := a+Vector2(-4,s.y-2)
 	var e := d+Vector2(s.x-3,0)
-	var at := Vector2(_random.randf_range(191,364),_random.randf_range(245,280))
+	var at := Vector2(rng.randf_range(191,364),rng.randf_range(245,280))
 	var uv := PackedVector2Array()
 	for corner: Vector2 in [Vector2.ZERO,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN]:
 		uv.append((at+corner*Vector2(24,11))/Vector2(650,365))
@@ -376,6 +378,7 @@ func _bridge(c: Node2D, north: Rect2, south: Rect2) -> void:
 	_shade(c,gap.get_center(),gap.size*1.8)
 	if not wall.visible:
 		_scatter.flush(c)
+	_deck_random.seed = 40189
 	var slab := gap.size/Vector2(10,5)
 	if wall.visible:
 		# Unskew the original stone bridge and blend both ends into the
@@ -401,15 +404,16 @@ func _bridge(c: Node2D, north: Rect2, south: Rect2) -> void:
 		for i in 5:
 			for j in [0,9]:
 				var p := gap.position+slab*Vector2(j+0.5,i+0.5)
-				for k in _random.randi_range(2,5):
+				for k in _deck_random.randi_range(2,5):
 					var fade := Color("ccc0aa",.86-.2*k)
-					_slab(c,p+Vector2(k*slab.x*(-1 if j==0 else 1),0),slab,fade)
+					_slab(c,p+Vector2(k*slab.x*(-1 if j==0 else 1),0),slab,fade,_deck_random)
 	else:
 		c.draw_rect(gap,Color("46434a"))
 		for i in 5:
 			for j in 10:
 				var p := gap.position+slab*Vector2(j+0.5,i+0.5)
-				_slab(c,p,slab+Vector2.ONE,Color("dfd7d6"))
+				_slab(c,p,slab+Vector2.ONE,Color("dfd7d6"),_deck_random)
+	var corners: Array[Rect2] = []
 	var highlights := PackedVector2Array()
 	for y in [gap.position.y,gap.end.y]:
 		for j in 10:
@@ -419,16 +423,18 @@ func _bridge(c: Node2D, north: Rect2, south: Rect2) -> void:
 				var w := slab.x
 				var out := Rect2(p-Vector2(w*.51,h),Vector2(w*1.03,h+6))
 				if j in [0,9]:
-					c.draw_texture_rect_region(CUTS,out,Rect2(752,449,26,39))
+					corners.append(out)
 				else:
 					c.draw_texture_rect_region(YARD,out,Rect2(1340+32*(j%4),351,34,21))
 					highlights.append_array([out.position,out.position+Vector2(out.size.x,0)])
 				continue
 			Landscape._quad(c,Rect2(p-Vector2(slab.x*0.5,h),Vector2(slab.x,h+4)),[Color("dde1eb")],YARD,Rect2(.837,.39,.038,.029))
-			_slab(c,p-Vector2(0,h),Vector2(slab.x,10),Color("b7b6c0"))
+			_slab(c,p-Vector2(0,h),Vector2(slab.x,10),Color("b7b6c0"),_deck_random)
 			Landscape._quad(c,Rect2(p.x+slab.x*.5,p.y-h,1.5,h),[DARK],YARD,Rect2(.83,.39,.004,.033))
-	if highlights:
-		c.draw_multiline(highlights,Color("cabda4"),1.4,true)
+	for corner in corners:
+		c.draw_texture_rect_region(CUTS,corner,Rect2(752,449,26,39))
+	for i in range(0,highlights.size(),2):
+		Ink.line(c,highlights[i],highlights[i+1],Color("cabda4"),1.4,true)
 
 
 # Merge the clipped stones once. A character behind them only changes tint.
@@ -491,6 +497,34 @@ static func ring(c: Node2D, p: Vector2, radius: Vector2, color: Color, fraction 
 		c.draw_polyline(pts,color,2.6,true)
 
 
+# Feather both sides of each ellipse along its normal. The dark backing
+# and coloured stroke share a mesh, with live alpha applied at submission.
+func _halo(c: Node2D, p: Vector2, radius: Vector2, color: Color, broken: bool) -> void:
+	var band := clampi(roundi(c.get_screen_transform().x.length()*4),2,12)
+	var key := [radius,Color(color,1),broken,band]
+	if not _rings.has(key):
+		var mesh := Scatter.new()
+		var feather := 4./band
+		for stroke in ([1] if broken else [0,1]):
+			var tint := Color(color,1) if stroke else Color(DARK,.78)
+			var width := (1.3 if stroke else 2.5)-feather*.5
+			for j in 57:
+				var dir := Vector2.from_angle(-PI*.5+TAU*j/56)
+				var center := radius*dir
+				var normal := (dir/radius).normalized()
+				var first := mesh.points.size()
+				for offset: float in [-width-feather,-width,width,width+feather]:
+					mesh.points.append(center+normal*offset)
+					mesh.coords.append(Vector2.ZERO)
+					mesh.colors.append(Color(tint,0.) if absf(offset)>width else tint)
+				if j==0 or (broken and ((j-1)%5>=3 or j>53)):
+					continue
+				for k in range(first,first+3):
+					mesh.indices.append_array([k-4,k-3,k,k,k-3,k+1])
+		_rings[key] = mesh.bake()
+	c.draw_mesh(_rings[key],null,Transform2D(0,p),Color(Color.WHITE,color.a))
+
+
 func shrine(c: Node2D, post: Dictionary, time: float) -> void:
 	var p: Vector2 = xf*post.pos
 	var hostile: bool = post.owner=="enemy"
@@ -500,14 +534,14 @@ func shrine(c: Node2D, post: Dictionary, time: float) -> void:
 	var contested: bool = post.contested
 	var t := time*5.2
 	var pulse := .58+.39*sin(t*2.4) if contested else .91+.07*sin(t)
-	ring(c,p,radius,Color(tint,0.55*pulse),1.,contested)
+	_halo(c,p,radius,Color(tint,0.55*pulse),contested)
 	if post.progress>0 and post.progress<1:
 		var claim := FIRE if post.claim=="enemy" else FROST
 		ring(c,p,radius-Vector2(8,5),claim,post.progress)
 	_shade(c,p,Vector2(170,65))
 	var base := Rect2(p-Vector2(57,46),Vector2(114,66))
 	Art.draw_building_wc(c,"empty",base)
-	ring(c,p-Vector2(0,10),Vector2(32,16),Color(tint,.88),1.,contested)
+	_halo(c,p-Vector2(0,10),Vector2(32,16),Color(tint,.88),contested)
 	var q := p-Vector2(0,28)
 	if lit:
 		c.draw_texture_rect(HALO,Rect2(q-Vector2(58,64),Vector2(116,119)),false,Color(tint,.76*pulse))

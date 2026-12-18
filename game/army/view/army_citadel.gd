@@ -36,6 +36,64 @@ var work_left := 0.0
 var routes := {}
 
 
+# Each site retains its own paint order. A lower roof may cover a higher
+# doorstep, so never sort the whole town by texture.
+class Site extends Node2D:
+	var masonry := Node2D.new()
+	var lamps := Node2D.new()
+	var badges := Node2D.new()
+	var effects := Node2D.new()
+	var foundation := []
+	var portrait := []
+	var place: Dictionary
+	var building: Dictionary
+	var camp: Dictionary
+	var variants: Dictionary
+	var time: float
+	var selected: bool
+	var point: Vector2
+	var town
+
+	func _init() -> void:
+		show_behind_parent = true
+		hide()
+		add_child(masonry)
+		add_child(lamps)
+		add_child(badges)
+		add_child(effects)
+		masonry.draw.connect(func(): town._base(masonry,point,place,building))
+		lamps.draw.connect(func(): town._lamps(lamps,point,place,building,camp,time))
+		badges.draw.connect(func():
+			if camp and camp.get("card",{}):
+				town._portraits(badges,point,camp,variants))
+		effects.draw.connect(func(): town._effects(effects,point,place,building,time,selected))
+
+	func sync(city, at: Vector2, site: Dictionary, house: Dictionary, barrack: Dictionary,
+			choices: Dictionary, clock: float, chosen: bool) -> void:
+		town = city
+		point = at
+		place = site
+		building = house
+		camp = barrack
+		variants = choices
+		time = clock
+		selected = chosen
+		var kind: String = place.get("kind","")
+		var next := [kind,building.get("level",1),point,building.get("damaged",false),
+			building.get("destroyed",false),town.plot_light[place.plot] if not kind else 0.]
+		if next!=foundation:
+			foundation = next
+			masonry.queue_redraw()
+		var icon := [point,camp.get("card",{}),camp.get("pending_card",{}),
+			camp.get("lane",0),camp.get("progress",0.),variants] if camp else []
+		if icon!=portrait:
+			portrait = icon.duplicate(true)
+			badges.queue_redraw()
+		lamps.queue_redraw()
+		effects.queue_redraw()
+		show()
+
+
 func _init() -> void:
 	for i in PATHS.size():
 		var path: Array = PATHS[i]
@@ -685,48 +743,78 @@ func _hearth(c: Node2D, p: Vector2, level: int, time: float) -> void:
 		c.draw_texture_rect(Actors.HALO,Rect2(q-Vector2(31,49),Vector2(62,64)),false,Color(ICE,heat))
 
 
+func _base(c: Node2D, p: Vector2, place: Dictionary, building: Dictionary) -> void:
+	var kind: String = place.get("kind","")
+	var level: int = building.get("level",1)
+	if kind:
+		_grounding(c,p,kind,level)
+	facade(c,p,kind,level,plot_light[place.plot] if not kind else 0.)
+
+
+func _lamps(c: Node2D, p: Vector2, place: Dictionary, building: Dictionary, camp: Dictionary, time: float) -> void:
+	var kind: String = place.get("kind","")
+	if kind:
+		_growth(c,p,building.get("level",1),kind,time,camp.get("lane",0))
+
+
+func _effects(c: Node2D, p: Vector2, place: Dictionary, building: Dictionary, time: float, selected: bool) -> void:
+	var kind: String = place.get("kind","")
+	if kind == "morgue":
+		_niches(c,p,building.capacity,place.occupied,time)
+	if kind == "furnace":
+		_hearth(c,p,building.get("level",1),time)
+	if selected:
+		_ring(c,p,79,ICE,time*0.23)
+	if work_left > 2 and work_site == place.spot and kind != "workshop":
+		_scaffold(c,p,(3.2-work_left)/1.2,time)
+	elif building.has("build_progress") and building.build_progress < 1:
+		_scaffold(c,p,building.build_progress,time)
+
+
 func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
-		time: float, visible: Rect2, variants := {}) -> void:
+		time: float, visible: Rect2, variants := {}, sites := []) -> void:
 	var city: Dictionary = state.city
-	for place in _display_sites(city):
+	var places := _display_sites(city)
+	for i in places.size():
+		var place: Dictionary = places[i]
 		var key := key_of(place)
-		var kind: String = place.get("kind","")
-		var spot: Vector2 = place.spot
-		var p := xf*spot
-		var building: Dictionary = city.buildings.get(key,{})
-		var level: int = building.get("level",1)
+		var p := xf*Vector2(place.spot)
 		if not visible.intersects(Rect2(p-Vector2(108,258),Vector2(216,304))):
+			if sites:
+				sites[i].hide()
 			continue
-		if kind != "":
-			_grounding(c,p,kind,level)
-		facade(c,p,kind,level,plot_light[place.plot] if kind == "" else 0.0)
-		if kind != "":
-			var lane: int = city.barracks[place.slot].lane if place.slot >= 0 else 0
-			_growth(c,p,level,kind,time,lane)
-		if place.get("slot",-1) >= 0:
-			var b: Dictionary = city.barracks[place.slot]
-			if not b.get("card",{}).is_empty():
-				_portraits(c,p,b,variants)
-		if kind == "morgue":
-			_niches(c,p,building.capacity,place.occupied,time)
-		if kind == "furnace":
-			_hearth(c,p,level,time)
-		if (place.type == "plot" and place.plot == overlay.get("selected_city_plot",-1)) or key == overlay.get("selected_city_id",""):
-			_ring(c,p,79,ICE,time*0.23)
-		if work_left > 2 and work_site == spot and kind != "workshop":
-			_scaffold(c,p,(3.2-work_left)/1.2,time)
-		elif building.has("build_progress") and building.build_progress < 1:
-			_scaffold(c,p,building.build_progress,time)
+		var building: Dictionary = city.buildings.get(key,{})
+		var camp: Dictionary = city.barracks[place.slot] if place.get("slot",-1)>=0 else {}
+		var selected: bool = (place.type=="plot" and place.plot==overlay.get("selected_city_plot",-1)) or key==overlay.get("selected_city_id","")
+		if sites:
+			sites[i].sync(self,p,place,building,camp,variants,time,selected)
+		else:
+			# Legacy plates also paint atmosphere on the parent before the town.
+			_base(c,p,place,building)
+			_lamps(c,p,place,building,camp,time)
+			if camp and camp.get("card",{}):
+				_portraits(c,p,camp,variants)
+			_effects(c,p,place,building,time,selected)
+	for i in range(places.size(),sites.size()):
+		sites[i].hide()
 	for resident in residents:
 		var p := xf*Vector2(resident.p)
 		var ghost: bool = resident.kind == "ghost"
 		var alert: bool = resident.mood == "alert"
 		var t: float = resident.clock
 		var size := Vector2(51,51) if ghost else Vector2(51,68)
-		c.draw_texture_rect(Actors.SHADOW,Rect2(p-Vector2(23,6),Vector2(46,13)),false)
+		var shadow := Rect2(p-Vector2(23,6),Vector2(46,13))
 		p.y -= 8+sin(t*3)*4 if ghost else (0.0 if alert else absf(sin(t*7))*2)
+		var lamp := p+Vector2(19 if resident.out else -19,-16 if not alert else -27)
+		var body := Rect2(-size*Vector2(.5,1),size)
+		var pose := Transform2D(-.52,p+Vector2(14,0)) if ghost and alert else Transform2D(0,p)
+		var bounds := shadow.merge(pose*body)
 		if ghost:
-			var lamp := p+Vector2(19 if resident.out else -19,-16 if not alert else -27)
+			bounds = bounds.merge(Rect2(lamp-Vector2(37,37),Vector2(74,74)))
+		if not visible.intersects(bounds):
+			continue
+		c.draw_texture_rect(Actors.SHADOW,shadow,false)
+		if ghost:
 			c.draw_texture_rect(Actors.HALO,Rect2(lamp-Vector2(37,37),Vector2(74,74)),false,
 				Color("ffd384",0.88 if alert else 0.53))
 			if alert:

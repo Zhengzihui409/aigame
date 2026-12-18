@@ -67,6 +67,7 @@ var _zoom := 1.0
 var _cam_x := 0.0
 var _in_city := false
 var _citadel := Citadel.new()
+var _sites: Array[Citadel.Site] = []
 var _open := OpenField.new()
 var _layout := {}
 var _preview := false
@@ -94,6 +95,10 @@ func _init() -> void:
 	add_child(_open)
 	add_child(_ground)
 	add_child(_field)
+	for i in Citadel.FIXED.size()+Citadel.PLOTS.size():
+		var site := Citadel.Site.new()
+		_sites.append(site)
+		_field.add_child(site)
 	set_viewport_size(Vector2(1280,720))
 
 
@@ -129,6 +134,8 @@ func _sync_layout() -> void:
 	if _open.visible:
 		_open.configure(_layout,_city_projection(),_width,_state.wave.get("theme",""))
 	if changed:
+		for site in _sites:
+			site.hide()
 		_street.visible = not _layout.has("wall_x")
 		_street.queue_redraw()
 		_ground.queue_redraw()
@@ -317,6 +324,8 @@ func reset_view_zoom() -> void:
 
 
 func set_visual_variants(map: Dictionary) -> void:
+	if map == _visual_variants:
+		return
 	_visual_variants = map.duplicate(true)
 	if _actors.has_method("set_visual_variants"):
 		_actors.call("set_visual_variants",_visual_variants)
@@ -611,7 +620,10 @@ func _refresh(delta := 0.0, snapshot := {}) -> void:
 				# HUD and stage read the same public data for this tick. Depth
 				# sorting and render fields belong exclusively to the stage.
 				_state = snapshot.duplicate()
-				_state.units = snapshot.units.map(func(row): return row.duplicate())
+				var rows: Array = snapshot.units.duplicate()
+				for i in rows.size():
+					rows[i] = rows[i].duplicate()
+				_state.units = rows
 			else:
 				_state = _battle.ui_state()
 			_sync_layout()
@@ -635,7 +647,10 @@ func _refresh(delta := 0.0, snapshot := {}) -> void:
 			_glide(delta)
 		var hover = _overlay.get("hover_world")
 		_actors.hovered = _at_pixel(world_to_screen(hover)).get("uid",-1) if hover is Vector2 and hover.is_finite() else -1
-		_actors.update_motion(_state.units,_state.tick,delta,_fx)
+		# A shared final-step snapshot is followed by tick_visual. Resolve
+		# poses after gliding, or on demand for a camera-only redraw or death.
+		var view := _visible_area() if _layout.has("wall_x") else Rect2()
+		_actors.update_motion(_state.units,_state.tick,delta,_fx,view,not snapshot.is_empty())
 	if not _state.is_empty():
 		var boss: bool = _state.units.any(func(u): return u.is_boss)
 		var danger: bool = _state.city.gate_hp < 0.35*_state.get("gate_max_hp",C.GATE_HP) or boss
@@ -1123,6 +1138,8 @@ func consume_events(events: Array, snapshot := {}) -> void:
 			_citadel.busy(Citadel.anchor(e.instance_id,city))
 		elif e.type == "city_repair":
 			_repaired = true
+		elif e.type in ["kill","despawn","recycle"] and _layout.has("wall_x") and _by_id.has(e.uid):
+			_actors.resolve_pose(_by_id[e.uid],_state.tick,_fx)
 		elif e.type == "furnace_distill":
 			_citadel.flare_furnace()
 	if _layout.has("wall_x"):
@@ -1143,7 +1160,9 @@ func tick_visual(delta: float, paused: bool) -> void:
 
 
 func set_overlay(overlay: Dictionary) -> void:
-	if _overlay != overlay and not _layout:
+	if _overlay == overlay:
+		return
+	if not _layout:
 		_dirty = true
 	_overlay = overlay.duplicate(true)
 	_position_layers()
@@ -1802,9 +1821,12 @@ func _paint_open_field() -> void:
 	var time := _fx.clock
 	var view := _visible_area()
 	var gate := _map(_layout.gate)
-	if view.position.x < -60:
-		_citadel.paint(c,_city_projection(),_state,_overlay,time,view,_visual_variants)
 	var continuous := _layout.has("wall_x")
+	if view.position.x < -60:
+		_citadel.paint(c,_city_projection(),_state,_overlay,time,view,_visual_variants,_sites if continuous else [])
+	elif continuous:
+		for site in _sites:
+			site.hide()
 	var near_gate := not continuous and view.grow(310).has_point(gate)
 	if near_gate:
 		_castle_back()
@@ -1814,8 +1836,12 @@ func _paint_open_field() -> void:
 		if view.grow(post.radius*OpenField.SCALE.x+32).has_point(_map(post.pos)):
 			_open.shrine(c,post,time)
 	var visible_units := []
+	var near := view.grow(165)
+	var bosses := view.grow(265)
 	for u in _state.units:
-		if view.grow(265 if u.is_boss else 165).has_point(u.feet):
+		if (bosses if u.is_boss else near).has_point(u.feet):
+			if continuous:
+				_actors.resolve_pose(u,_state.tick,_fx)
 			if continuous and not u.enemy and u.feet.x < 64:
 				_open.wall.passage(c,u,time)
 			visible_units.append(u)
@@ -1859,7 +1885,7 @@ func _paint_open_field() -> void:
 		_open.wall.face(c,view)
 		_open.wall.feedback(c,view,time,_state,_preview)
 		actors = outside
-	_actors.render_army(c,actors,_state.tick,_fx,layers,_open.scenery)
+	_actors.render_army(c,actors,_state.tick,_fx,layers,_open.scenery,true,view)
 	for u in visible_units:
 		if u.frost_until>_state.tick:
 			_fx.frost_ring(c,u.feet,u.uid)

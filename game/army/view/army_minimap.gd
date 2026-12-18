@@ -10,7 +10,7 @@ const GOLD := Color("ffd389")
 const INK := Color("111827")
 const PAPER := Color("fff2cf")
 const KEY := "overview"
-enum { WARNING, NEUTRAL, OWNED, LOST, CONTESTED, ALLY, SELECTED, CROWN }
+enum { WARNING, NEUTRAL, OWNED, LOST, CONTESTED, ALLY, SELECTED, CROWN, HIT, CRITICAL }
 const CELL := Vector2(20,20)
 var marks := Node2D.new()
 var lens := Node2D.new()
@@ -109,8 +109,16 @@ func sync(u) -> void:
 	for item in layout.get("dangers",[alert]):
 		if item.get("level",0)>0:
 			threats[item.pos] = maxi(item.level,threats.get(item.pos,0))
+	# Keep one entry per world hit, even when two project onto the same pixel.
+	# Picking always uses the freshest world positions, including skipped frames.
+	danger = alert
+	alarms = threats
+	var pixels := PackedVector3Array()
+	for pos: Vector2 in threats:
+		var at := (projection*pos).round()
+		pixels.append(Vector3(at.x,at.y,threats[pos]))
 	var incoming := entrances(v.wave.plan if combat else u.run.d.wave.plan,tick,layout.has("wall_x"))
-	var signature := [combat,units.size(),units.back().uid if units else 0,threats,
+	var signature := [combat,units.size(),units.back().uid if units else 0,pixels,
 		incoming,u.field.ids.duplicate(),layout.posts]
 	if changed or not visible or signature!=_dirty or tick<_last_tick or tick-_last_tick>=C.TICK_HZ*.1:
 		_dirty = signature
@@ -121,8 +129,6 @@ func sync(u) -> void:
 				var anchor: Vector2 = projection*pos
 				if not approaches.any(func(p): return anchor.distance_to(projection*p)<10):
 					approaches.append(pos)
-		danger = alert
-		alarms = threats
 		_units = units
 		_posts = layout.posts
 		_selection.clear()
@@ -167,8 +173,18 @@ func _update_frame() -> void:
 func _draw_frame() -> void:
 	if frame.has_area():
 		lens.draw_rect(frame,Color(PAPER,.05))
-		lens.draw_rect(frame,Color(INK,.8),false,3)
-		lens.draw_rect(frame,PAPER,false,1.3)
+		_border(3,Color(INK,.8))
+		_border(1.3,PAPER)
+
+
+# Match the centred strokes with non-overlapping, batched rectangles.
+func _border(width: float, ink: Color) -> void:
+	var r := frame.grow(width*.5)
+	lens.draw_rect(Rect2(r.position,Vector2(r.size.x,width)),ink)
+	lens.draw_rect(Rect2(r.end-Vector2(r.size.x,width),Vector2(r.size.x,width)),ink)
+	var side := Vector2(width,maxf(0,r.size.y-2*width))
+	lens.draw_rect(Rect2(r.position+Vector2(0,width),side),ink)
+	lens.draw_rect(Rect2(r.end-side-Vector2(0,width),side),ink)
 
 
 func _draw_wash() -> void:
@@ -264,6 +280,13 @@ func _symbols() -> void:
 	_plate.draw_colored_polygon([p+Vector2(-6,-4),p+Vector2(-2,0),p+Vector2.UP*6,p+Vector2(2,0),
 		p+Vector2(6,-4),p+Vector2(4,4),p+Vector2(-4,4)],FIRE)
 	_plate.draw_line(p+Vector2(-4,5),p+Vector2(4,5),GOLD,2,true)
+	for index in [HIT,CRITICAL]:
+		p = _cell(index).get_center()
+		var tint := FIRE if index==CRITICAL else GOLD
+		_plate.draw_arc(p,7,0,TAU,18,INK,3.6,true)
+		_plate.draw_arc(p,7,0,TAU,18,tint,2,true)
+		_plate.draw_line(p+Vector2.UP*3,p,tint,2,true)
+		_plate.draw_circle(p+Vector2.DOWN*3,1.2,tint)
 
 
 func _stamp(index: int,p: Vector2) -> void:
@@ -323,13 +346,10 @@ func _draw_marks() -> void:
 		_stamp(CROWN,p)
 	for pos in alarms:
 		var p: Vector2 = projection*pos
-		var tint := FIRE if alarms[pos]>1 else GOLD
 		if terrain.has("wall_x"):
-			marks.draw_arc(p,7,0,TAU,18,INK,3.6,true)
-			marks.draw_arc(p,7,0,TAU,18,tint,2,true)
-			marks.draw_line(p+Vector2.UP*3,p,tint,2,true)
-			marks.draw_circle(p+Vector2.DOWN*3,1.2,tint)
+			_stamp(CRITICAL if alarms[pos]>1 else HIT,p)
 			continue
+		var tint := FIRE if alarms[pos]>1 else GOLD
 		marks.draw_arc(p,10,0,TAU,26,tint,2.3,true)
 		marks.draw_line(p+Vector2.UP*21,p+Vector2.UP*15,tint,3,true)
 		marks.draw_circle(p+Vector2.UP*12,1.5,tint)

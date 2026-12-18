@@ -55,6 +55,18 @@ func _inspect() -> void:
 	u.x = -74
 	u.y = 287
 	stage.bind(f)
+	var field := stage._open
+	var wall := field.wall
+	var pines := wall.north_pines
+	var brook := wall.south_brook
+	check(field.find_children("*","SubViewport",true,false).is_empty(),"no offscreen forest")
+	check(pines.get_parent()==field and brook.get_parent()==field and field._deck.get_index()<pines.get_index()
+		and pines.get_index()<brook.get_index() and brook.get_index()<wall.get_index(),"independent entrance layers")
+	check(pines.transform==Transform2D.IDENTITY and brook.transform==Transform2D.IDENTITY,"same ground projection")
+	wall.hide()
+	check(not pines.visible and not brook.visible,"hide both entrances")
+	wall.show()
+	check(pines.is_visible_in_tree() and brook.is_visible_in_tree(),"restore both entrances")
 	stage.set_overlay({"field_selected":[u.uid]})
 	check(stage.field_overview().yard==f.field.yard and stage.field_overview().exits==f.field.exits,"overview")
 	stage.focus_world(Vector2(-325,625))
@@ -136,6 +148,10 @@ func _inspect() -> void:
 		await _capture(target)
 	stage.bind(Fixture.new())
 	check(not stage.field_overview().has("wall_x") and not stage._open.wall.visible,"legacy return")
+	check(not pines.visible and not brook.visible,"legacy field has no wall scenery")
+	stage.bind(f)
+	check(pines==wall.north_pines and brook==wall.south_brook and pines.is_visible_in_tree()
+		and brook.is_visible_in_tree(),"reuse both entrances after legacy field")
 	stage.bind(Battle.new())
 	check(stage.field_layout().is_empty() and not stage._open.visible,"lane return")
 
