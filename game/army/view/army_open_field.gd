@@ -52,7 +52,8 @@ func _init() -> void:
 
 
 func configure(layout: Dictionary, city: Transform2D, width: float, theme: String) -> void:
-	var key := [layout.bounds,layout.gate,layout.camp,layout.obstacles,width,theme]
+	var spur: Vector2 = layout.posts[0].pos if layout.posts else layout.gate
+	var key := [layout.bounds,layout.gate,layout.camp,layout.obstacles,width,theme,spur]
 	if key == _key:
 		return
 	_key = key.duplicate(true)
@@ -73,7 +74,9 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 	paint.set_shader_parameter("bounds",layout.bounds.size)
 	paint.set_shader_parameter("gate",layout.gate)
 	paint.set_shader_parameter("camp",layout.camp)
-	paint.set_shader_parameter("spur",layout.posts[0].pos if layout.posts else layout.gate)
+	paint.set_shader_parameter("spur",spur)
+	overview.wash = paint
+	overview.floor_rect = to_world*_floor_rect()
 	_streams.clear()
 	solids.clear()
 	for i in layout.obstacles.size():
@@ -87,8 +90,12 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 	_detail.queue_redraw()
 
 
+func _floor_rect() -> Rect2:
+	return land.grow_individual(_margin.x*SCALE.x,_margin.y*SCALE.y,270*SCALE.x,_margin.y*SCALE.y)
+
+
 func _floor() -> void:
-	_brush.draw_texture_rect(YARD,land.grow_individual(_margin.x*SCALE.x,_margin.y*SCALE.y,270*SCALE.x,_margin.y*SCALE.y),false)
+	_brush.draw_texture_rect(YARD,_floor_rect(),false)
 
 
 func courtyard(c: Node2D, width: float) -> void:

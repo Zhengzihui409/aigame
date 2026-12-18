@@ -12,6 +12,7 @@ const PAPER := Color("fff2cf")
 const KEY := "overview"
 var marks := Node2D.new()
 var lens := Node2D.new()
+var _wash := Node2D.new()
 var terrain := {}
 var projection := Transform2D.IDENTITY
 var frame := Rect2()
@@ -29,8 +30,11 @@ var _stage
 
 func _init() -> void:
 	hide()
-	add_child(marks)
+	_wash.show_behind_parent = true
+	add_child(_wash)
+	_wash.draw.connect(_draw_wash)
 	add_child(lens)
+	add_child(marks)
 	marks.draw.connect(_draw_marks)
 	lens.draw.connect(_draw_frame)
 
@@ -74,6 +78,8 @@ func sync(u) -> void:
 		var total: Rect2 = data.bounds.merge(data.yard)
 		var ratio := INNER.size/total.size
 		projection = Transform2D(Vector2.RIGHT*ratio.x,Vector2.DOWN*ratio.y,INNER.position-total.position*ratio)
+		_wash.material = data.wash
+		_wash.queue_redraw()
 		queue_redraw()
 	var combat: bool = u.phase==u.BATTLE
 	var v: Dictionary = u.view if combat else {}
@@ -131,17 +137,23 @@ func _draw_frame() -> void:
 		lens.draw_rect(frame,PAPER,false,1.25,true)
 
 
+func _draw_wash() -> void:
+	if terrain:
+		var floor_box: Rect2 = projection*terrain.floor_rect
+		var pixels := Field.YARD.get_size()/floor_box.size
+		var crop := Rect2((INNER.position-floor_box.position)*pixels,INNER.size*pixels)
+		_wash.draw_texture_rect_region(Field.YARD,INNER,crop)
+
+
 func _draw() -> void:
 	if not terrain:
 		return
-	draw_rect(Rect2(Vector2.ZERO,SIZE),Color("0a1423ed"))
+	draw_rect(INNER.grow(3.5),Color("0a1423ed"),false,7)
 	draw_rect(Rect2(Vector2.ONE,SIZE-Vector2.ONE*2),Color("85755f"),false,1)
-	draw_rect(INNER,Color("263442"))
-	# Reuse washes from unoccupied ground in the valley painting.
-	draw_texture_rect_region(Field.CUTS,INNER,Rect2(135,207,90,45),Color("89878874"))
+	draw_rect(INNER,Color("08162564"))
 	var yard: Rect2 = projection*terrain.yard
 	draw_rect(yard,Color("172536"))
-	draw_texture_rect(Field.YARD,yard,false,Color("b6b7c890"))
+	draw_texture_rect(Field.YARD,yard,false,Color("b6b7c862"))
 	for segment in terrain.roads:
 		draw_polyline(projection*segment,Color("dbb786aa"),1.2,true)
 	var gate: Vector2 = projection*terrain.gate
