@@ -2,10 +2,12 @@
 
 [开发手册](handbook.md) · [玩法分册](gameplay.md) · [重开评估](restart.md) · [仓库入口](../README.md)
 
-## 当前快照 · 2026-12-18
+## 当前快照 · 2026-12-19
 
 | 现在看什么 | 当前结论 |
 | --- | --- |
+| V0.15.3 桌面合版 | `Zhengzihui409/v015-3-rework` 基于 `3b417da`。先看验收输出 `build/verify-v0.15.3/review/desktop-wall-1920x1080.png`，再看同级 review 目录下两张 Q80 拼板和上一级的 `desktop-results.md`。本轮只验源码桌面运行，尚未导出或验安卓。 |
+| 东景复查 | Godot 4.8 运行 `godot --headless --path game --script res://army/tests/check_rampart.gd`，确认北松林、南溪随墙切换，场地子树无离屏视口。第 850 步缩到 0.515×，南岸不提交东景，东侧全览松林与南溪分别提交 2、1 次。 |
 | V0.15.2 西墙南墩修正版 | 原工作区 `build/rampart-20261218/pier-fix/package/Nightwatch-Field-0.15.2.exe`。模拟器原图 `build/rampart-20261218/pier-fix/Nightwatch-0.15.2-Wall-1920x1080.png`，同目录有 `REPORT.md` 和 `SHA256SUMS.txt`。 |
 | 南墩复验 | `Zhengzihui409/night15-rampart`，双包取自 `f38dba1`。南墩移出可行走区域，原严格测试无界面和窗口均通过。三种模拟器画幅已验首波存档、攻墙和水线。整章与旧规则由无界面测试覆盖。 |
 | 复查入口 | 先打开上述原图，沿门楼、中段、城外脚点看到水线。干净导入 Godot 4.8 后运行 `godot --headless --path game --script res://army/tests/check_west_wall.gd -- strict-pier`，第 85 步脚下透明度应为 0。继续调整前保留此对照。 |
@@ -128,6 +130,12 @@
 </details>
 
 ## 决策与复验记录
+
+### 2026-12-19 · V0.15.3 水彩西墙与战场绘制桌面合版
+
+- [西墙](../game/army/view/army_rampart.gd)将北松林和南溪分成独立画布，[场地](../game/army/view/army_open_field.gd)直接挂接，移除两份额外绘制对象和 1647×1356 林区视口。[回归](../game/army/tests/check_rampart.gd)补测显隐、投影、顺序和复用。裂纹、光晕和碎石分层合批，1600 宽南岸第 1068 步从初合版 91 次降至 87 次。规则、模拟和数据保持不变。
+- 27 组桌面对照使用相同存档副本及相机。1920×1080、0.515× 下，南岸第 850 步提交量从 146 降到 84，第 1068 步从 177 降到 82，东侧 32 人固定阵列从 162 降到 71。两步战斗哈希均与基线一致。独立复扫 1,223 组双侧停驻点及 1,272 行纹素均无重叠。两套字体缺字均为 0。
+- Godot 4.8 无界面 14 组 25,006 项、OpenGL 串行窗口 9 组 15,729 项，均零失败、零错误、零警告。整章普通两线及血月南线 3 胜、114 次恢复。另有 146 项场景取景、缓存及共帧复核。此次未验安卓，不能据此推断移动端帧率。
 
 ### 2026-12-18 · V0.15.2 南墩移出行军地面
 
