@@ -87,6 +87,9 @@ func draw(u) -> void:
 		return
 	var v: Dictionary = u.view
 	var slot := _slot(v.city)
+	if slot>=0 and v.has("field"):
+		bounds = u.hud.supply.field_draw(u,slot,selected_x)
+		return
 	var b: Dictionary = v.city.buildings.get(id,{})
 	var upgrade: Dictionary = u.battle.preview_upgrade(id) if b and b.kind != "workshop" else {}
 	var assign := {}
