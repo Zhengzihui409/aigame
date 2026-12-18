@@ -1,4 +1,5 @@
 extends RefCounted
+const Squads = preload("res://army/sim/army_squads.gd")
 ## 规则14的指令、传送与占点。只读报价与提交都重新读取同一份战场。
 const M = preload("res://army/data/field_map.gd")
 const C = preload("res://army/data/config.gd")
@@ -13,6 +14,8 @@ static func preview(b, o: Dictionary) -> Dictionary:
 	if not d.city.has("field") or d.result:
 		return b._reject("当前不能下令")
 	var op = o.get("op")
+	if str(op).begins_with("team_"):
+		return Squads.preview(d.city,o,b)
 	if op=="stance":
 		return City.field_preview(d.city,o)
 	if op=="dispatch":
@@ -77,6 +80,18 @@ static func issue(b, o: Dictionary) -> Dictionary:
 	if not p.ok:
 		return p
 	var d: Dictionary = b.d
+	if p.has("team"):
+		if p.has("ticket") and o.get("ticket") != p.ticket:
+			return b._reject("请重新选择储兵")
+		# 允许在首场合版旧局中首次保存编队，不重放生产。
+		if not d.supply.has("made"):
+			d.supply.made = Squads.ledger(d)
+		var previous: Array = b.events
+		b.events = d.pending_events
+		Squads.apply(d.city,o,p,b)
+		b.events = previous
+		p.seq = b._record("field",o.duplicate(true))
+		return p
 	match o.op:
 		"stance":
 			City.field_issue(d.city,o)
@@ -240,6 +255,8 @@ static func valid(d: Dictionary) -> bool:
 				or order.due_tick!=order.tick+order.channel_ticks:
 			return false
 		tickets[order.ticket] = true
+	if not Squads.valid_battle(d):
+		return false
 	for row in d.wave.plan:
 		if not row is Dictionary or row.get("post") not in [0,1] or not M.legal(row.get("pos")):
 			return false

@@ -1,4 +1,5 @@
 extends RefCounted
+const Squads = preload("res://army/sim/army_squads.gd")
 ## 只有整备期能改卡。cards 中未被任何营引用的实例即库存。
 const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
@@ -78,9 +79,12 @@ static func preview_fusion(state: Dictionary, base_id: String, mat_id: String) -
 	if conflicts.size() == incoming.size():
 		return _reject("重复器官")
 	var after := City.resolve_card(state, product, interval_pct)
-	return {"ok": true, "reason": "", "conflicts": conflicts, "lost": lost,
+	var preview := {"ok": true, "reason": "", "conflicts": conflicts, "lost": lost,
 		"empty_slot": slot_of(state, mat_id), "base_slot": base_slot,
 		"before": before, "after": after, "product": product}
+	if state.has("field"):
+		preview.team_changes = Squads.fusion(state,base_id,mat_id,product.id)
+	return preview
 
 
 static func fuse(state: Dictionary, base_id: String, mat_id: String, discard_conflicts := false) -> Dictionary:
@@ -97,6 +101,8 @@ static func fuse(state: Dictionary, base_id: String, mat_id: String, discard_con
 	state.cards.erase(mat_id)
 	state.materials.erase(mat_id)
 	state.cards[p.product.id] = p.product.duplicate(true)
+	for change in p.get("team_changes",[]):
+		Squads.find(state,change.team).targets = change.targets.duplicate()
 	state.next_id += 1
 	return p
 

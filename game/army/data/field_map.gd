@@ -1,4 +1,5 @@
 extends RefCounted
+const Squads = preload("res://army/sim/army_squads.gd")
 ## 规则14。逻辑像素、模拟步。建筑与出生口使用同一份世界坐标。
 const C = preload("res://army/data/config.gd")
 const BOUNDS := Rect2(0,0,2000,1250)
@@ -39,7 +40,9 @@ static func defaults(city: Dictionary) -> void:
 
 
 static func migrate(city: Dictionary) -> void:
-	city.field = layout(city.get("field",{}).get("teams",[]))
+	var previous: Dictionary = city.get("field",{})
+	city.field = layout(previous.get("teams",[]))
+	city.field.next_team = previous.get("next_team",1)
 	for b in city.barracks:
 		b.pos = CAMP if b.get("behavior")=="attack" else WATCH
 	defaults(city)
@@ -133,6 +136,8 @@ static func valid(city: Dictionary) -> bool:
 	var f = city.get("field")
 	var base := layout()
 	if not f is Dictionary or not f.get("posts") is Array or f.posts.size()!=1 or not f.get("teams") is Array or not f.get("threats") is Array:
+		return false
+	if not Squads.valid(city):
 		return false
 	for key in ["bounds","gate","camp","gate_radius","obstacles"]:
 		if f.get(key)!=base[key]:

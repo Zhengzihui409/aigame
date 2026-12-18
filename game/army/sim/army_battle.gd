@@ -194,6 +194,8 @@ func ui_state() -> Dictionary:
 		b.progress = clampf(1.0 - float(b.remaining_ticks) / cycle, 0.0, 1.0) if cycle > 0 else 0.0
 	if view.has("supply"):
 		Supply.decorate(view)
+		if view.city.has("field"):
+			Field.Squads.decorate(view.city,d)
 		for f in view.city.get("flags",[]):
 			f.strength = Flags.tally(d,f.id)
 	return view
@@ -1271,6 +1273,7 @@ func _finish(result: String) -> void:
 	_orders(true)
 	if d.has("supply"):
 		d.supply.marches.clear()
+		d.supply.erase("assembly")
 		if d.has("links"):
 			d.links.clear()
 			d.rotation.clear()

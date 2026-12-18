@@ -180,7 +180,7 @@ static func _action(b,u: Dictionary,opponents: Array,by_id: Dictionary) -> Array
 		i.op = "hold"
 		i.erase("bell")
 	var goal: Vector2 = i.slot
-	if i.op=="attack_move":
+	if i.op=="attack_move" or (i.op=="attack" and i.group < 0):
 		i.heading = pos.direction_to(goal)
 	var base := M.GATE if u.enemy else M.CAMP
 	var building := ""
@@ -249,7 +249,7 @@ static func _stride(b,u: Dictionary,group: Array,by_id: Dictionary,goal: Vector2
 		return 0
 	var speed: float = u.speed
 	var pos := M.point(u)
-	if u.intent.op=="attack_move":
+	if u.intent.op=="attack_move" or (u.intent.op=="attack" and u.intent.group < 0):
 		var heading: Vector2 = u.intent.heading
 		for v in group:
 			if v.uid==u.uid or tick<v.root_until or v.queue>8:
@@ -260,6 +260,9 @@ static func _stride(b,u: Dictionary,group: Array,by_id: Dictionary,goal: Vector2
 			var lead := -delta.dot(heading)
 			if u.reach>C.MELEE and v.reach<=C.MELEE:
 				lead += C.REAR_GAP
+			# 开阔地留出前排间距。桥口收回纵深，以原有单列速度会车。
+			elif u.reach<=C.MELEE and v.reach>C.MELEE and not M.BRIDGE.grow(M.SIGHT).has_point(pos):
+				lead -= C.REAR_GAP
 			if lead>SPACING and not v.engaged:
 				speed = minf(speed,v.speed*0.65)
 			elif lead>=0:
@@ -372,12 +375,14 @@ static func advance(b) -> Dictionary:
 	for u in d.units:
 		by_id[u.uid] = u
 		teams[int(u.enemy)].append(u)
-		if u.intent.op=="attack_move":
+		if u.intent.op=="attack_move" or (u.intent.op=="attack" and u.intent.group < 0):
 			groups.get_or_add(u.intent.group,[]).append(u)
 		if u.has("fog_until") and d.tick>=u.fog_until:
 			b._end_fog(u)
 	var actions := []
 	for u in d.units:
+		if u.intent.get("joining",false):
+			Field.Squads.regroup(b,u,by_id)
 		var a := _action(b,u,teams[int(not u.enemy)],by_id)
 		# 轻点移动或点杀允许绕路，连续被封住才攻击实际挡路者。
 		if u.queue>=8 and not a[1] and not a[2] and u.intent.op in ["move","focus","retreat"]:
