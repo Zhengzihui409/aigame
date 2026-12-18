@@ -81,6 +81,8 @@ var rogue := RogueUI.new()
 var hud := Hud.new()
 const FlagsUI = preload("res://army/view/army_flags_ui.gd")
 var teams := FlagsUI.new()
+const FieldTouch = preload("res://army/view/army_field_touch.gd")
+var field := FieldTouch.new()
 const TacticsUI = preload("res://army/view/army_tactics_ui.gd")
 var tactics := TacticsUI.new()
 var precision := ""
@@ -142,7 +144,7 @@ func _ready() -> void:
 		if battle and battle.d.result != "":
 			run.commit_battle_result()
 		hud.menu = run.d.phase == BATTLE
-		if prep.has("flags") and hud.menu and saved.snapshot.get("play_speed",1) in [1,2]:
+		if (prep.has("flags") or prep.has("field")) and hud.menu and saved.snapshot.get("play_speed",1) in [1,2]:
 			speed = saved.snapshot.get("play_speed",1)
 		if saved.recovered:
 			tell("已从备份恢复远征进度")
@@ -189,7 +191,7 @@ func save_run() -> bool:
 		return false
 	var data := run.snapshot()
 	data.muted = sound.muted
-	if prep.has("flags"):
+	if (prep.has("flags") or prep.has("field")):
 		data.play_speed = speed
 	data.prep_page = workshop.page
 	data.visual_variants = visual_variants.duplicate(true)
@@ -255,7 +257,7 @@ func _depart(record := {}, retry := false) -> void:
 			profile.d.selected_lord, null, profile.d.selected_difficulty):
 		return
 	world = null
-	if prep.has("flags"):
+	if (prep.has("flags") or prep.has("field")):
 		prep.precise = profile.d.get("precise",true)
 	in_hub = false
 	has_run = true
@@ -277,9 +279,15 @@ func _home() -> void:
 	_cancel_press()
 
 
+func begin_field_aim(order: Dictionary) -> void:
+	if phase in [PREP,BATTLE] and prep.has("field"):
+		field.start_aim(self,order)
+
+
 func transition() -> void:
 	_cancel_press()
 	teams.clear()
+	field = FieldTouch.new()
 	city.close()
 	route = MapUI.new()
 	migration_left = 0
@@ -327,9 +335,13 @@ func refresh(sync_stage := true) -> void:
 	stage.visible = phase in [PREP,BATTLE,Campaign.REWARD] or finale_left>0
 	if phase == BATTLE:
 		view = battle.ui_state()
+		if view.has("field"):
+			field.sync(self)
 		if battle != bound_battle:
 			bound_battle = battle
 			stage.bind(battle)
+			if view.has("field") and stage.has_method("focus_gate"):
+				stage.focus_gate()
 		if sync_stage:
 			stage.tick_visual(0.0, battle.paused)
 		stage.set_overlay(hud.overlay(self))
@@ -339,7 +351,7 @@ func refresh(sync_stage := true) -> void:
 			stage.bind(null)
 		if stage.has_method("set_preview_state"):
 			var wave: Dictionary = run.d.wave
-			stage.set_overlay({"show_world_bars":false,"tray_height":0})
+			stage.set_overlay(field.overlay(self,{"show_world_bars":false,"tray_height":0}) if prep.has("field") else {"show_world_bars":false,"tray_height":0})
 			stage.set_preview_state({"city":prep,"gate_hp":prep.gate_hp,"gate_max_hp":C.GATE_HP,
 				"theme":wave.get("theme",""),"wave_spec":wave,"enemy_preview":wave.plan})
 	elif phase==HUB and run.d.phase in [BATTLE,Campaign.REWARD]:
@@ -370,7 +382,7 @@ func _film() -> bool:
 
 # 共用精确手势入口，不改玩家倍速。松手、模式切换和平台中断均清空。
 func begin_precision(kind: String) -> void:
-	if phase==BATTLE and prep.has("flags"):
+	if phase==BATTLE and (prep.has("flags") or prep.has("field")):
 		precision = kind
 		stage.set_overlay(hud.overlay(self))
 
@@ -384,10 +396,11 @@ func end_precision() -> void:
 
 func playback_speed() -> float:
 	return Battle.effective_speed(speed,is_in_city(),battle.paused or hud.legend,
-			precision!="" and prep.get("precise",false))
+			precision!="" and prep.get("precise",prep.has("field")))
 
 
 func _cancel_press() -> void:
+	field.cancel(self)
 	tactics.cancel()
 	end_precision()
 	teams.cancel()
@@ -438,7 +451,7 @@ func _notification(what: int) -> void:
 
 
 func back() -> void:
-	var selected := tactics.active or teams.flag!=0 or not teams.ids.is_empty() or teams.gesture!=""
+	var selected := not field.aim.is_empty() or field.mode!="" or tactics.active or teams.flag!=0 or not teams.ids.is_empty() or teams.gesture!=""
 	_cancel_press()
 	if selected and phase in [PREP,BATTLE]:
 		teams.clear()
@@ -491,8 +504,11 @@ func _ambience(delta: float) -> void:
 	var danger := 0
 	var boss := {}
 	if fighting:
-		for line in view.lanes:
-			danger = maxi(danger,line.danger.level)
+		if view.has("field"):
+			danger = view.field.get("danger",{}).get("level",0)
+		else:
+			for line in view.lanes:
+				danger = maxi(danger,line.danger.level)
 		for unit in view.units:
 			if unit.is_boss:
 				boss = unit
@@ -537,6 +553,8 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if phase != BATTLE:
 		return
+	if view.has("field"):
+		field.tick(self,delta)
 	hud.pulse += delta
 	var eff := playback_speed()
 	if eff == 0:
@@ -579,6 +597,8 @@ func _process(delta: float) -> void:
 
 
 func _limit(left: bool) -> float:
+	if not left and prep.has("field") and stage.has_method("field_camera_x"):
+		return stage.field_camera_x()
 	return stage.min_camera_x() if left else stage.max_camera_x()
 
 
@@ -600,6 +620,9 @@ func travel(left: bool) -> void:
 	inspect({})
 	pan_from = _camera()
 	pan_to = _limit(left)
+	if not left and prep.has("field") and stage.has_method("focus_gate"):
+		stage.focus_gate()
+		stage.set_camera_x(pan_from)
 	pan_elapsed = 0
 
 
@@ -619,7 +642,10 @@ func zoom_to(value: float,focus: Vector2) -> void:
 		stage.position = focus-(focus-stage.position)*z/stage.scale.x
 		stage.scale = Vector2.ONE*z
 		_constrain()
-	stage.set_overlay(hud.overlay(self))
+	if prep.has("field"):
+		field.redraw(self)
+	else:
+		stage.set_overlay(hud.overlay(self))
 	queue_redraw()
 
 
@@ -644,7 +670,7 @@ func inspect(unit: Dictionary) -> void:
 
 func unit_at(pos: Vector2) -> Dictionary:
 	if stage.has_method("unit_at_screen"):
-		var picked: Dictionary = stage.unit_at_screen(pos)
+		var picked: Dictionary = stage.unit_at_screen(_local(pos) if prep.has("field") else pos)
 		if picked:
 			var uid: int = picked.get("uid",picked.get("id",-1))
 			for unit in view.units:
@@ -677,6 +703,18 @@ func pick_city_slot(pos: Vector2) -> Dictionary:
 
 
 func _ground(pos: Vector2) -> void:
+	if view.has("field"):
+		if hud.menu or hud.legend:
+			hud.act(self,"ground",pos)
+		elif battle.paused:
+			inspect(unit_at(pos))
+		else:
+			var item := pick_city_slot(pos)
+			if item:
+				city.select(item)
+			else:
+				city.close()
+		return
 	if prep.has("flags") and teams.ground(self,pos):
 		return
 	if battle.paused and not hud.legend and not hud.mode:
@@ -709,6 +747,8 @@ func hit(pos: Vector2) -> String:
 	for key in regions:
 		if regions[key].has_point(pos):
 			return key
+	if phase == PREP and field.aim and pos.y<68:
+		return "blocked"
 	if phase == BATTLE and not (hud.legend or hud.menu or confirm_reset):
 		if pos.y < 62 or city.bounds.has_point(pos) or hud.transfer_rect.has_point(pos):
 			return "blocked"
@@ -777,6 +817,10 @@ func _input(e: InputEvent) -> void:
 		return
 	if Engine.get_process_frames()<=skip_guard_frame and (e is InputEventScreenTouch or e is InputEventMouseButton):
 		return
+	if phase in [PREP,BATTLE] and prep.has("field") and not (confirm_reset or _film()) \
+			and (phase==BATTLE or field.aim or workshop.can_pan(self)):
+		if field.input(self,e):
+			return
 	if _gesture(e):
 		return
 	if e is InputEventMouseMotion or e is InputEventScreenDrag:
@@ -949,6 +993,8 @@ func activate(action: String, pos: Vector2) -> void:
 	elif action.begins_with("rogue/"):
 		if rogue.act(self,action):
 			checkpoint()
+	elif phase in [PREP,BATTLE] and prep.has("field") and action.begins_with("field/"):
+		field.act(self,action)
 	elif phase==BATTLE and action.begins_with("skill/"):
 		tactics.act(self,action)
 	elif action.get_slice("/",0) in ["banner","team","portion","join","redirect"] and prep.has("flags"):
@@ -1030,10 +1076,15 @@ func _draw() -> void:
 		route.draw(self)
 	elif phase == PREP:
 		workshop.draw(self)
-		teams.draw(self)
+		if prep.has("field"):
+			if field.aim:
+				hud.field_ui.draw_aim(self)
+		else:
+			teams.draw(self)
 	elif phase == BATTLE:
 		hud.draw(self)
-		teams.draw(self)
+		if not view.has("field"):
+			teams.draw(self)
 		tactics.draw(self)
 	else:
 		reward.draw(self)

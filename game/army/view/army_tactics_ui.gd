@@ -56,6 +56,9 @@ func release(u, canceled: bool) -> void:
 
 
 func scout(u,w: Dictionary) -> void:
+	if u.prep.has("field"):
+		_field_scout(u,w)
+		return
 	var weights := [0,0]
 	for row in w.plan:
 		weights[row.lane] += row.count*u.Campaign.Waves.THREAT[row.kind]
@@ -131,6 +134,9 @@ func draw(u) -> void:
 	var v: Dictionary = u.view
 	if not v.has("skill") or u.hud.menu or u.hud.legend or u.confirm_reset or u.city.open() or u.hud.inspected:
 		return
+	if v.has("field"):
+		_field_skill(u,v)
+		return
 	var s: Dictionary = v.skill
 	var lord: String = v.city.lord_id
 	var alive: bool = s.until>v.tick
@@ -185,3 +191,73 @@ func _mark(u,id: int,color: Color) -> void:
 	if pos.is_finite():
 		u.draw_arc(pos,29,.14,TAU-.14,26,color,2,true)
 		Ink.line(u,pos+Vector2(-6,-35),pos+Vector2(6,-35),color,3)
+
+
+func _field_scout(u,w: Dictionary) -> void:
+	var clusters := {}
+	for row in w.plan:
+		if not row.has("pos"):
+			continue
+		var pos: Vector2 = row.pos
+		for anchor in clusters:
+			if u.field.screen(u,anchor).distance_to(u.field.screen(u,pos))<130:
+				pos = anchor
+				break
+		var counts: Dictionary = clusters.get_or_add(pos,{})
+		counts[row.kind] = counts.get(row.kind,0)+row.count
+	for anchor in clusters:
+		var p: Vector2 = u.field.screen(u,anchor)
+		if not Rect2(0,69,u.width,545).has_point(p):
+			continue
+		var counts: Dictionary = clusters[anchor]
+		var width := 78*counts.size()
+		var x := clampf(p.x-width*.5,10,u.width-width-10)
+		var y := clampf(p.y-126,90,516)
+		u.draw_line(p,Vector2(x+width*.5,y+70),u.RED,2,true)
+		u.diamond(p,6,u.RED)
+		for kind in counts:
+			u.panel(Rect2(x,y,74,82))
+			Actors.draw_portrait(u,kind,[],Rect2(x+10,y+1,54,56),true)
+			u.label(str(counts[kind]),x+37,y+66,19,u.CREAM)
+			x += 78
+
+
+func field_radius() -> float:
+	var script: Script = Tactics
+	var map: Script = script.get_script_constant_map().get("M")
+	return map.get_script_constant_map().SKILL_RADIUS if map else C.LORD_SKILLS.warden.radius
+
+
+func _field_skill(u,v: Dictionary) -> void:
+	if v.paused or u.is_in_city() or u.field.aim:
+		return
+	var s: Dictionary = v.skill
+	var lord: String = v.city.lord_id
+	var r := Rect2(15,82,74,90)
+	var alive: bool = s.until>v.tick
+	var color: Color = u.MUTED if s.used and not alive else u.GOLD
+	u.hud._plate(u,r,u.INK,color)
+	var image := ThemeArt._illustration("lord_"+lord)
+	var frame := Rect2(20,86,64,61)
+	var crop := ThemeArt.cover_region(image,frame)
+	crop.position.x *= .35
+	u.draw_texture_rect_region(image,frame,crop)
+	u.label("%.1fs"%((s.until-v.tick)*C.STEP) if alive else ("×0" if s.used or s.pending else "×1"),52,158,18,color)
+	u.regions["field/skill" if not s.used and not s.pending else "blocked"] = r
+	if alive:
+		if lord=="warden" and s.target.has("pos"):
+			var radius := field_radius()
+			var ring := PackedVector2Array()
+			for i in 49:
+				ring.append(u.field.screen(u,s.target.pos+Vector2.RIGHT.rotated(TAU*i/48)*radius))
+			u.draw_polyline(ring,u.GOLD,2.0,true)
+		for row in v.units:
+			if maxi(row.get("horn_until",0),row.get("stitch_until",0))>v.tick:
+				_mark(u,row.uid,u.ICE)
+	for row in v.units:
+		if row.get("windup",0)>v.tick:
+			var pos: Vector2 = u.field.foot(u,row)
+			var face: Vector2 = row.get("facing",Vector2.LEFT)
+			var tip: Vector2 = u.field.screen(u,u.field.position(row)+face*row.reach)
+			u.draw_line(pos,tip,u.RED,3,true)
+			u.diamond(tip,6,u.RED)

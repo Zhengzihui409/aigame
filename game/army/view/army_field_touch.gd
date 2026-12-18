@@ -1,0 +1,589 @@
+extends RefCounted
+## A press owns its target until release. Only issue() can cross the simulation boundary.
+const HOLD := 0.36
+const DOUBLE_MS := 330
+const STEP_PX := 23.0
+const TOUCH_SLOP := 15.0
+const AIM_LOCK := .18
+var repeat_time := 0.0
+var repeat_count := 0
+var ids := []
+var pool := []
+var named := []
+var group := 0
+var page := 0
+var confirm := {}
+var aim := {}
+var order := {}
+var stock_press := {}
+var receipt := {}
+var receipt_left := 0.0
+var quote := {}
+var mode := ""
+var elapsed := 0.0
+var target := {}
+var last_id := ""
+var last_ms := -1000
+var old_ids := []
+var adjust_ids := []
+var original_count := 0
+var midpoint := Vector2.ZERO
+var points := {}
+var by_id := {}
+
+
+static func shape(row: Dictionary) -> String:
+	var parts: Array = row.get("organs",[]).duplicate()
+	parts.sort()
+	return row.kind+"|"+",".join(parts)
+
+
+static func position(row: Dictionary) -> Vector2:
+	return Vector2(row.x,row.y)
+
+
+static func screen(u,pos: Vector2) -> Vector2:
+	return u.stage.to_global(u.stage.world_to_screen(pos))
+
+
+func foot(u,row: Dictionary) -> Vector2:
+	if u.stage.has_method("unit_feet"):
+		return u.stage.to_global(u.stage.unit_feet(row.uid))
+	return screen(u,position(row))
+
+
+func sync(u) -> void:
+	by_id.clear()
+	for row in u.view.units:
+		if row.get("hp",1)>0:
+			by_id[row.uid] = row
+	for list in [ids,pool,named]:
+		for i in range(list.size()-1,-1,-1):
+			if not by_id.has(list[i]):
+				list.remove_at(i)
+	if not ids and mode!="count":
+		pool.clear()
+	if receipt and receipt.get("field_target",-1)>0 and receipt.field_target not in by_id:
+		receipt = {}
+	if group and not team(u,group):
+		group = 0
+	if order and not u.battle.paused:
+		quote = preview(u,order)
+
+
+func team(u,id: int) -> Dictionary:
+	for t in u.view.field.get("teams",[]):
+		if t.id==id:
+			return t
+	return {}
+
+
+func groups() -> Dictionary:
+	var result := {}
+	for uid in pool:
+		if by_id.has(uid):
+			var row: Dictionary = by_id[uid]
+			var k := shape(row)
+			if not result.has(k):
+				result[k] = []
+			result[k].append(uid)
+	return result
+
+
+func replace(chosen: Array, squad := 0) -> void:
+	ids = chosen.filter(func(uid): return by_id.has(uid) and not by_id[uid].enemy)
+	pool = ids.duplicate()
+	named.clear()
+	group = squad
+	page = 0
+	confirm.clear()
+
+
+func cancel(u) -> void:
+	if mode=="count":
+		ids = old_ids.filter(func(uid): return by_id.has(uid))
+	mode = ""
+	aim = {}
+	order = {}
+	quote = {}
+	target = {}
+	receipt = {}
+	confirm = {}
+	last_id = ""
+	u.end_precision()
+
+
+func preview(u,o: Dictionary) -> Dictionary:
+	if o.get("target",0)>0 and not by_id.has(o.target):
+		return {"ok":false,"reason":"目标已离场"}
+	if u.phase in [u.PREP,u.BATTLE] and u.run.has_method("field_preview"):
+		return u.run.call("field_preview",o)
+	return {"ok":false,"reason":"当前战场无法下令"}
+
+
+func issue(u,o: Dictionary) -> bool:
+	if u.phase==u.BATTLE and (u.battle.paused or u.hud.menu or u.hud.legend):
+		return false
+	var p := preview(u,o)
+	if o.op=="dispatch" and o.get("ticket",-1)!=p.get("ticket",-1) and p.ok:
+		u.tell("请重新选择储兵")
+		return false
+	if not p.ok:
+		u.tell(p.reason)
+		return false
+	var sent := o.duplicate(true)
+	if o.op=="dispatch":
+		sent.ticket = o.get("ticket",p.ticket)
+	var r: Dictionary = u.run.call("field_issue",sent)
+	if not r.ok:
+		u.tell(r.reason)
+		return false
+	if o.op in ["move","attack_move","retreat","focus","follow"]:
+		receipt = {"field_marker":r.pos,"field_mode":o.op,"field_path":r.path.duplicate(),
+			"field_target":o.get("target",-1),"field_ok":true}
+		receipt_left = .8
+	if u.phase==u.PREP:
+		u.checkpoint()
+	else:
+		u.save_run()
+	u.refresh()
+	return true
+
+
+func start_aim(u,o: Dictionary) -> void:
+	cancel(u)
+	u.city.close()
+	u.hud.cancel()
+	if o.op=="stance" and o.behavior=="attack":
+		issue(u,o)
+		return
+	aim = o.duplicate(true)
+	if u.is_in_city():
+		u.travel(false)
+	redraw(u)
+
+
+func focus(u,pos: Vector2) -> void:
+	u.city.close()
+	u.pan_elapsed = u.PAN_SECONDS
+	if u.stage.has_method("focus_world"):
+		u.stage.focus_world(pos)
+	redraw(u)
+
+
+func overlay(u,data: Dictionary) -> Dictionary:
+	data.field_selected = ids.duplicate()
+	if not order and aim.get("op")=="stance":
+		var barracks: Array = u.prep.barracks if u.phase==u.PREP else u.view.city.barracks
+		var camp: Dictionary = barracks[aim.slot]
+		var current := preview(u,{"op":"stance","slot":aim.slot,"behavior":camp.behavior,"pos":camp.pos})
+		if current.ok:
+			data.field_marker = camp.pos
+			data.field_path = current.path
+	if aim.get("teleport",false):
+		var f: Dictionary = u.view.field
+		data.field_zones = [{"pos":f.gate,"radius":f.gate_radius}]
+		for post in f.posts:
+			if post.active:
+				data.field_zones.append({"pos":post.pos,"radius":post.radius})
+	if not order:
+		if receipt and ids and not aim:
+			data.merge(receipt)
+		return data
+	data.field_mode = order.op
+	data.field_target = order.get("target",-1)
+	data.field_ok = quote.get("ok",false)
+	data.field_path = quote.get("path",[])
+	if order.has("pos"):
+		data.field_marker = order.pos
+	elif data.field_target>0 and by_id.has(data.field_target):
+		data.field_marker = position(by_id[data.field_target])
+	elif data.field_target==0:
+		data.field_marker = u.view.field.camp
+	elif data.field_path:
+		data.field_marker = data.field_path.back()
+	if order.op=="skill":
+		data.field_radius = quote.get("radius",u.tactics.field_radius())
+	return data
+
+
+func redraw(u) -> void:
+	if u.phase==u.BATTLE:
+		u.stage.set_overlay(u.hud.overlay(u))
+	elif u.phase==u.PREP:
+		u.stage.set_overlay(overlay(u,{"show_world_bars":false,"tray_height":0}))
+	u.queue_redraw()
+
+
+func _draft(u,o: Dictionary) -> void:
+	order = o
+	quote = preview(u,o) if o else {}
+	redraw(u)
+
+
+func _double(key: String) -> bool:
+	var now := Time.get_ticks_msec()
+	if last_id==key and now-last_ms<=DOUBLE_MS:
+		last_id = ""
+		return true
+	last_id = key
+	last_ms = now
+	return false
+
+
+func _tap_ally(u,row: Dictionary) -> void:
+	var uid: int = row.uid
+	if _double("unit/%d"%uid):
+		var chosen := []
+		var visible := Rect2(0,62,u.width,658)
+		for ally in by_id.values():
+			if not ally.enemy and shape(ally)==shape(row) and visible.has_point(foot(u,ally)):
+				chosen.append(ally.uid)
+		replace(chosen)
+	elif uid in ids:
+		ids.erase(uid)
+		pool.erase(uid)
+		named.erase(uid)
+	else:
+		ids.append(uid)
+		if uid not in pool:
+			pool.append(uid)
+		named.append(uid)
+
+
+func _prefer(a: int,b: int) -> bool:
+	if (a in old_ids)!=(b in old_ids):
+		return a in old_ids
+	if (a in named)!=(b in named):
+		return a in named
+	var x: Dictionary = by_id[a]
+	var y: Dictionary = by_id[b]
+	if x.engaged!=y.engaged:
+		return not x.engaged
+	return float(x.hp)/maxi(x.initial_max_hp,1)>float(y.hp)/maxi(y.initial_max_hp,1)
+
+
+func _count(u) -> void:
+	var n := clampi(original_count-repeat_count+roundi((u.origin.y-u.pointer.y)/STEP_PX),0,adjust_ids.size())
+	ids = old_ids.filter(func(uid): return uid not in adjust_ids and by_id.has(uid))
+	for uid in adjust_ids.slice(0,n):
+		if by_id.has(uid):
+			ids.append(uid)
+	redraw(u)
+
+
+func tick(u,dt: float) -> void:
+	if receipt:
+		receipt_left -= dt
+		if receipt_left<=0:
+			receipt = {}
+			redraw(u)
+	if u.finger==-1:
+		return
+	if mode=="count":
+		if u.pointer.y>=704:
+			repeat_time += dt
+			if repeat_time>.22:
+				repeat_time = 0
+				repeat_count += 1
+				_count(u)
+		else:
+			repeat_time = 0
+		return
+	if mode=="aim":
+		elapsed += dt
+		return
+	if mode not in ["ground","portrait","ally"]:
+		return
+	elapsed += dt
+	if elapsed<HOLD:
+		return
+	last_id = ""
+	if mode=="portrait":
+		mode = "count"
+		repeat_count = 0
+		repeat_time = 0
+		old_ids = ids.duplicate()
+		adjust_ids = groups().get(u.pressed.trim_prefix("field/face/"),[]).duplicate()
+		adjust_ids.sort_custom(_prefer)
+		original_count = adjust_ids.filter(func(uid): return uid in ids).size()
+		u.begin_precision("count")
+		_count(u)
+	elif mode=="ground":
+		mode = "long"
+		u.begin_precision("box")
+		if ids:
+			_draft(u,{"op":"attack_move","ids":ids.duplicate(),"pos":u.stage.screen_to_world(u._local(u.origin))})
+	elif target and ids and target.uid not in ids:
+		mode = "follow"
+		u.begin_precision("follow")
+		_draft(u,{"op":"follow","ids":ids.duplicate(),"target":target.uid})
+
+
+func _begin(u) -> void:
+	receipt = {}
+	elapsed = 0
+	target = {}
+	var key: String = u.pressed
+	if not key.begins_with("field/team/") and key!="ground":
+		last_id = ""
+	mode = "button"
+	if key!=confirm.get("key",""):
+		confirm = {}
+	if key!="ground":
+		if key.begins_with("field/supply/"):
+			var supply = u.hud.supply
+			stock_press = {"card_id":supply.id,"count":supply.count,"slot":supply.slot}
+		if key.begins_with("field/face/"):
+			mode = "portrait"
+		elif key=="field/retreat":
+			_draft(u,{"op":"retreat","ids":ids.duplicate()})
+		return
+	u.pan_elapsed = u.PAN_SECONDS
+	if u.phase==u.BATTLE and (u.hud.menu or u.hud.legend):
+		return
+	mode = "map"
+	if u.is_in_city() or u.phase==u.BATTLE and u.battle.paused:
+		return
+	if aim:
+		mode = "aim"
+		u.begin_precision(aim.op)
+		_aim_point(u)
+		return
+	if u.phase==u.PREP or u.city.open():
+		return
+	target = u.unit_at(u.origin)
+	if not target or target.enemy:
+		last_id = ""
+	if target:
+		mode = "enemy" if target.enemy else "ally"
+		if target.enemy and ids:
+			_draft(u,{"op":"focus","ids":ids.duplicate(),"target":target.uid})
+		return
+	var pos: Vector2 = u.stage.screen_to_world(u._local(u.origin))
+	if ids and screen(u,u.view.field.camp).distance_to(u.origin)<57:
+		mode = "enemy"
+		_draft(u,{"op":"focus","ids":ids.duplicate(),"target":0})
+		return
+	mode = "ground"
+	if ids:
+		_draft(u,{"op":"move","ids":ids.duplicate(),"pos":pos})
+
+
+func _aim_point(u) -> void:
+	if u.hit(u.pointer)!="ground" or u.is_in_city():
+		_draft(u,{})
+		return
+	var draft := aim.duplicate()
+	draft.pos = u.stage.screen_to_world(u._local(u.pointer))
+	_draft(u,draft)
+
+
+func _drag(u,previous: Vector2) -> void:
+	if mode=="count":
+		_count(u)
+	elif mode=="aim":
+		if elapsed<AIM_LOCK and u.origin.distance_to(u.pointer)>TOUCH_SLOP:
+			mode = "pan"
+			u.end_precision()
+			_draft(u,{})
+			u.stage.pan_view(u.pointer-u.origin)
+		else:
+			_aim_point(u)
+	elif mode=="pan":
+		u.stage.pan_view(u.pointer-previous)
+	elif mode=="box":
+		u.queue_redraw()
+	elif u.origin.distance_to(u.pointer)>TOUCH_SLOP:
+		if mode=="long":
+			mode = "box"
+			_draft(u,{})
+		elif mode in ["map","ground","ally","enemy"]:
+			mode = "pan"
+			last_id = ""
+			u.city.close()
+			_draft(u,{})
+			u.stage.pan_view(u.pointer-u.origin)
+		elif mode!="button" or u.pressed!="floor":
+			cancel(u)
+	redraw(u)
+
+
+func _release(u) -> void:
+	var pos: Vector2 = u.pointer
+	var key: String = u.pressed
+	var hit: String = u.hit(pos)
+	var before := mode
+	mode = ""
+	u.end_precision()
+	if before=="box":
+		var box := Rect2(u.origin,pos-u.origin).abs()
+		var selected := []
+		for unit in by_id.values():
+			if not unit.enemy and box.has_point(foot(u,unit)):
+				selected.append(unit.uid)
+		replace(selected)
+	elif before=="aim":
+		_aim_point(u)
+	elif before=="count" or before=="pan":
+		if u.is_in_city() and aim:
+			cancel(u)
+	elif before=="button" and key=="floor":
+		u.activate(key,pos)
+	elif key==hit and hit!="blocked" and u.origin.distance_to(pos)<=TOUCH_SLOP:
+		if before=="portrait":
+			var members: Array = groups().get(key.trim_prefix("field/face/"),[])
+			replace(members.filter(func(uid): return uid in ids))
+		elif before=="ally" and target and by_id.has(target.uid):
+			_tap_ally(u,target)
+		elif before in ["enemy","ground","long","follow"] and order and not u.is_in_city():
+			issue(u,order)
+		elif before in ["map","button"]:
+			if not key.begins_with("field/team/"):
+				last_id = ""
+			if aim and not key.begins_with("field/"):
+				cancel(u)
+			if key=="field/retreat":
+				issue(u,order)
+			else:
+				u.activate(key,pos)
+	if not aim:
+		order = {}
+		quote = {}
+	redraw(u)
+
+
+func input(u,e: InputEvent) -> bool:
+	if e is InputEventMouseButton and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		if e.pressed and u.hit(e.position)=="ground":
+			u._cancel_press()
+			u.zoom_to(u.zoom_level()*(1.16 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),e.position)
+		return true
+	var motion := e is InputEventScreenDrag or e is InputEventMouseMotion
+	if not motion and not e is InputEventScreenTouch and not (e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT):
+		return false
+	var touch := e is InputEventScreenDrag or e is InputEventScreenTouch
+	var id: int = e.index if touch else -2
+	if touch:
+		if not motion and not e.pressed:
+			u.touches.erase(id)
+			if u.pinching:
+				if not u.touches:
+					u._cancel_press()
+				return true
+		elif not motion or u.touches.has(id):
+			u.touches[id] = e.position
+		if u.touches.size()>=2:
+			var pair: Array = u.touches.values()
+			var mid: Vector2 = (pair[0]+pair[1])*.5
+			var span: float = pair[0].distance_to(pair[1])
+			if not u.pinching:
+				cancel(u)
+				u.pinching = true
+				u.finger = -1
+				u.pressed = ""
+				redraw(u)
+			elif motion and not u.hud.menu and not u.hud.legend and span>10 and u.pinch_span>10:
+				u.zoom_to(u.zoom_level()*span/u.pinch_span,mid)
+				u.stage.pan_view(midpoint-mid)
+			midpoint = mid
+			u.pinch_span = span
+			return true
+	if u.pinching:
+		return true
+	if motion:
+		if u.finger==id:
+			var prev: Vector2 = u.pointer
+			u.pointer = e.position
+			_drag(u,prev)
+	elif e.pressed and u.finger==-1:
+		u.finger = id
+		u.origin = e.position
+		u.pointer = e.position
+		u.pressed = u.hit(e.position)
+		_begin(u)
+		u.queue_redraw()
+	elif not e.pressed and u.finger==id:
+		u.finger = -1
+		u.pointer = e.position
+		if e.canceled or (u.phase==u.BATTLE and u.battle.paused and mode not in ["button","map","pan"]):
+			cancel(u)
+			redraw(u)
+		else:
+			_release(u)
+		u.pressed = ""
+	return true
+
+
+func act(u,key: String) -> void:
+	var action := key.get_slice("/",1)
+	var arg := key.get_slice("/",2)
+	match action:
+		"assist":
+			var on: bool = not u.prep.get("precise",true)
+			u.prep.precise = on
+			u.battle.d.city.precise = on
+			u.profile.d.precise = on
+			if not u.profile.save(u.profile_slot):
+				u.tell("减速设置未保存")
+			u.save_run()
+		"clear":
+			replace([])
+		"page":
+			page = int(arg)
+		"cancel":
+			cancel(u)
+		"cast":
+			if order and quote.ok and issue(u,order):
+				cancel(u)
+		"skill":
+			start_aim(u,{"op":"skill"})
+		"locate":
+			if points.has(key):
+				focus(u,points[key])
+		"team":
+			var t := team(u,int(arg))
+			if t:
+				replace(t.ids,t.id)
+				if _double(key):
+					focus(u,t.get("pos",center(ids,u.view.field.gate)))
+		"team_auto","team_star":
+			var t := team(u,int(arg))
+			var flag := "auto" if action=="team_auto" else "star"
+			if t:
+				issue(u,{"op":action,"team":t.id,"enabled":not t.get(flag,false)})
+		"team_save":
+			if ids and u.view.field.teams.size()<4:
+				issue(u,{"op":action,"ids":ids.duplicate()})
+		"team_depart":
+			issue(u,{"op":action,"team":group})
+		"team_update","team_disband":
+			if confirm.get("key","")==key and confirm.get("ids",[])==ids:
+				var o := {"op":action,"team":group}
+				if action=="team_update":
+					o.ids = ids.duplicate()
+				if issue(u,o) and action=="team_disband":
+					group = 0
+				confirm = {}
+			else:
+				confirm = {"key":key,"ids":ids.duplicate()}
+		"camp":
+			u.city.select({"type":"building","id":u.view.city.barracks[int(arg)].instance_id,
+				"screen_rect":u.regions[key]})
+		"supply":
+			var supply = u.hud.supply
+			if arg in ["walk","teleport","count"] and stock_press!={"card_id":supply.id,"count":supply.count,"slot":supply.slot}:
+				u.tell("储兵有变化，请重新选择")
+			else:
+				supply.field_act(u,key)
+	redraw(u)
+
+
+func center(members: Array,fallback: Vector2) -> Vector2:
+	var sum := Vector2.ZERO
+	var n := 0
+	for uid in members:
+		if by_id.has(uid):
+			sum += position(by_id[uid])
+			n += 1
+	return sum/n if n else fallback

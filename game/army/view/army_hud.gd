@@ -15,6 +15,8 @@ const LANES := ["上路", "下路"]
 const HEALTH := {"smart":"智能","always":"常显","minimal":"极简"}
 const SupplyUI = preload("res://army/view/army_supply_ui.gd")
 var supply := SupplyUI.new()
+const FieldHud = preload("res://army/view/army_field_hud.gd")
+var field_ui := FieldHud.new()
 var inspected := {}
 const ORDERS := {Battle.ATTACK: "进攻", Battle.HOLD: "驻守", Battle.RETREAT: "撤退"}
 const RATIOS := {"third": "1/3", "half": "1/2", "all": "全部"}
@@ -45,6 +47,8 @@ func overlay(u) -> Dictionary:
 	var data := {"precision":"precision" in u and u.precision!="","show_world_bars":false,"tray_height":0.0, "selected_lane": lane, "summon_card_id": summon, "hold_flag_mode": mode == "flag",
 		"selected_city_id": u.city.id, "selected_city_plot": u.city.plot,
 		"hover_world": u.stage.screen_to_world(u._local(u.pointer))}
+	if u.view.has("field"):
+		return u.field.overlay(u,data)
 	if mode == "summon" and supply.slot >= 0:
 		data.dispatch_slot = supply.slot
 		data.dispatch_count = supply.count
@@ -174,6 +178,9 @@ func draw(u) -> void:
 	var w: float = u.width
 	transfer_rect = Rect2()
 	_top(u, v, w)
+	if v.has("field"):
+		field_ui.draw(u)
+		return
 	if not menu:
 		_tray(u,v,w)
 		if supply.slot >= 0:
@@ -324,6 +331,8 @@ static func _objective_state(v: Dictionary) -> Dictionary:
 				"value":unit.hp,"cap":unit.initial_max_hp}
 		for row in v.wave.plan:
 			if row.kind in Units.BOSSES:
+				if v.has("field"):
+					return {"text":"%s  %ds"%[title,ceili((row.due_tick-v.tick)*C.STEP)]}
 				return {"text":"%s  %ds · %s"%[title,ceili((row.due_tick-v.tick)*C.STEP),LANES[v.wave.boss_lane]]}
 	var objective := "敌营"
 	if v.wave.wave_type=="timed_siege":
@@ -353,7 +362,7 @@ func _objective(u,v: Dictionary,x: float) -> void:
 		_meter(u,x-163,326,goal.text,goal.value,goal.cap,CRIMSON)
 		if enrage_left>0:
 			u.panel(Rect2(x-138,75,276,47),Color("411824de"),u.RED)
-			u.label("血月狂怒 · 双路禁卫",x,98,21,u.RED,true)
+			u.label("血月狂怒" if v.has("field") else "血月狂怒 · 双路禁卫",x,98,21,u.RED,true)
 	else:
 		_meter(u,x-136,272,goal.text,goal.value,goal.cap,CRIMSON)
 
@@ -559,7 +568,10 @@ func _pause(u) -> void:
 	var actions := {"resume":"继续战斗","observe":"观察 · 点兵","health":"血条   "+HEALTH.get(hp,"智能"),
 		"shake":"震屏   "+("开" if shake else "关"),"mute":"开声" if u.sound.muted else "静音",
 		"home":"回主城","restart":"重开本局","exit":"保存退出"}
-	if u.view.city.has("flags"):
+	if u.view.has("field"):
+		var on: bool = u.prep.get("precise",true)
+		u.button("field/assist",Rect2(x-236,91,218,54),"精确减速    "+("开" if on else "关"),"ice" if on else "")
+	elif u.view.city.has("flags"):
 		u.button("team/assist",Rect2(x-236,91,218,54),"精确减速    "+("开" if u.prep.precise else "关"),"ice" if u.prep.precise else "")
 	var y := 155
 	for key in actions:
@@ -593,7 +605,7 @@ func _inspector(u) -> void:
 	if not tags:
 		tags.append("交战" if c.engaged else "行军")
 	var period: float = u.battle._cooldown(c)*C.STEP
-	u.label("攻击 %d    攻间 %.2fs    稳定 %.1fs"%[c.damage,period,c.stable_ticks_left*C.STEP],x+208,310,18,u.CREAM)
+	u.label("伤害 %d   每 %.2f 秒   稳定 %.1f 秒"%[c.damage,period,c.stable_ticks_left*C.STEP],x+208,310,18,u.CREAM)
 	u.label(" · ".join(tags),x+208,347,18,u.ICE)
 	var step := minf(60,379.0/maxi(1,c.organs.size()))
 	for i in c.organs.size():
