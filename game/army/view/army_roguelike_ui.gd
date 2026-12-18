@@ -22,6 +22,7 @@ var expanded := false
 var target := ""
 var offset := 0
 var detail := ""
+var case_open := false
 
 
 static func lord(record: Dictionary) -> String:
@@ -76,6 +77,10 @@ func back() -> bool:
 func act(u, action: String) -> bool:
 	var key := action.get_slice("/",1)
 	var id := action.get_slice("/",2)
+	if key=="case":
+		case_open = not case_open
+		return false
+	case_open = false
 	if key == "info":
 		if u.phase == u.BATTLE:
 			# Reuse the transient order hint. Never pause or change the active command.
@@ -137,6 +142,23 @@ static func used(r: Dictionary, id: String, combat: bool) -> bool:
 
 
 func strip(u, r: Dictionary, start: Vector2, combat := false) -> void:
+	if u.prep.has("field") and r.relics:
+		if u.field.aim or u.field.roster.active or (combat and (u.hud.menu or u.hud.legend or u.city.open())):
+			case_open = false
+			return
+		var box := Rect2(u.width-85 if combat else u.width-212,72 if combat else 10,68,48)
+		var p := box.position+Vector2(23,24)
+		var tint: Color = u.ICE if case_open else u.GOLD
+		u.regions["rogue/case"] = box
+		u.hud._plate(u,box,u.INK,tint if case_open else u.EDGE)
+		u.draw_polyline([p+Vector2(-13,11),p+Vector2(-13,-6),p+Vector2(-9,-11),p+Vector2(9,-11),
+			p+Vector2(13,-6),p+Vector2(13,11),p+Vector2(-13,11)],tint,2,true)
+		u.draw_line(p+Vector2(-13,-2),p+Vector2(13,-2),tint,2,true)
+		u.diamond(p,4,tint)
+		u.label(str(r.relics.size()),box.end.x-15,p.y,18,tint)
+		if not case_open:
+			return
+		start = Vector2(u.width-(368 if combat else 232)-55*r.relics.size(),130 if combat else 74)
 	for i in r.relics.size():
 		var id: String = r.relics[i]
 		var size := 48.0

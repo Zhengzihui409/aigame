@@ -113,6 +113,11 @@ func field_layout() -> Dictionary:
 	return _layout
 
 
+# Stable until OpenField rebuilds its retained scenery. Read-only.
+func field_overview() -> Dictionary:
+	return _open.overview if _layout else {}
+
+
 func _sync_layout() -> void:
 	var next: Dictionary = _state.get("field",_state.get("city",{}).get("field",{}))
 	var changed := next.is_empty() != _layout.is_empty()
@@ -195,6 +200,17 @@ func focus_world(pos: Vector2) -> void:
 		var center := _map(pos)-Vector2(_width,720)*0.5
 		_cam_y = center.y
 		set_camera_x(maxf(center.x,-_width*.5+_width*.24/_view))
+
+
+func browse_world(pos: Vector2, outside := false) -> void:
+	if not _layout or not pos.is_finite():
+		return
+	if outside or pos.x>=_layout.gate.x:
+		focus_world(pos)
+		return
+	var center := _map(pos)-Vector2(_width,720)*.5
+	_cam_y = center.y
+	set_camera_x(center.x)
 
 
 func visible_world_rect() -> Rect2:

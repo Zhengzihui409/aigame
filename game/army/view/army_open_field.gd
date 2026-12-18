@@ -28,6 +28,7 @@ var xf: Transform2D
 var land: Rect2
 var solids: Array = []
 var _key := []
+var overview := {}
 var _brush := Node2D.new()
 var _detail := Node2D.new()
 var _scatter := Scatter.new()
@@ -51,34 +52,50 @@ func _init() -> void:
 
 
 func configure(layout: Dictionary, city: Transform2D, width: float, theme: String) -> void:
-	var key := [layout.bounds,layout.gate,layout.camp,layout.obstacles,width,theme]
+	var spur: Vector2 = layout.posts[0].pos if layout.posts else layout.gate
+	var key := [layout.bounds,layout.gate,layout.camp,layout.obstacles,width,theme,spur]
 	if key == _key:
 		return
 	_key = key.duplicate(true)
 	_layout = layout
 	xf = Transform2D(Vector2.RIGHT*SCALE.x,Vector2.DOWN*SCALE.y,city*Citadel.ARCH-layout.gate*SCALE)
 	land = xf*layout.bounds
+	# The city still uses painted street coordinates. Express both plates
+	# in field space so the same inverse works on either side of the arch.
+	var to_world := xf.affine_inverse()
+	overview = {"bounds":layout.bounds,"gate":layout.gate,"camp":layout.camp,
+		"yard":to_world*Rect2(-width,0,width,720),"roads":[],
+		"obstacles":layout.obstacles.duplicate(),"water":[]}
+	for road in Citadel.road_segments():
+		overview.roads.append(PackedVector2Array([to_world*(city*road[0]),to_world*(city*road[1])]))
 	var paint := _brush.material as ShaderMaterial
 	_margin = Vector2(width/SCALE.x+8,300)
 	paint.set_shader_parameter("pad",_margin)
 	paint.set_shader_parameter("bounds",layout.bounds.size)
 	paint.set_shader_parameter("gate",layout.gate)
 	paint.set_shader_parameter("camp",layout.camp)
-	paint.set_shader_parameter("spur",layout.posts[0].pos if layout.posts else layout.gate)
+	paint.set_shader_parameter("spur",spur)
+	overview.wash = paint
+	overview.floor_rect = to_world*_floor_rect()
 	_streams.clear()
 	solids.clear()
 	for i in layout.obstacles.size():
 		var area: Rect2 = xf*layout.obstacles[i]
 		if i in [2,3]:
 			_streams.append(area)
+			overview.water.append(layout.obstacles[i])
 		else:
 			solids.append({"box":area,"depth":area.end.y,"stone":i!=0})
 	_brush.queue_redraw()
 	_detail.queue_redraw()
 
 
+func _floor_rect() -> Rect2:
+	return land.grow_individual(_margin.x*SCALE.x,_margin.y*SCALE.y,270*SCALE.x,_margin.y*SCALE.y)
+
+
 func _floor() -> void:
-	_brush.draw_texture_rect(YARD,land.grow_individual(_margin.x*SCALE.x,_margin.y*SCALE.y,270*SCALE.x,_margin.y*SCALE.y),false)
+	_brush.draw_texture_rect(YARD,_floor_rect(),false)
 
 
 func courtyard(c: Node2D, width: float) -> void:

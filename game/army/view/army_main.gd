@@ -92,6 +92,7 @@ var tactics := TacticsUI.new()
 var precision := ""
 var sound := Sound.new()
 var stage = Stage.new()
+var minimap := preload("res://army/view/army_minimap.gd").new()
 var city := BattleCity.new()
 const DRAG_THRESHOLD := 16.0
 const PAN_SECONDS := 0.22
@@ -130,6 +131,7 @@ func _ready() -> void:
 	scout_marks.show_behind_parent = true
 	add_child(scout_marks)
 	scout_marks.draw.connect(_draw_scout_marks)
+	add_child(minimap)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
 	var archive := profile.load_profile(profile_slot)
@@ -411,6 +413,7 @@ func playback_speed() -> float:
 
 
 func _cancel_press() -> void:
+	minimap.clear_press()
 	field.cancel(self)
 	tactics.cancel()
 	end_precision()
@@ -859,6 +862,8 @@ func _input(e: InputEvent) -> void:
 		return
 	if Engine.get_process_frames()<=skip_guard_frame and (e is InputEventScreenTouch or e is InputEventMouseButton):
 		return
+	if minimap.capture(self,e):
+		return
 	if phase in [PREP,BATTLE] and prep.has("field") and not (confirm_reset or _film()) \
 			and (phase==BATTLE or field.aim or workshop.can_pan(self)):
 		if field.desktop.input(self,e):
@@ -1096,6 +1101,7 @@ func tell(s: String) -> void:
 
 func _draw() -> void:
 	regions.clear()
+	minimap.reserve(self)
 	_tray_page = _tray_mode()
 	if scout_marks:
 		if scout_marks.visible and _tray_page!="scout":
@@ -1163,6 +1169,7 @@ func _draw() -> void:
 			y = 155
 		panel(Rect2(width / 2 - 218, y, 436, 44), INK, GOLD)
 		label(message, width / 2, y + 22, 18, GOLD)
+	minimap.sync(self)
 
 
 func label(s: String, x: float, y: float, size := 18, color := CREAM, title := false, left := false) -> void:
