@@ -1479,6 +1479,7 @@ func _inspection(render: bool) -> void:
 
 class HudHost:
 	var stage: Stage
+	var view: Dictionary
 	var pointer := Vector2.ZERO
 	var city := {"id":"","plot":-1}
 
@@ -1502,6 +1503,7 @@ func _camera_contract() -> void:
 		"lower road clear of portraits and flags")
 	var host := HudHost.new()
 	host.stage = stage
+	host.view = b.ui_state()
 	var hud := Hud.new()
 	stage.bind(b)
 	for lane in [-1,0,1,-1]:
