@@ -144,7 +144,12 @@ func start_default() -> void:
 	await button("depart")
 	await button("embark")
 	print("new ",u.run.d.run_seed," rules ",u.run.d.rules_version)
-	check(u.run.d.rules_version==14 and u.prep.has("field") and not u.prep.has("flags"),"ordinary field departure")
+	if u.run.d.rules_version==C.OPENING_RULES:
+		await button("receive/"+u.run.d.opening_offer.options[0])
+		await button("keep")
+	else:
+		check(u.run.d.rules_version==C.FIELD_RULES,"legacy field departure")
+	check(u.prep.has("field") and not u.prep.has("flags"),"ordinary field departure")
 	check(u.prep.barracks.all(func(b):return b.behavior=="defend"),"defend by default")
 
 

@@ -39,7 +39,14 @@ func run() -> void:
 		await shot("02-world")
 		await click("embark",true)
 		await frame()
-		check(u.prep.has("field") and u.run.d.rules_version==C.FIELD_RULES,"default field campaign")
+		if u.run.d.rules_version==C.OPENING_RULES:
+			await click("receive/"+u.run.d.opening_offer.options[0],true)
+			await click("keep",true)
+		else:
+			check(u.run.d.rules_version==C.FIELD_RULES,"legacy field campaign")
+		check(u.prep.has("field"),"default field campaign")
+		var kept := int(u.run.d.rules_version==C.OPENING_RULES)
+		check(u.prep.materials.size()==kept,"starting inventory")
 		var s: Dictionary = u.prep
 		print("prep rules ",u.run.d.rules_version)
 		var first: String = s.barracks[0].card_id
@@ -129,7 +136,7 @@ func run() -> void:
 		await click("remove/web_silk",true)
 		await shot("12-detach")
 		await click("detach",true)
-		check(s.materials.size()==1,"returned organ")
+		check(s.materials.size()==1+kept,"returned organ")
 		await page("city")
 		await click("menu",true)
 		await shot("13-menu")
@@ -146,7 +153,7 @@ func run() -> void:
 		await click("close",true)
 		await click("close",true)
 		await click("continue",true)
-		check(u.prep.materials.size()==1 and u.prep.gold==quote.gold_after,"return to saved army")
+		check(u.prep.materials.size()==1+kept and u.prep.gold==quote.gold_after,"return to saved army")
 		u.free()
 		cleanup(slot)
 	var drain := Time.get_ticks_msec()+1400
