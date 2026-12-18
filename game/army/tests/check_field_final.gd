@@ -74,6 +74,11 @@ func opening() -> void:
 		await button("city_view")
 	await button("field/team/1")
 	await shot("04-marching")
+	for key in u.regions:
+		if key.begins_with("field/camp/"):
+			for other in u.regions:
+				if other.begins_with("field/roster/") or other.begins_with("field/team_") or other=="field/clear":
+					check(not u.regions[key].intersects(u.regions[other]),"city controls separated "+key+" "+other)
 	if scenario=="manual":
 		await button("field/roster/open/1")
 		await button("field/roster/reserve/s1/0")

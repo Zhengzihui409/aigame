@@ -155,30 +155,34 @@ func _squads(u) -> void:
 	var selected: Dictionary = f.team(u,f.group)
 	if not selected:
 		return
-	if u.is_in_city():
-		action(u,"field/clear","close",Rect2(u.width-592,543,54,56))
-	x = u.width-72
-	action(u,"field/team_auto/%d"%f.group,"auto",Rect2(x,543,56,56),selected.auto)
-	action(u,"field/team_star/%d"%f.group,"star",Rect2(x-64,543,56,56),selected.star)
-	action(u,"field/team_disband","remove",Rect2(x-128,543,56,56),f.confirm.get("key")=="field/team_disband")
+	# Barracks own their portrait labels down to y=577. Use the empty tray in town.
+	var in_town: bool = u.is_in_city()
+	var right: float = 610 if in_town else u.width
+	var y := 641 if in_town else 543
+	if in_town:
+		action(u,"field/clear","close",Rect2(right-592,y,54,56))
+	x = right-72
+	action(u,"field/team_auto/%d"%f.group,"auto",Rect2(x,y,56,56),selected.auto)
+	action(u,"field/team_star/%d"%f.group,"star",Rect2(x-64,y,56,56),selected.star)
+	action(u,"field/team_disband","remove",Rect2(x-128,y,56,56),f.confirm.get("key")=="field/team_disband")
 	x -= 192
 	if f.ids and (selected.ids.size()!=f.ids.size() or f.ids.any(func(uid): return uid not in selected.ids)):
-		action(u,"field/team_update","swap",Rect2(x,543,56,56),f.confirm.get("key")=="field/team_update")
+		action(u,"field/team_update","swap",Rect2(x,y,56,56),f.confirm.get("key")=="field/team_update")
 		x -= 64
 	if selected.waiting and selected.arrived>0:
-		u.button("field/team_depart",Rect2(x-102,543,158,56),"提前派出 %d 人"%selected.arrived,"ice")
+		u.button("field/team_depart",Rect2(x-102,y,158,56),"提前派出 %d 人"%selected.arrived,"ice")
 	if selected.has("targets"):
-		action(u,"field/roster/open/%d"%selected.id,"team",Rect2(u.width-523,543,58,56))
+		action(u,"field/roster/open/%d"%selected.id,"team",Rect2(right-523,y,58,56))
 		if not f.confirm:
 			var status := "在途 %d"%selected.en_route if selected.en_route else ""
 			if selected.unavailable:
 				status += "   缺兵，点队伍图标换兵"
 			if status:
-				u.panel(Rect2(u.width-523,490,325,45))
-				u.label(status,u.width-360,512,18,u.GOLD)
+				u.panel(Rect2(right-523,y-53,325,45))
+				u.label(status,right-360,y-31,18,u.GOLD)
 	if f.confirm:
-		u.panel(Rect2(u.width-372,486,356,47))
-		u.label("再点一次解散，士兵继续行动" if f.confirm.key=="field/team_disband" else "再点一次改为选中的 %d 人"%f.ids.size(),u.width-194,509,18,u.GOLD)
+		u.panel(Rect2(right-372,y-57,356,47))
+		u.label("再点一次解散，士兵继续行动" if f.confirm.key=="field/team_disband" else "再点一次改为选中的 %d 人"%f.ids.size(),right-194,y-34,18,u.GOLD)
 
 
 func _alert(u,key: String,id: String,world: Vector2,tint: Color) -> void:
