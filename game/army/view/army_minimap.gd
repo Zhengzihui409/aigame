@@ -10,9 +10,13 @@ const GOLD := Color("ffd389")
 const INK := Color("111827")
 const PAPER := Color("fff2cf")
 const KEY := "overview"
+enum { WARNING, NEUTRAL, OWNED, LOST, CONTESTED, ALLY, SELECTED, CROWN }
+const CELL := Vector2(20,20)
 var marks := Node2D.new()
 var lens := Node2D.new()
 var _wash := Node2D.new()
+var _cache := SubViewport.new()
+var _plate := Node2D.new()
 var terrain := {}
 var projection := Transform2D.IDENTITY
 var frame := Rect2()
@@ -30,9 +34,18 @@ var _stage
 
 func _init() -> void:
 	hide()
-	_wash.show_behind_parent = true
-	add_child(_wash)
+	# Retained CanvasItem commands still cost one submission per stroke on
+	# GLES. Bake only the small static plate, never the main viewport.
+	_cache.disable_3d = true
+	_cache.size = Vector2i(SIZE+Vector2(0,CELL.y))
+	_cache.transparent_bg = true
+	_cache.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_cache.gui_disable_input = true
+	add_child(_cache)
+	_cache.add_child(_wash)
+	_cache.add_child(_plate)
 	_wash.draw.connect(_draw_wash)
+	_plate.draw.connect(_draw_terrain)
 	add_child(lens)
 	add_child(marks)
 	marks.draw.connect(_draw_marks)
@@ -80,6 +93,8 @@ func sync(u) -> void:
 		projection = Transform2D(Vector2.RIGHT*ratio.x,Vector2.DOWN*ratio.y,INNER.position-total.position*ratio)
 		_wash.material = data.wash
 		_wash.queue_redraw()
+		_plate.queue_redraw()
+		_cache.render_target_update_mode = SubViewport.UPDATE_ONCE
 		queue_redraw()
 	var combat: bool = u.phase==u.BATTLE
 	var v: Dictionary = u.view if combat else {}
@@ -134,7 +149,7 @@ func _draw_frame() -> void:
 	if frame.has_area():
 		lens.draw_rect(frame,Color(PAPER,.05))
 		lens.draw_rect(frame,Color(INK,.8),false,3)
-		lens.draw_rect(frame,PAPER,false,1.25,true)
+		lens.draw_rect(frame,PAPER,false,1.3)
 
 
 func _draw_wash() -> void:
@@ -146,54 +161,87 @@ func _draw_wash() -> void:
 
 
 func _draw() -> void:
+	if terrain:
+		var r := Rect2(Vector2.ZERO,SIZE)
+		draw_texture_rect_region(_cache.get_texture(),r,r)
+
+
+func _draw_terrain() -> void:
 	if not terrain:
 		return
-	draw_rect(INNER.grow(3.5),Color("0a1423ed"),false,7)
-	draw_rect(Rect2(Vector2.ONE,SIZE-Vector2.ONE*2),Color("85755f"),false,1)
-	draw_rect(INNER,Color("08162564"))
+	_plate.draw_rect(INNER.grow(3.5),Color("0a1423ed"),false,7)
+	_plate.draw_rect(Rect2(Vector2.ONE,SIZE-Vector2.ONE*2),Color("85755f"),false,1)
+	_plate.draw_rect(INNER,Color("08162564"))
 	var yard: Rect2 = projection*terrain.yard
-	draw_rect(yard,Color("172536"))
-	draw_texture_rect(Field.YARD,yard,false,Color("b6b7c862"))
+	_plate.draw_rect(yard,Color("172536"))
+	_plate.draw_texture_rect(Field.YARD,yard,false,Color("b6b7c862"))
 	for segment in terrain.roads:
-		draw_polyline(projection*segment,Color("dbb786aa"),1.2,true)
+		_plate.draw_polyline(projection*segment,Color("dbb786aa"),1.2,true)
 	var gate: Vector2 = projection*terrain.gate
-	draw_line(Vector2(gate.x,yard.position.y),Vector2(gate.x,yard.end.y),Color("a6987e"),2.2,true)
+	_plate.draw_line(Vector2(gate.x,yard.position.y),Vector2(gate.x,yard.end.y),Color("a6987e"),2.2,true)
 	for obstacle in terrain.obstacles:
 		var box: Rect2 = projection*obstacle
 		if obstacle in terrain.water:
-			draw_rect(box,Color("3f778e"))
-			draw_rect(box,Color("80c6c9"),false,1)
+			_plate.draw_rect(box,Color("3f778e"))
+			_plate.draw_rect(box,Color("80c6c9"),false,1)
 		else:
-			draw_rect(box,Color("142233"))
-			draw_rect(box.grow(-1.5),Color("736f67"))
-			draw_line(box.position,box.position+Vector2.RIGHT*box.size.x,Color("c5b69c"),1.6,true)
+			_plate.draw_rect(box,Color("142233"))
+			_plate.draw_rect(box.grow(-1.5),Color("736f67"))
+			_plate.draw_line(box.position,box.position+Vector2.RIGHT*box.size.x,Color("c5b69c"),1.6,true)
 	if terrain.water.size()==2:
 		var a: Rect2 = projection*terrain.water[0]
 		var b: Rect2 = projection*terrain.water[1]
 		for y in [a.end.y,b.position.y]:
-			draw_line(Vector2(maxf(a.position.x,b.position.x)-1,y),Vector2(minf(a.end.x,b.end.x)+1,y),GOLD,1.3,true)
+			_plate.draw_line(Vector2(maxf(a.position.x,b.position.x)-1,y),Vector2(minf(a.end.x,b.end.x)+1,y),GOLD,1.3,true)
 	_keep(gate,ICE)
 	_keep(projection*terrain.camp,FIRE)
+	_symbols()
 
 
 func _keep(p: Vector2, tint: Color) -> void:
-	draw_rect(Rect2(p-Vector2(5,5),Vector2(10,10)),INK)
-	draw_polyline([p+Vector2(-4,4),p+Vector2(-4,-4),p+Vector2(-4,-1),p+Vector2(4,-1),
+	_plate.draw_rect(Rect2(p-Vector2(5,5),Vector2(10,10)),INK)
+	_plate.draw_polyline([p+Vector2(-4,4),p+Vector2(-4,-4),p+Vector2(-4,-1),p+Vector2(4,-1),
 		p+Vector2(4,-4),p+Vector2(4,4)],tint,2.1,true)
-	draw_line(p+Vector2.UP*4,p,tint,2,true)
+	_plate.draw_line(p+Vector2.UP*4,p,tint,2,true)
+
+
+# The bottom strip is an atlas so even a large selection can batch its rings.
+func _cell(index: int) -> Rect2:
+	return Rect2(Vector2(index*CELL.x,SIZE.y),CELL)
+
+
+func _symbols() -> void:
+	var p := _cell(WARNING).get_center()
+	_plate.draw_polyline([p+Vector2(3,-3),p+Vector2.LEFT*2,p+Vector2(3,3)],GOLD,1.7,true)
+	for i in [NEUTRAL,OWNED,LOST,CONTESTED]:
+		p = _cell(i).get_center()
+		var tint := ICE if i==OWNED else (FIRE if i==LOST else GOLD)
+		var a := p+Vector2.UP*6
+		var b := p+Vector2.DOWN*6
+		_plate.draw_polyline([a,p+Vector2.LEFT*6,b],ICE if i==CONTESTED else tint,2,true)
+		_plate.draw_polyline([a,p+Vector2.RIGHT*6,b],FIRE if i==CONTESTED else tint,2,true)
+	_plate.draw_circle(_cell(ALLY).get_center(),2.4,ICE,true,-1,true)
+	p = _cell(SELECTED).get_center()
+	_plate.draw_circle(p,4.3,INK,true,-1,true)
+	_plate.draw_circle(p,2.6,ICE,true,-1,true)
+	_plate.draw_circle(p,4.6,PAPER,false,1.4,true)
+	p = _cell(CROWN).get_center()
+	_plate.draw_circle(p,7,INK,true,-1,true)
+	_plate.draw_colored_polygon([p+Vector2(-6,-4),p+Vector2(-2,0),p+Vector2.UP*6,p+Vector2(2,0),
+		p+Vector2(6,-4),p+Vector2(4,4),p+Vector2(-4,4)],FIRE)
+	_plate.draw_line(p+Vector2(-4,5),p+Vector2(4,5),GOLD,2,true)
+
+
+func _stamp(index: int,p: Vector2) -> void:
+	marks.draw_texture_rect_region(_cache.get_texture(),Rect2(p-CELL*.5,CELL),_cell(index))
 
 
 func _draw_marks() -> void:
 	for pos in warnings:
-		var p: Vector2 = projection*pos
-		marks.draw_polyline([p+Vector2(3,-3),p+Vector2.LEFT*2,p+Vector2(3,3)],GOLD,1.7,true)
+		_stamp(WARNING,projection*pos)
 	for post in _posts:
-		var p: Vector2 = projection*post.pos
-		var tint: Color = {"ally":ICE,"enemy":FIRE}.get(post.owner,GOLD)
-		var a := p+Vector2.UP*6
-		var b := p+Vector2.DOWN*6
-		marks.draw_polyline([a,p+Vector2.LEFT*6,b],ICE if post.contested else tint,2,true)
-		marks.draw_polyline([a,p+Vector2.RIGHT*6,b],FIRE if post.contested else tint,2,true)
+		var key := OWNED if post.owner=="ally" else (LOST if post.owner=="enemy" else NEUTRAL)
+		_stamp(CONTESTED if post.contested else key,projection*post.pos)
 	var cells := {}
 	var bosses := []
 	var chosen := []
@@ -216,18 +264,13 @@ func _draw_marks() -> void:
 			var dir: Vector2 = unit.get("facing",Vector2.LEFT)
 			dir = projection.basis_xform(dir).normalized() if dir else Vector2.LEFT
 			var wing := dir.orthogonal()*3.3
-			marks.draw_colored_polygon([p+dir*4,p-dir*3+wing,p-dir*3-wing],FIRE)
+			marks.draw_primitive([p+dir*4,p-dir*3+wing,p-dir*3-wing],[FIRE],[])
 		else:
-			marks.draw_circle(p,2.4,ICE,true,-1,true)
+			_stamp(ALLY,p)
 	for p: Vector2 in chosen:
-		marks.draw_circle(p,4.3,INK,true,-1,true)
-		marks.draw_circle(p,2.6,ICE,true,-1,true)
-		marks.draw_circle(p,4.6,PAPER,false,1.4,true)
+		_stamp(SELECTED,p)
 	for p: Vector2 in bosses:
-		marks.draw_circle(p,7,INK,true,-1,true)
-		marks.draw_colored_polygon([p+Vector2(-6,-4),p+Vector2(-2,0),p+Vector2.UP*6,p+Vector2(2,0),
-			p+Vector2(6,-4),p+Vector2(4,4),p+Vector2(-4,4)],FIRE)
-		marks.draw_line(p+Vector2(-4,5),p+Vector2(4,5),GOLD,2,true)
+		_stamp(CROWN,p)
 	if danger.get("level",0)>0:
 		var p: Vector2 = projection*danger.pos
 		var tint := FIRE if danger.level>1 else GOLD
@@ -267,9 +310,11 @@ func capture(u,e: InputEvent) -> bool:
 	var id: int = e.index if touch else -2
 	var inside: bool = visible and Rect2(position,SIZE).has_point(e.position)
 	var primary: bool = touch or moving or e.button_index==MOUSE_BUTTON_LEFT
+	if not primary:
+		if e.button_index not in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+			return inside or not _held.is_empty()
+		id = -2-e.button_index
 	if _held:
-		if not primary:
-			return true
 		if not moving and not e.pressed:
 			_held.erase(id)
 			if id==_owner:
@@ -284,8 +329,10 @@ func capture(u,e: InputEvent) -> bool:
 		return true
 	if not inside or u.finger!=-1 or u.pinching:
 		return false
-	if primary and not moving and e.pressed and _available(u) and u.regions.has(KEY):
+	if not moving and e.pressed and _available(u) and u.regions.has(KEY):
 		_held[id] = true
+		if not primary:
+			return true
 		_owner = id
 		u.field.last_id = ""
 		_browse(u,e.position)
