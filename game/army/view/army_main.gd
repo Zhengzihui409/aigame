@@ -263,7 +263,7 @@ func _depart(record := {}, retry := false) -> void:
 		return
 	elif not world.can_depart(self, world.selected) or not run.start(
 			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley",
-			profile.d.selected_lord, null, profile.d.selected_difficulty, C.FIELD_RULES):
+			profile.d.selected_lord, null, profile.d.selected_difficulty, C.OPENING_RULES):
 		return
 	world = null
 	if (prep.has("flags") or prep.has("field")):
@@ -476,6 +476,8 @@ func back() -> void:
 	if confirm_reset:
 		confirm_reset = false
 		replay = {}
+	elif world and world.loadout:
+		world.loadout = false
 	elif world:
 		world = null
 	elif phase == Campaign.MAP:
@@ -981,7 +983,9 @@ func activate(action: String, pos: Vector2) -> void:
 		_finish_film()
 		return
 	elif world:
-		if action == "embark":
+		if world.loadout or action == "loadout":
+			world.act(self,action)
+		elif action == "embark":
 			_depart()
 		elif action == "close":
 			world = null
