@@ -26,6 +26,109 @@ const BEHAVIORS := ["attack","defend","rally"]
 const ORDERS := ["move","attack_move","focus","follow","retreat","hold"]
 
 
+const YARD := Rect2(-820,0,900,1250)
+const EXITS := [Vector2(1812,102),Vector2(1808,625),Vector2(1770,1118)]
+# Citadel 锚点移到 y=625 的战场坐标。空地基也保留占位，施工不会压住士兵。
+const SITES := [Vector2(-540,526),Vector2(-656,713),Vector2(-243,528),Vector2(-195,714),
+	Vector2(-391,525),Vector2(-505,713),Vector2(-349,712)]
+static var _corners := []
+static var _links := []
+
+
+static func _origins(city: Dictionary) -> Array:
+	var result := []
+	for b in city.barracks:
+		var plot: int = city.plots.find(b.instance_id)
+		var index := 4+plot if plot>=0 else (2 if b.instance_id=="barrack_0" else 3)
+		result.append(SITES[index]+Vector2(0,36))
+	return result
+
+
+static func _city_map(city: Dictionary) -> Dictionary:
+	var homes := []
+	for p in SITES:
+		homes.append(Rect2(p-Vector2(52,68),Vector2(104,68)))
+	return {"wall_x":GATE.x,"yard":YARD,"home_obstacles":homes,"exits":EXITS.duplicate(),
+		"origins":_origins(city)}
+
+
+static func walkable(field: Dictionary, p: Variant) -> bool:
+	if not p is Vector2 or not p.is_finite():
+		return false
+	if p.x>=GATE.x:
+		return legal(p)
+	if not field.has("wall_x") or p.x<YARD.position.x+RADIUS or p.y<RADIUS or p.y>YARD.end.y-RADIUS:
+		return false
+	for r: Rect2 in field.home_obstacles:
+		if r.grow(RADIUS).has_point(p):
+			return false
+	return true
+
+
+static func visible(field: Dictionary, a: Vector2, b: Vector2) -> bool:
+	if maxf(a.x,b.x)>720 and not clear(a,b):
+		return false
+	if minf(a.x,b.x)<-100 and field.has("wall_x"):
+		return _segment(a,b,field.home_obstacles)
+	return true
+
+
+# 两侧固定障碍只连一次边。每次改令只搜索可见角点，不把临时单位写入地图。
+static func _graph(field: Dictionary) -> void:
+	for wall: Rect2 in WALLS+field.home_obstacles:
+		var r := wall.grow(RADIUS+2)
+		for p in [r.position,r.end,Vector2(r.position.x,r.end.y),Vector2(r.end.x,r.position.y)]:
+			if walkable(field,p):
+				_corners.append(p)
+	for a: Vector2 in _corners:
+		var edges := {}
+		for j in _corners.size():
+			var b: Vector2 = _corners[j]
+			if a!=b and visible(field,a,b):
+				edges[j] = a.distance_to(b)
+		_links.append(edges)
+
+
+static func route(field: Dictionary, a: Vector2, b: Vector2) -> Array:
+	if not field.has("wall_x"):
+		return path(a,b)
+	if not walkable(field,a) or not walkable(field,b):
+		return []
+	if visible(field,a,b):
+		return [a,b]
+	if not _corners:
+		_graph(field)
+	var pending := {}
+	var prev := {}
+	var costs := {}
+	for j in _corners.size():
+		var p: Vector2 = _corners[j]
+		if visible(field,a,p):
+			costs[j] = a.distance_to(p)
+			pending[j] = costs[j]+p.distance_to(b)
+			prev[j] = -1
+	while pending:
+		var i := -1
+		for k in pending:
+			if i<0 or pending[k]<pending[i]:
+				i = k
+		pending.erase(i)
+		if visible(field,_corners[i],b):
+			var result := [b]
+			while i>=0:
+				result.push_front(_corners[i])
+				i = prev[i]
+			result.push_front(a)
+			return result
+		for j in _links[i]:
+			var cost: float = costs[i]+_links[i][j]
+			if cost<costs.get(j,INF):
+				costs[j] = cost
+				prev[j] = i
+				pending[j] = cost+_corners[j].distance_to(b)
+	return []
+
+
 static func layout(teams := []) -> Dictionary:
 	return {"bounds":BOUNDS,"gate":GATE,"camp":CAMP,"gate_radius":GATE_RADIUS,
 		"obstacles":WALLS.duplicate(),"threats":[],"teams":teams,
@@ -34,18 +137,48 @@ static func layout(teams := []) -> Dictionary:
 
 
 static func defaults(city: Dictionary) -> void:
+	if city.field.has("wall_x"):
+		city.field.origins = _origins(city)
 	for b in city.barracks:
 		b.get_or_add("behavior","defend")
 		b.get_or_add("pos",WATCH)
 
 
-static func migrate(city: Dictionary) -> void:
+static func migrate(city: Dictionary, rules := C.FIELD_RULES) -> void:
 	var previous: Dictionary = city.get("field",{})
 	city.field = layout(previous.get("teams",[]))
+	if rules==C.WALL_RULES:
+		city.field.merge(_city_map(city))
 	city.field.next_team = previous.get("next_team",1)
 	for b in city.barracks:
 		b.pos = CAMP if b.get("behavior")=="attack" else WATCH
 	defaults(city)
+
+
+# 仅给既有批次分配入口和任务，不再抽兵，不改批次时间或威胁预算。
+static func _fronts(w: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([w.enemy_seed,w.node_id,"wall"])
+	var north: bool = w.node_id=="n1a" or (w.node_id!="n1b" and rng.randi_range(0,1)==0)
+	var flank: int = 0 if north else 2
+	var offset := rng.randf_range(-52,52)
+	var post_count := 0
+	for row in w.plan:
+		var side: bool = row.id%3==1
+		if w.wave_index==3 and w.node_id=="n1a":
+			side = row.kind=="wolf" and (row.id==0 or row.id%3==0)
+		if w.template_id=="feint_strike" and w.wave_index!=3:
+			side = row.lane!=w.plan[0].lane
+		if row.kind.begins_with("boss_"):
+			side = false
+		row.post = int(w.stage_wave>1 and post_count<2 and not row.kind.begins_with("boss_") and (not north or not side))
+		post_count += row.post
+		row.task = "flank" if side else "press"
+		row.pos = EXITS[flank if side else 1]+Vector2(0,rng.randf_range(-28,28))
+		var y: float = clampf(row.pos.y+offset,58,1192)
+		var dest := ALTAR if row.post else Vector2(GATE.x,y)
+		# 侦察与实战共用同一条起始路线。接敌或绕障后就地重新投影墙面。
+		row.route = path(row.pos,dest)
 
 
 # 锁定侦察表，不消耗额外随机数，不增减原预算。第二波开始首两批普通兵走侧翼。
@@ -58,6 +191,8 @@ static func plan(w: Dictionary) -> void:
 		if w.stage_wave>1 and flank<2 and not row.kind.begins_with("boss_"):
 			row.post = 1
 			flank += 1
+	if w.get("rules_version")==C.WALL_RULES:
+		_fronts(w)
 	w.name = w.name.replace("双路","两翼")
 	w.scout = w.scout.replace("上路","北侧").replace("下路","南侧").replace("两路","两翼").replace("双路","两翼")
 
@@ -88,10 +223,14 @@ static func legal(p: Variant) -> bool:
 
 
 static func clear(a: Vector2, b: Vector2) -> bool:
+	return _segment(a,b,WALLS)
+
+
+static func _segment(a: Vector2, b: Vector2, boxes: Array) -> bool:
 	var half := (b-a)*0.5
 	var span := half.abs()
 	var center := (a+b)*0.5
-	for wall: Rect2 in WALLS:
+	for wall: Rect2 in boxes:
 		var gap := center-wall.get_center()
 		var ext := wall.size*0.5+Vector2.ONE*(RADIUS-0.01)
 		if absf(gap.x)>ext.x+span.x or absf(gap.y)>ext.y+span.y:
@@ -146,6 +285,11 @@ static func valid(city: Dictionary) -> bool:
 	for key in ["bounds","gate","camp","gate_radius","obstacles"]:
 		if f.get(key)!=base[key]:
 			return false
+	if f.has("wall_x"):
+		var fixed := _city_map(city)
+		for key in fixed:
+			if f.get(key)!=fixed[key]:
+				return false
 	var p = f.posts[0]
 	if not p is Dictionary or p.get("id")!=1 or p.get("pos")!=ALTAR or p.get("radius")!=POST_RADIUS \
 			or p.get("owner") not in SIDES or p.get("claim") not in SIDES or not p.get("elapsed") is int \
@@ -157,6 +301,6 @@ static func valid(city: Dictionary) -> bool:
 	if city.phase!="battle" and (p.elapsed or p.contested):
 		return false
 	for b in city.barracks:
-		if b.get("behavior") not in BEHAVIORS or not legal(b.get("pos")):
+		if b.get("behavior") not in BEHAVIORS or not walkable(f,b.get("pos")):
 			return false
 	return true
