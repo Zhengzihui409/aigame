@@ -3,6 +3,27 @@ extends "res://army/tests/check_army_ui.gd"
 const Prep = preload("res://army/view/army_prep_ui.gd")
 
 
+func hold_setting(key: String,shot_name: String) -> void:
+	var state := u.run.snapshot()
+	var touch := InputEventScreenTouch.new()
+	touch.position = u.regions[key].get_center()
+	touch.pressed = true
+	root.push_input(touch,true)
+	await frame()
+	u._process(Prep.HOLD_SECONDS+.1)
+	await frame()
+	check(u.workshop.setting_note!="" and u.visual_time<u.workshop.note_until,"hold explanation "+key)
+	if shot_name:
+		await shot(shot_name)
+	touch.pressed = false
+	root.push_input(touch,true)
+	await frame()
+	check(u.workshop.modal=="camp" and u.run.snapshot()==state,"hold never issues "+key)
+	u._process(Prep.HINT_SECONDS+.1)
+	await frame()
+	check(u.visual_time>u.workshop.note_until,"temporary hint expires")
+
+
 func run() -> void:
 	out = OS.get_environment("ARMY_UI_OUT")
 	for width in [1280,1600]:
@@ -35,6 +56,9 @@ func run() -> void:
 		check("assign/"+first in u.regions,"building opens portraits directly")
 		if s.has("field"):
 			check(u.regions.has_all(["stance/attack","stance/defend","stance/rally"]),"field choices")
+			await hold_setting("prep_policy/stock","04a-hold-policy")
+			await hold_setting("prep_priority/2","04b-hold-priority")
+			await hold_setting("stance/rally","04c-hold-rally")
 			if u.has_method("begin_field_aim"):
 				await click("stance/attack",true)
 				check(s.barracks[1].behavior=="attack" and not u.workshop.modal,"field attack committed")
@@ -45,7 +69,9 @@ func run() -> void:
 		await click("prep_priority/2",true)
 		check(s.barracks[1].policy=="stock" and s.barracks[1].priority==2,"independent settings")
 		if s.has("field"):
+			await shot("04d-stock")
 			await click("prep_policy/stop",true)
+			await shot("04e-stop")
 			await click("prep_policy/advance",true)
 			await click("prep_policy/stock",true)
 			await click("prep_priority/0",true)
@@ -65,6 +91,8 @@ func run() -> void:
 		await click("assign/"+first,true)
 		check(not s.barracks[0].card_id and s.barracks[1].card_id==first,"vacate donor")
 		await click("camp/0",true)
+		check("assign/" not in u.regions,"empty camp has no redundant remove action")
+		await shot("06a-empty")
 		await click("assign/"+second,true)
 		check(s.barracks[0].card_id==second,"single tap on idle card")
 		await click("page/forge",true)
@@ -79,6 +107,17 @@ func run() -> void:
 		await shot("09-stats")
 		await click("stats/2",true)
 		await shot("10-production")
+		check(u.workshop.stats_tab==2 and "stats/3" in u.regions,"load formula is optional")
+		await click("stats/3",true)
+		check(u.workshop.stats_tab==3,"open load explanation")
+		await shot("10a-overload")
+		await click("stats/2",true)
+		check(u.workshop.stats_tab==2,"collapse explanation")
+		await click("close",true)
+		await click("info/"+first,true)
+		await click("stats/2",true)
+		check("stats/3" not in u.regions,"no warning at capacity")
+		await shot("10b-capacity")
 		await click("close",true)
 		await click("part/web_silk",true)
 		await shot("11-part")
