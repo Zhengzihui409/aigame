@@ -152,6 +152,7 @@ func issue(u,o: Dictionary) -> bool:
 
 func start_aim(u,o: Dictionary) -> void:
 	cancel(u)
+	u.message_time = 0
 	u.city.close()
 	u.hud.cancel()
 	if o.op=="stance" and o.behavior=="attack":

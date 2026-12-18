@@ -65,8 +65,7 @@ static func spawn(d: Dictionary, u: Dictionary) -> void:
 	u.x = p.x
 	u.y = p.y
 	u.speed *= M.SPEED
-	if u.reach>C.MELEE:
-		u.reach *= M.RANGED
+	u.reach = M.reach(u.reach)
 	u.facing = Vector2.LEFT if u.enemy else Vector2.RIGHT
 	u.team = 0
 	var batch: Dictionary = d.batches[u.batch_id]

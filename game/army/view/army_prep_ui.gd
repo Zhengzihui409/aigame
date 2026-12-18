@@ -9,6 +9,7 @@ const Lords = preload("res://army/data/lords.gd")
 const Relics = preload("res://army/data/relics.gd")
 const SupplyUI = preload("res://army/view/army_supply_ui.gd")
 const C = preload("res://army/data/config.gd")
+const FieldMap = preload("res://army/data/field_map.gd")
 const STAT_NAMES := {"hp":"生命","damage":"攻击","speed":"移速","cooldown":"攻击间隔","reach":"射程","stable_ticks":"稳定"}
 const EFFECT := {
 	"bone_marrow":"阵亡后变成两只短命的小骷髅", "web_silk":"首次命中困住敌人2秒，随后减速3秒",
@@ -343,6 +344,8 @@ func _lineup(u) -> void:
 		u.label(goal,u.width-181,586,21,u.RED,true)
 	if Relics.has_relic(s,"empty_coffin_drum"):
 		var effect: String = opening.reason if not opening.drum_id else "第2批提前 %ss"%str(opening.advance_ticks*C.STEP).trim_suffix(".0")
+		if s.has("field") and opening.lineup.size()!=1:
+			effect = "只让一座营出兵才能生效"
 		u.panel(Rect2(x,511,430,41))
 		u.label("空棺鼓   "+effect,x+215,532,18,u.ICE)
 
@@ -777,8 +780,9 @@ func _enemy(u) -> void:
 	var hp: int = c.hp
 	if c.is_boss:
 		hp = ceili(hp*C.DIFFICULTIES[u.run.d.get("difficulty","normal")].boss_hp/100.0)
-	u.label("生命 %s    攻击 %s    射程 %s"%[hp,c.damage,c.reach],x,at.y+91,20)
-	u.label("每%s攻击一次    移速 %s"%[seconds(c.cooldown*C.STEP),c.speed],x,at.y+132,20,u.ICE)
+	var field: bool = u.in_hub or u.prep.has("field")
+	u.label("生命 %s    攻击 %s    射程 %s"%[hp,c.damage,FieldMap.reach(c.reach) if field else c.reach],x,at.y+91,20)
+	u.label("每%s攻击一次    移速 %s"%[seconds(c.cooldown*C.STEP),c.speed*FieldMap.SPEED if field else c.speed],x,at.y+132,20,u.ICE)
 	if c.is_boss:
 		u.label(boss_trait(detail,u.run.d.get("rules_version",8)),x,at.y+190,20,u.RED)
 	elif detail in Units.REMAINS:
@@ -1064,7 +1068,9 @@ func _details(u,_x: float,c: Dictionary,choices := {},before := {}) -> void:
 			for i in lines.size():
 				u.label(lines[i],x-138,row+i*30,19,u.CREAM,false,true)
 		1:
-			u.label("射程 %s    移速 %s"%[str(c.reach).trim_suffix(".0"),str(c.speed).trim_suffix(".0")],x,y+227,20,u.ICE)
+			var reach: float = c.reach if legacy else FieldMap.reach(c.reach)
+			var speed: float = c.speed if legacy else c.speed*FieldMap.SPEED
+			u.label("射程 %s    移速 %s"%[str(reach).trim_suffix(".0"),str(speed).trim_suffix(".0")],x,y+227,20,u.ICE)
 			u.label("出城%s后，生命上限每秒减少初始值的%d%%。"%[seconds(c.stable_ticks*C.STEP),roundi(c.decay_rate_per_sec*100)],x,y+266,19,u.MUTED)
 		2:
 			var supply: bool = u.in_hub or u.prep.has("mana_floor")

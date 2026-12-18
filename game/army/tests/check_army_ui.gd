@@ -793,7 +793,8 @@ func archer_journey() -> void:
 	check(u.profile.d.selected_starter=="archer_vanguard","starter selection persisted")
 	await click("depart")
 	await click("embark")
-	var fresh := Campaign.new(u.run.d.run_seed,"archer_vanguard","fog_valley")
+	var fresh := Campaign.start_chapter("fog_valley",u.run.d.run_seed,"archer_vanguard","warden",null,"normal",C.FIELD_RULES)
+	fresh.d.city.precise = u.profile.d.get("precise",true)
 	check(u.run.d.run_seed != 1214 and u.run.d.run_id!=id and u.prep == fresh.d.city,
 		"horizontal start without legacy assets")
 	await click("menu")
@@ -948,6 +949,10 @@ func controls() -> void:
 	await click("restart")
 	await click("new")
 	await click("embark")
+	# This transfer regression needs a two-lane record, even after a fresh
+	# departure defaults to the open field.
+	check(u.run.d.rules_version==C.FIELD_RULES,"restart uses field")
+	u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":C.TACTICS_RULES})
 	await click("start")
 	await click("lane/0")
 	check(not u.regions.has("ratio/third"), "no troops disabled")
@@ -1133,6 +1138,9 @@ func check_wave(wave: int) -> bool:
 
 
 func loss() -> void:
+	# Exercise the original per-lane warning and defeat/retry UI on its save version.
+	u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":C.TACTICS_RULES})
+	await frame()
 	await click("camp/0")
 	await click("assign/")
 	await click("camp/1")
@@ -1199,9 +1207,11 @@ func drag(path: Array) -> void:
 func swipe(left: bool) -> void:
 	var a := Vector2(42,151)
 	var b := Vector2(screen-42,151)
-	for i in 2:
+	for i in (4 if left and u.prep.has("field") else 2):
 		drag([b,a] if left else [a,b])
-	check(u.is_in_city() == left and is_equal_approx(u._camera(),u._limit(left)),"swipe endpoint")
+	# Free panning can pass the gate camera and stop at any field coordinate.
+	var arrived := u._camera()>=u._limit(false) if not left and u.prep.has("field") else is_equal_approx(u._camera(),u._limit(left))
+	check(u.is_in_city() == left and arrived,"swipe endpoint")
 	await frame()
 
 

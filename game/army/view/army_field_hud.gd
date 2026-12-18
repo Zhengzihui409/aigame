@@ -36,11 +36,14 @@ func draw(u) -> void:
 	var f = u.field
 	f.points.clear()
 	if u.hud.legend:
-		u.dialog(678,488)
-		for i in GUIDE.size():
-			icon(u,GUIDE[i][0],Vector2(u.width/2-290,159+i*53),u.ICE)
-			u.label(GUIDE[i][1],u.width/2-254,159+i*53,18,u.CREAM,false,true)
-		u.button("dismiss",Rect2(u.width/2-85,527,170,54),"继续")
+		var guide := GUIDE.filter(func(row): return row[0] not in ["auto","star"] or u.view.supply.has("assembly"))
+		var y := 360-(guide.size()*53+117)/2
+		u.dialog(678,guide.size()*53+117)
+		for row in guide:
+			icon(u,row[0],Vector2(u.width/2-290,y+43),u.ICE)
+			u.label(row[1],u.width/2-254,y+43,18,u.CREAM,false,true)
+			y += 53
+		u.button("dismiss",Rect2(u.width/2-85,y+38,170,54),"继续")
 		return
 	if u.hud.menu:
 		u.hud._pause(u)
@@ -100,7 +103,7 @@ func _selection(u) -> void:
 	if f.ids:
 		action(u,"field/retreat","retreat",Rect2(x,637,58,58))
 		x += 64
-		if u.view.field.teams.size()<4 and not f.group:
+		if u.view.supply.has("assembly") and u.view.field.teams.size()<4 and not f.group:
 			action(u,"field/team_save","team",Rect2(x,637,58,58))
 			x += 64
 	action(u,"field/clear","close",Rect2(x,637,54,58))
@@ -191,6 +194,12 @@ func _alerts(u) -> void:
 	var danger: Dictionary = f.get("danger",{})
 	if danger.get("level",0)>0:
 		_alert(u,"field/locate/gate","gate",danger.pos,u.RED if danger.level>1 else u.GOLD)
+	# A detachment may already have spawned at tick zero. Follow its actual
+	# destination until it dies, changes course or finishes gathering.
+	for row in u.view.units:
+		if row.enemy and row.intent.op=="capture":
+			_alert(u,"field/locate/danger","attack",row.intent.pos,u.GOLD)
+			return
 	for threat in f.get("threats",[]):
 		if threat.tick>=u.view.tick and threat.tick-u.view.tick<=C.SCOUT_LEAD:
 			_alert(u,"field/locate/danger","attack",threat.pos,u.GOLD)

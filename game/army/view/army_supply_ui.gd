@@ -28,7 +28,7 @@ static func meter(u, v: Dictionary) -> void:
 	u.label("留%d"%value,450,29,18,u.GOLD)
 	for o in v.orders:
 		if o.status == "pending":
-			u.button("recall/%d"%o.seq,Rect2(186,72,258,48),"撤销传送 ×%d  ·  占用%d灵"%[o.count,v.reserved],"ice")
+			u.button("recall/%d"%o.seq,Rect2(186,72,258,48),"撤销传送 ×%d    占用%d灵"%[o.count,o.cost],"ice")
 			break
 
 

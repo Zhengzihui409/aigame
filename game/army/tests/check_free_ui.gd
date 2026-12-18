@@ -39,12 +39,7 @@ func run() -> void:
 		await shot("02-world")
 		await click("embark",true)
 		await frame()
-		# Once the field simulation is available, exercise its actual campaign
-		# even on an integration branch whose default is still the last release.
-		if u.run.has_method("field_issue") and not u.prep.has("field"):
-			u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":14})
-			await frame()
-			check(u.prep.has("field"),"real field campaign")
+		check(u.prep.has("field") and u.run.d.rules_version==C.FIELD_RULES,"default field campaign")
 		var s: Dictionary = u.prep
 		print("prep rules ",u.run.d.rules_version)
 		var first: String = s.barracks[0].card_id

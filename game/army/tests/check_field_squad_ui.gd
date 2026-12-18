@@ -28,7 +28,7 @@ class SquadPanel extends Main:
 		run.start(1214,"default","fog_valley")
 		run.start_battle()
 		in_hub = false
-		view = {"field":{"teams":[],"gate":Vector2(80,625)}}
+		view = {"field":{"teams":[],"gate":Vector2(80,625)},"supply":{"assembly":[]}}
 		var units := []
 		for uid in range(1,7):
 			var row := Units.stats("skeleton" if uid<5 else "archer")

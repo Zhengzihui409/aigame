@@ -194,6 +194,20 @@ func _mark(u,id: int,color: Color) -> void:
 
 
 func _field_scout(u,w: Dictionary) -> void:
+	u.field.points.clear()
+	if w.plan and not w.plan.any(func(row): return Rect2(0,69,u.width,545).has_point(u.field.screen(u,row.pos))):
+		u.hud.field_ui._alert(u,"field/locate/camp","attack",w.plan[0].pos,u.RED)
+	# Second-wave detachments head for the altar. Show their locked approach
+	# at the destination too, even when the spawn is outside this viewport.
+	for threat in u.prep.field.threats:
+		var at: Vector2 = u.field.screen(u,threat.pos)
+		if Rect2(48,138,u.width-96,438).has_point(at):
+			var dir := at.direction_to(u.field.screen(u,threat.from))
+			for j in 3:
+				var tip := at+dir*(74+j*32)
+				u.draw_polyline([tip+dir*14-dir.orthogonal()*9,tip,tip+dir*14+dir.orthogonal()*9],u.RED,4,true)
+			u.hud.field_ui.icon(u,"attack",at+Vector2.UP*84,u.RED)
+		break
 	var clusters := {}
 	for row in w.plan:
 		if not row.has("pos"):

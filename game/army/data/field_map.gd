@@ -71,6 +71,10 @@ static func point(u: Dictionary) -> Vector2:
 	return Vector2(u.x,u.y)
 
 
+static func reach(base: float) -> float:
+	return base*RANGED if base>C.MELEE else base
+
+
 static func legal(p: Variant) -> bool:
 	if not p is Vector2 or not p.is_finite() or p.x<GATE.x or p.x>CAMP.x or p.y<RADIUS or p.y>BOUNDS.end.y-RADIUS:
 		return false
