@@ -6,7 +6,8 @@
 
 | 项目内路径 | 来源与作者 | 许可或使用条款 | 署名与限制 | 当前用途 |
 | --- | --- | --- | --- | --- |
-| `game/army/art/rampart/{western_curtain,wall_apron,quay_stream}.png` | 2026-12-18 为本项目编写的原创正交投影绘制程序，JDK 17 Java2D 生成 | 本项目原创图形，未引入外部贴图 | 保留[绘制源码与生成说明](../tools/westwall/README.md)及导入元数据。基线已有建筑和兵种仍按原表登记 | V0.15.1 原版 `e839b2b`。V0.15.2 由 `76d6940` 重制，`69ad3b0` 更新直墙、入水石墩、泡沫、接地阴影与草石 |
+| `game/army/art/rampart/{western_curtain.png,wall_apron.webp,quay_stream.webp,rampart_props_wc.png,courtyard_street.webp}` | V0.15.3 水彩西墙联合返工。底稿来自 Google Flow · Nano Banana 3（`build/wall-art-20261219/flow/{s1,g4,g5,g7,g8,q1,p1,c1,w1,d1}.jpg`）与本对话 `image-generator`（`build/v15-rampart-raw/{v153_pines_and_shore_v1,nightwatch_citadel_walls_sheet_v3_1797610911900}.jpg`），由 [pack_v15_rampart.py](../tools/pack_v15_rampart.py) 离线无损合成并压缩 | 内部工程集成与试玩；对外发行前复核生成服务条款与参考图权限 | 5 张贴图合计 1,487,744 字节（相对 V0.15.2 缩减 90.40%），支持复打逐字节复现；含 0° 垂直石墙、东开门楼、南北双塔、临水南墩与水岸、城内双石街、路边井、水彩松林与四级石面裂纹，全高 1,223 双侧停驻点与 1,272 纹素行零重叠 | V0.15.3 自由战场西墙、庭院双街、南墩岸线、松林与受击裂纹（取代 V0.15.2 程序生成贴图） |
+| `tools/westwall/*.java`（历史留档，未进 V0.15.3 发行包） | 2026-12-18 为本项目编写的原创正交投影绘制程序，JDK 17 Java2D 生成 | 本项目原创图形，未引入外部贴图 | 保留[绘制源码与生成说明](../tools/westwall/README.md)供 V0.15.1–V0.15.2 历史追溯 | V0.15.1（`e839b2b`）与 V0.15.2（`69ad3b0`）历史西墙生成源码 |
 | 本机 `build/nightwatch-contact/`、`build/Nightwatch-Contact-Play.zip`、`build/Nightwatch-Contact-Source.zip` | Orca 内置浏览器的 ChatGPT 图片功能生成空场 `valley.png`，沿用原军团 B、C 与蝠翼画稿，参考原敌军与器官图集。脚步、战斗与环境音由 `score.gd` 合成 | 内部评审，正式采用前复核生成服务与参考图权限。中文字体子集附 [OFL](../game/art/type/OFL.txt) | 见包内 `release/sources.csv` 和源码包内 `empty-stage-prompt.txt`。Godot 绘制，FFmpeg 编码 | [石桥相遇](stone-bridge.md)独立试验，未进入 V0.10 |
 | 本机 `build/nightwatch-jog/`、`build/Nightwatch-Jog-Play.zip`、`build/Nightwatch-Jog-Source.zip` | 沿用石桥相遇试镜 02 的原画、场景和程序音源。Godot 分件小跑，按新落脚时间合成脚步，FFmpeg 编码 | 与试镜 02 相同，限内部评审。字体子集附 [OFL](../game/art/type/OFL.txt) | 来源见包内 `release/sources.csv`，空场提示词和动作脚本随源码包保留 | [石桥相遇](stone-bridge.md)试镜 03，未进入 V0.10 |
 | 本机 `build/nightwatch-bridge/`、`build/Nightwatch-Bridge-Play.zip`、`build/Nightwatch-Bridge-Source.zip` | 沿用石桥空场和角色画稿。黑铁巨像取自军团美术评审原有的 Flow Nano Banana 3 `bossgrid.jpg`，按部位驱动。程序合成脚步、蓄力和交战声 | 内部评审，正式采用前复核生成服务与参考图权限。字体子集附 [OFL](../game/art/type/OFL.txt) | 来源见 `release/sources.csv`，工程含原始画稿、Godot 分件图集和录制说明 | [石桥驰援](stone-bridge.md)试镜 04，未进入 V0.10 |
@@ -47,6 +48,8 @@
 | `game/art/type/` | Adobe，Noto CJK 简体中文 Serif Bold 与 Sans Medium，按游戏文本裁剪并重命名（V0.11 升级至 963 码点零缺字） | [SIL OFL 1.1](../game/art/type/OFL.txt) | 随 APK 保留两份版权声明与完整 OFL | 军团版中文排版（`watch-sans.otf` / `watch-serif.otf`） |
 
 ## 重建资源
+
+- **V0.15.3 西墙水彩图集打包**：修改源稿或裁切参数后，运行 `python tools/pack_v15_rampart.py` 重建 `game/army/art/rampart/{western_curtain.png,wall_apron.webp,quay_stream.webp,rampart_props_wc.png,courtyard_street.webp}`（5 张共 1,487,744 字节），随后运行 Godot `--headless --path game --import`、`check_rampart.gd`、`check_pier.gd` 及 `check_west_wall.gd -- strict-pier` 校验。
 
 - **V0.11 水彩图集打包**：修改源图或映射后，运行 `python game/army/tools/pack_v11_art.py`（环境见 [开发环境](android.md)）重建全部 `game/army/art/v11/*`（V0.11.4 共 42 张贴图，单边均 ≤ 1800），再执行 Godot `--headless --path game --import` 与 `--script res://army/tests/check_v11_pack.gd`。详细来源清单见本机 `build/verify-v11-art/ASSETS_ADDITIONS.md` 及本表 V0.11.1–V0.11.4 条目。
 

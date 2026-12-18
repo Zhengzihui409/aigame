@@ -6,8 +6,8 @@
 
 | 现在看什么 | 当前结论 |
 | --- | --- |
-| V0.15.3 桌面合版 | `Zhengzihui409/v015-3-rework` 基于 `3b417da`。先看验收输出 `build/verify-v0.15.3/review/desktop-wall-1920x1080.png`，再看同级 review 目录下两张 Q80 拼板和上一级的 `desktop-results.md`。本轮只验源码桌面运行，尚未导出或验安卓。 |
-| 东景复查 | Godot 4.8 运行 `godot --headless --path game --script res://army/tests/check_rampart.gd`，确认北松林、南溪随墙切换，场地子树无离屏视口。第 850 步缩到 0.515×，南岸不提交东景，东侧全览松林与南溪分别提交 2、1 次。 |
+| V0.15.3 水彩西墙与性能版 | **已完成双端打包与 `Aigame_API36` 全量验收。** `Zhengzihui409/v015-3-rework`，导出源提交 `6d0d9b9`（标签 `milestone/v0.15.3-watercolor-rampart-perf`），版本 `0.15.3`（Android `versionCode=23` / `org.aigame.nightwatch.army.field153` / Windows `0.15.3.0`）。交付位于本机 `build/verify-v0.15.3/`：`package/Nightwatch-Field-0.15.3.exe`（150,139,552 字节）、`package/Nightwatch-Field-0.15.3-debug.apk`（100,400,814 字节）、`Nightwatch-0.15.3-Wall-1920x1080.png`、`compare/index.html`、`compare/compare_contact.jpg`、两段 1× 实录（`v0.15.3-wall-and-command-1280.mp4`、`v0.15.3-combat-and-finale-1600.mp4`）、`REPORT.md`、`desktop-results.md` 与 `SHA256SUMS.txt`（666 项复验通过）。`sim/` 与 `data/` 相对 V0.15.2 零差异，5 张西墙水彩纹理 1,487,744 字节（-90.40%）。 |
+| V0.15.3 实机与性能 | 桌面 40,881 项无界面与 OpenGL 窗口回归、1,223 双侧停驻点与 1,272 纹素行独立复扫、双字体 1,051 字零缺、27 组桌面性能对照全部通过（东景直绘 2+1 次、0 SubViewport）。Windows 单文件 OpenGL/WASAPI 150 帧冒烟 0 错 0 警。`Aigame_API36` 三画幅（1920/1600/1280）550/800 南岸原图、双画幅触控指挥及后台/强杀冷恢复通过；普通守夜人全新档种子 `2085812301` 4 关 10 波 157 杀、终战 680/800 回城见雾谷皇冠；三画幅无录屏去重配对 ABBA 等权 BLAST FPS 较 V0.15.2 全面跃升（1920：`21.37→40.31`、P50 `49.15→22.15 ms`、draws `138.25→85`；1600：`19.19→40.10`、P50 `55.31→22.86 ms`、draws `139.25→90.25`；1280：`16.83→29.60`、P50 `59.57→33.38 ms`、draws `138.25→90`）。保留风险：1280 录屏帧率偏低（7.09 fps）、FFmpeg 默认 null 复用器 VFR 时间戳提示（`-enc_time_base demux` 零输出）、28 条着色器缓存重编译与 4 对模拟器宿主 ColorBuffer 日志；未测实体手机、真机 ARM64 运行、物理扬声器、血月安卓十波、正式签名与长时温控。 |
 | V0.15.2 西墙南墩修正版 | 原工作区 `build/rampart-20261218/pier-fix/package/Nightwatch-Field-0.15.2.exe`。模拟器原图 `build/rampart-20261218/pier-fix/Nightwatch-0.15.2-Wall-1920x1080.png`，同目录有 `REPORT.md` 和 `SHA256SUMS.txt`。 |
 | 南墩复验 | `Zhengzihui409/night15-rampart`，双包取自 `f38dba1`。南墩移出可行走区域，原严格测试无界面和窗口均通过。三种模拟器画幅已验首波存档、攻墙和水线。整章与旧规则由无界面测试覆盖。 |
 | 复查入口 | 先打开上述原图，沿门楼、中段、城外脚点看到水线。干净导入 Godot 4.8 后运行 `godot --headless --path game --script res://army/tests/check_west_wall.gd -- strict-pier`，第 85 步脚下透明度应为 0。继续调整前保留此对照。 |
@@ -130,6 +130,12 @@
 </details>
 
 ## 决策与复验记录
+
+### 2026-12-19 · V0.15.3 双端干净构建与 `Aigame_API36` 全量实机验收
+
+- 唯一导出源 `6d0d9b9`（标签 `milestone/v0.15.3-watercolor-rampart-perf`），干净 `git archive` 354 源清单核验、无界面导入与双端导出均 0 错误 0 警告。Windows 单文件 `Nightwatch-Field-0.15.3.exe`（0.15.3.0，SHA-256 `10b3194532f19b0dd6e271236242be9fc405884b271c85f6b21bede6046fae23`）独立 OpenGL/WASAPI 150 帧冒烟 0 错 0 警；Android `Nightwatch-Field-0.15.3-debug.apk`（`org.aigame.nightwatch.army.field153`、versionCode 23、双 ABI、v2/v3 通过，SHA-256 `354029cd0851138f2a646e650df1e450708501b8f447215aa341a5cf90c2729a`）。
+- `Aigame_API36` 实机核验：三画幅（1920×1080、1600×720、1280×720）南岸 550/800 原图及 1× 近景均通过（原图 `Nightwatch-0.15.3-Wall-1920x1080.png`，SHA-256 `2c108005d2fa8d01953d381890e9a49ab8247908920671a2f5ae8c2913497103`）；全新普通守夜人种子 `2085812301`（无注档）真实触控 4 关 10 波 157 击杀、终战 680/800 通关并回城见雾谷皇冠；1280/1600 双幅触控指挥、切后台与强杀冷恢复均逐档哈希一致；两段 1× 原速录像（30.03s/213 帧、36.42s/540 帧）设备哈希一致、PTS/DTS 严格递增、全解码退出 0（默认 null 复用器对 VFR 有 2/43 条时间戳提示，加 `-enc_time_base demux` 零输出）。
+- 无录屏去重 ABBA（V0.15.2 vs V0.15.3，活跃区间 `[520, 960]`，0 重复 tick）：1920 等权 BLAST FPS `21.37→40.31`（P50 `49.15→22.15 ms`，draws `138.25→85`）；1600 `19.19→40.10`（P50 `55.31→22.86 ms`，draws `139.25→90.25`）；1280 `16.83→29.60`（P50 `59.57→33.38 ms`，draws `138.25→90`）。模拟器测试包已卸载、尺寸复位、进程与端口清零。未测实体手机、真机 ARM64 运行、物理扬声器、血月安卓十波、正式签名与长时温控。详见本机 `build/verify-v0.15.3/REPORT.md`。
 
 ### 2026-12-19 · V0.15.3 水彩西墙与战场绘制桌面合版
 
