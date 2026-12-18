@@ -278,10 +278,13 @@ func draw(u) -> void:
 		if u.prep.has("field") and u.get("field") and u.field.aim:
 			return
 		_lineup(u)
+		var travel := Rect2(u.width-294,3,64,62)
+		if not u.continuous_field():
+			travel = Rect2(u.width-74 if u.is_in_city() else 10,316,64,62)
 		if u.is_in_city():
-			ArmyTheme.action(u,"page/scout",Rect2(u.width-74,316,64,62),"next")
+			ArmyTheme.action(u,"page/scout",travel,"next")
 		else:
-			ArmyTheme.action(u,"page/city",Rect2(10,316,64,62),"gate")
+			ArmyTheme.action(u,"page/city",travel,"gate")
 			_scout(u,x)
 	u.rogue.header(u,x)
 	u.button("help",Rect2(u.width-132,9,52,50),"?","",23)

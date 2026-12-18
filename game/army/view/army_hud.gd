@@ -391,10 +391,11 @@ func _top(u,v: Dictionary,w: float) -> void:
 		u.panel(Rect2(268,66,146,34))
 		u.label("预留 %d 灵"%v.reserved,341,83,18,u.ICE)
 	_objective(u,v,w*.48)
+	var slow_x := w-(450 if u.continuous_field() else 400)
 	if u.city_slow():
-		u.label("0.25×" if u.continuous_field() else "城内 0.25×",w-400,31,19,u.ICE,true)
+		u.label("0.25×" if u.continuous_field() else "城内 0.25×",slow_x,31,19,u.ICE,true)
 	elif u.get("precision") and u.playback_speed()==C.PRECISE_SPEED:
-		u.label("0.35×",w-400,31,19,u.GOLD,true)
+		u.label("0.35×",slow_x,31,19,u.GOLD,true)
 	if not is_equal_approx(u.zoom_level(),1):
 		u.button("zoom_reset",Rect2(w-328,6,74,50),"复位")
 	for i in 4:
