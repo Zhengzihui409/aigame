@@ -65,6 +65,17 @@ static func walkable(field: Dictionary, p: Variant) -> bool:
 	return true
 
 
+# Never assign a final stop on the stone footprint. Transit beneath the
+# parapet is still available at every Y for the owner's army.
+static func floor_point(field: Dictionary, at: Vector2) -> Vector2:
+	if not field.has("wall_x") or not at.is_finite():
+		return at
+	var inner := -18.0 if absf(at.y-GATE.y)>175.0 else -99.0
+	if at.x<GATE.x:
+		return Vector2(minf(at.x,inner),at.y)
+	return Vector2(maxf(at.x,GATE.x+RADIUS),at.y)
+
+
 static func visible(field: Dictionary, a: Vector2, b: Vector2) -> bool:
 	if maxf(a.x,b.x)>720 and not clear(a,b):
 		return false
@@ -92,9 +103,9 @@ static func _graph(field: Dictionary) -> void:
 # 先在墙内向目标纵深靠拢，回城先离开战斗。预览和逐步行走使用同一转向点。
 static func approach(a: Vector2, b: Vector2) -> Vector2:
 	if a.x<GATE.x and b.x>=GATE.x and absf(b.y-a.y)>PITCH:
-		return Vector2(34,b.y)
+		return Vector2(-46,b.y)
 	if a.x>=GATE.x and b.x<GATE.x:
-		return Vector2(34,a.y)
+		return Vector2(-46,a.y)
 	return b
 
 

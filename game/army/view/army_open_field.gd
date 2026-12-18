@@ -258,8 +258,11 @@ func _shore() -> void:
 		for j in 84:
 			var base := Vector2(_random.randf_range((xf*_layout.yard.position).x if wall.visible else left,right+340),y+side*_random.randf_range(28,175))
 			var width := _random.randf_range(42,157)
+			var variant := _random.randi_range(0,3 if wall.visible else 6)
+			if wall.visible and side>0 and absf(base.x-left)<820:
+				continue
 			_shade(c,base,Vector2(width*1.52,width*0.41))
-			_stamp(c,_random.randi_range(0,3 if wall.visible else 6),base,width,Color("a5bacd"))
+			_stamp(c,variant,base,width,Color("a5bacd"))
 	for j in 134:
 		var y := _random.randf_range(land.position.y-90,land.end.y+130)
 		var offset := _random.randf_range(38,315)
@@ -284,7 +287,8 @@ func _shore() -> void:
 				if _random.randf() < 0.055*col+0.035*abs(row):
 					continue
 				var p: Vector2 = xf*end+Vector2((col*36+(row%2)*18)*dir,row*18)
-				_slab(c,p,Vector2(35,17),Color("b5a797",0.76-0.05*col))
+				if not wall.visible or end!=_layout.gate:
+					_slab(c,p,Vector2(35,17),Color("b5a797",0.76-0.05*col))
 	for s in solids:
 		var area: Rect2 = s.box
 		_shade(c,area.get_center()+Vector2(-12,8),area.size*1.65)

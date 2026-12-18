@@ -192,6 +192,8 @@ func set_viewport_size(size: Vector2) -> void:
 # City slots retain their own legacy grid. A world point stays affine across
 # the gate, including the parts of a warning circle outside the play area.
 func field_camera_x() -> float:
+	if _layout.has("wall_x"):
+		return -_width*.5+(_width*.5-minf(_width*.28,385.))/_view
 	return -_width*.5+(_width*.5-minf(_width*.14,205.))/_view if _layout else 0.0
 
 
@@ -291,7 +293,7 @@ func set_view_zoom(zoom: float, focus_screen := Vector2(-1,-1)) -> void:
 		focus = center
 	var old := _view
 	if _layout:
-		_view = clampf(zoom,0.72,1.85)
+		_view = clampf(zoom,0.515 if _layout.has("wall_x") else 0.72,1.85)
 		var correction := (focus-center)*(1/old-1/_view)
 		_cam_y += correction.y
 		set_camera_x(_cam_x+correction.x)
@@ -359,7 +361,7 @@ func _position_layers() -> void:
 		var city_weight := 0. if _layout.has("wall_x") else smoothstep(0.30,0.88,city_camera_ratio())
 		var street_limit := maxf(0,360-half)
 		var low := lerpf(_open.land.position.y-210+half-360,-street_limit,city_weight)
-		var high := lerpf(_open.land.end.y+185-half-360,street_limit,city_weight)
+		var high := lerpf(_open.land.end.y+(304.0 if _layout.has("wall_x") else 185.0)-half-360,street_limit,city_weight)
 		_cam_y = clampf(_cam_y,low,high)
 	else:
 		_cam_y = clampf(_cam_y,-y_limit,y_limit)
@@ -1804,8 +1806,6 @@ func _paint_open_field() -> void:
 		_citadel.paint(c,_city_projection(),_state,_overlay,time,view,_visual_variants)
 	var continuous := _layout.has("wall_x")
 	var near_gate := not continuous and view.grow(310).has_point(gate)
-	if continuous:
-		_open.wall.feedback(c,view,time,_state,_preview)
 	if near_gate:
 		_castle_back()
 	if view.grow(450).has_point(_map(_layout.camp)):
@@ -1844,6 +1844,21 @@ func _paint_open_field() -> void:
 			actors = actors.filter(func(u): return u.feet.x >= 0 or u.feet.y >= gate.y+70 or (u.uid>=0 and not _exiting.has(u.uid)))
 			_actors.render_army(c,inside,_state.tick,_fx,[],Callable(),false)
 		_castle_arch_front()
+	if continuous:
+		# Keep Y-sorting within each ground plane. An ally returning along
+		# the inside of the wall passes behind the deck, never on top of it.
+		var inside: Array = []
+		var outside: Array = []
+		for actor in actors:
+			if actor.feet.x < gate.x:
+				inside.append(actor)
+			else:
+				outside.append(actor)
+		if inside:
+			_actors.render_army(c,inside,_state.tick,_fx,[],Callable(),false)
+		_open.wall.face(c,view)
+		_open.wall.feedback(c,view,time,_state,_preview)
+		actors = outside
 	_actors.render_army(c,actors,_state.tick,_fx,layers,_open.scenery)
 	for u in visible_units:
 		if u.frost_until>_state.tick:

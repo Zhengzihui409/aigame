@@ -174,6 +174,7 @@ static func _watch_slot(d: Dictionary, center: Vector2, rear: bool) -> Vector2:
 				var candidate := center+delta
 				if rear and center.x>=M.GATE.x+C.REAR_GAP:
 					candidate.x -= C.REAR_GAP
+				candidate = M.floor_point(d.city.field,candidate)
 				if (candidate.x<M.GATE.x)==(center.x<M.GATE.x) and M.walkable(d.city.field,candidate) and vacant(taken,candidate):
 					return candidate
 		return center
@@ -460,6 +461,8 @@ static func _move(d: Dictionary,u: Dictionary,goal: Vector2,stride: float,cells 
 	for turn in TURNS:
 		var travel := direction.rotated(turn*side)
 		var next := pos+travel*minf(stride,pos.distance_to(waypoint))
+		if u.enemy and field.has("wall_x"):
+			next.x = maxf(next.x,M.GATE.x+M.RADIUS)
 		if (u.enemy and next.x<M.GATE.x) or not M.walkable(field,next) or not M.visible(field,pos,next):
 			continue
 		if u.has("deployed") and pos.x<M.GATE.x and goal.x<M.GATE.x and next.x>=M.GATE.x:

@@ -61,6 +61,8 @@ static func preview(b, o: Dictionary) -> Dictionary:
 			pos = Vector2(12,start.y) if d.city.field.has("wall_x") else M.GATE
 		elif op=="hold" and pos==null:
 			pos = start
+	if op in ["move","attack_move","hold","retreat"] and pos is Vector2:
+		pos = M.floor_point(d.city.field,pos)
 	if not M.walkable(d.city.field,pos):
 		return b._reject("请选空地")
 	if not M.walkable(d.city.field,start):
@@ -151,10 +153,12 @@ static func assign(members: Array, op: String, pos: Vector2, target := 0, group 
 		var center := pos
 		if field.has("wall_x"):
 			if op=="retreat":
-				center = Vector2(12,u.y)
+				center = M.floor_point(field,Vector2(12,u.y))
 				slot = center
 			if (slot.x<M.GATE.x)!=(center.x<M.GATE.x):
 				slot.x = center.x
+			if op in ["move","attack_move","hold","retreat","rally"]:
+				slot = M.floor_point(field,slot)
 		u.intent = {"op":op,"pos":center,"target":target,"group":group,
 			"slot":slot if M.walkable(field,slot) else center,"heading":heading}
 		u.erase("waypoint")
