@@ -8,6 +8,8 @@ const Field = preload("res://army/sim/army_field.gd")
 const Tactics = preload("res://army/sim/army_tactics.gd")
 const SPACING := M.RADIUS*2
 const ARRIVE := 6.0
+# 按步首横坐标分桶，覆盖士兵半径和双方一拍的最大位移。
+const CELL := 96.0
 const TURNS := [0.0,0.48,-0.48,0.92,-0.92,1.24,-1.24,1.57,-1.57,1.95,-1.95]
 
 
@@ -96,11 +98,13 @@ static func vacant(units: Array, p: Vector2) -> bool:
 
 
 # 从入口向外逐圈找空位，不依赖渲染顺序或帧率。
-static func berth(units: Array, origin: Vector2, zone := Vector2.INF, radius := INF) -> Vector2:
+static func berth(units: Array, origin: Vector2, zone := Vector2.INF, radius := INF, field := {}) -> Vector2:
 	for ring in range(0,12):
 		for j in maxi(1,ring*8):
 			var p := origin+Vector2.DOWN.rotated(PI*j/maxi(1,4*ring))*M.PITCH*ring
-			if M.legal(p) and (radius==INF or p.distance_to(zone)<=radius) and M.clear(origin,p) and vacant(units,p):
+			if field.has("wall_x") and (origin.x<M.GATE.x)!=(p.x<M.GATE.x):
+				continue
+			if M.walkable(field,p) and (radius==INF or p.distance_to(zone)<=radius) and M.visible(field,origin,p) and vacant(units,p):
 				return p
 	return Vector2.INF
 
@@ -125,7 +129,7 @@ static func spawn(d: Dictionary, u: Dictionary) -> void:
 	u.erase("depart")
 	var p: Vector2 = setup.landings[d.units.size()-setup.start] if setup.has("landings") else Vector2.INF
 	if p==Vector2.INF:
-		p = berth(d.units,setup.origin)
+		p = berth(d.units,setup.origin,Vector2.INF,INF,d.city.field)
 	u.x = p.x
 	u.y = p.y
 	u.speed *= M.SPEED
@@ -146,6 +150,9 @@ static func spawn(d: Dictionary, u: Dictionary) -> void:
 		if u.has("task"):
 			dest = setup.get("goal",Vector2(M.GATE.x,p.y))
 		Field.assign([u],"capture" if post else "attack",M.ALTAR if post else dest)
+		if setup.has("route") and setup.route.size()>2 and M.clear(p,setup.route[1]):
+			u.waypoint = setup.route[1]
+			u.route_goal = dest
 		if post:
 			u.gather_until = -1
 	else:
@@ -183,8 +190,8 @@ static func _nearest(u: Dictionary, opponents: Array) -> Dictionary:
 	var best := {}
 	var dist := INF
 	var pos := M.point(u)
-	for v in opponents:
-		var r := pos.distance_squared_to(M.point(v))
+	for v: Dictionary in opponents:
+		var r := pos.distance_squared_to(Vector2(v.x,v.y))
 		if r<dist:
 			dist = r
 			best = v
@@ -243,12 +250,13 @@ static func _action(b,u: Dictionary,opponents: Array,by_id: Dictionary) -> Array
 	var pos := M.point(u)
 	var continuous := u.has("deployed")
 	var inside := continuous and pos.x<M.GATE.x
-	var target := {} if inside else _nearest(u,opponents)
+	var skip: bool = inside or (continuous and u.intent.op in ["move","retreat","focus"])
+	var target := {} if skip else _nearest(u,opponents)
 	if u.enemy:
 		if continuous and target:
 			var delta := M.point(target)-pos
 			# 侧队只迎击挡路、贴身或已在射程内的威胁。中场诱饵不改变行军方向。
-			if u.task=="flank" and delta.length()>u.reach and (delta.x>SPACING or delta.length()>M.POST_RADIUS or absf(delta.y)>M.PITCH*2):
+			if u.task=="flank" and delta.length()>u.reach and (delta.x>SPACING or delta.length()>M.POST_RADIUS or absf(delta.y)>M.PITCH*2 or absf(target.y-u.intent.pos.y)>M.POST_RADIUS):
 				target = {}
 			elif delta.length()>maxf(M.SIGHT,u.reach):
 				target = {}
@@ -415,25 +423,38 @@ static func _blocker(near: Array, pos: Vector2, next: Vector2) -> Dictionary:
 	return {}
 
 
-static func _move(d: Dictionary,u: Dictionary,goal: Vector2,stride: float) -> void:
+static func _nearby(d: Dictionary, u: Dictionary, pos: Vector2, stride: float, cells: Dictionary) -> Array:
+	var near := []
+	var radius := SPACING+stride+1
+	if cells:
+		var bin := floori(pos.x/CELL)
+		for k in range(bin-1,bin+2):
+			if not cells.has(k):
+				continue
+			for other: Dictionary in cells[k]:
+				if other.uid!=u.uid and pos.distance_squared_to(Vector2(other.x,other.y))<radius*radius:
+					near.append(other)
+		if near.size()>1:
+			near.sort_custom(func(a,b): return a.uid<b.uid)
+	else:
+		for v in d.units:
+			if v.uid!=u.uid and pos.distance_to(M.point(v))<radius:
+				near.append(v)
+	return near
+
+
+static func _move(d: Dictionary,u: Dictionary,goal: Vector2,stride: float,cells := {}) -> void:
 	var pos := M.point(u)
-	if stride<=0 or pos.distance_to(goal)<1:
+	if stride<=0 or (pos.distance_to(goal)<1 and (pos.x<M.GATE.x)==(goal.x<M.GATE.x)):
 		return
 	var field: Dictionary = d.city.field
 	if u.has("deployed") and not u.enemy:
-		# 从墙内沿巡防路换防，到达目标纵深再穿墙。回撤则先在当前纵深越墙。
-		if pos.x<M.GATE.x and goal.x>=M.GATE.x and absf(goal.y-pos.y)>M.PITCH:
-			goal = Vector2(34,goal.y)
-		elif pos.x>=M.GATE.x and goal.x<M.GATE.x:
-			goal = Vector2(34,pos.y)
+		goal = M.approach(pos,goal)
 	var waypoint := _route(u,pos,goal,field)
 	var direction := pos.direction_to(waypoint)
 	if direction==Vector2.ZERO:
 		return
-	var nearby := []
-	for v in d.units:
-		if v.uid!=u.uid and pos.distance_to(M.point(v))<SPACING+stride+1:
-			nearby.append(v)
+	var nearby := _nearby(d,u,pos,stride,cells)
 	var side: int = u.get("detour",1)
 	var crossing := M.BRIDGE.grow(M.PITCH*1.5).has_point(pos) and absf(direction.x)>0.8
 	for turn in TURNS:
@@ -476,7 +497,11 @@ static func advance(b) -> Dictionary:
 	var by_id := {}
 	var groups := {}
 	var teams := [[],[]]
+	var cells := {}
+	var indexed: bool = d.city.field.has("wall_x") and d.units.size()>=12
 	for u in d.units:
+		if indexed:
+			cells.get_or_add(floori(u.x/CELL),[]).append(u)
 		by_id[u.uid] = u
 		if not u.has("deployed") or u.x>=M.GATE.x:
 			teams[int(u.enemy)].append(u)
@@ -516,17 +541,20 @@ static func advance(b) -> Dictionary:
 				else:
 					b._building_hit(u,a[2])
 	var pressing := [false,false]
+	var exposed := {}
 	for a in actions:
 		var u: Dictionary = a[0]
 		if not u.engaged and not a[2]:
-			_move(d,u,a[3],_stride(b,u,groups.get(u.intent.group,[]),by_id,a[3]))
+			_move(d,u,a[3],_stride(b,u,groups.get(u.intent.group,[]),by_id,a[3]),cells)
 		if not u.get("deployed",true) and u.x>=M.GATE.x:
 			u.deployed = true
 		if not u.enemy and (u.x>1300 if u.has("deployed") else M.point(u).distance_to(M.CAMP)<M.SIGHT):
 			for row in d.wave.plan:
 				if row.actual_tick<0 and not row.cancelled and M.point(u).distance_to(row.pos)<=maxf(u.reach,C.SCREEN_GAP):
 					pressing[row.lane] = true
+					if u.has("deployed"):
+						exposed[row.id] = true
 	for side in 2:
 		if pressing[side]:
-			b._suppress(side)
+			b._suppress(side,exposed)
 	return damage

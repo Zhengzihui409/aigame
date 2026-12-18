@@ -868,7 +868,9 @@ static func _matches_scout(active: Dictionary, scout: Dictionary) -> bool:
 			return false
 		if scout.get("rules_version") in C.FIELD_VERSIONS and (batch.get("pos")!=scout.plan[i].pos or batch.get("post")!=scout.plan[i].post):
 			return false
-		if scout.get("rules_version")==C.WALL_RULES and (batch.get("task")!=scout.plan[i].task or batch.get("route")!=scout.plan[i].route):
+		if scout.get("rules_version")==C.WALL_RULES and (batch.get("task")!=scout.plan[i].task or batch.get("route")!=scout.plan[i].route \
+				or batch.due_tick<scout.plan[i].plan_tick or batch.due_tick>scout.plan[i].plan_tick+C.SUPPRESS_LIMIT \
+				or (batch.actual_tick!=-1 and batch.actual_tick<batch.due_tick)):
 			return false
 		for field in ["id","kind","lane","count","plan_tick"]:
 			if batch.get(field) != scout.plan[i][field]:

@@ -1,6 +1,6 @@
 extends RefCounted
 const Squads = preload("res://army/sim/army_squads.gd")
-## 规则 11。库存含已锁定的人，行军队列已离开库存。仅在穿过城门时生成战场单位。
+## 库存含已锁定的人。规则 16 队列只保留尚未找到营口空位的成员，离营后逐人步行。
 const C = preload("res://army/data/config.gd")
 const Flags = preload("res://army/sim/army_flags.gd")
 const City = preload("res://army/sim/army_city.gd")
@@ -222,7 +222,8 @@ static func valid(d: Dictionary) -> bool:
 			return false
 	var reserved := 0
 	var seen := {}
-	var due: int = d.tick-int(d.city.get("field",{}).has("wall_x"))
+	var continuous: bool = d.city.get("field",{}).has("wall_x")
+	var due: int = d.tick
 	for order in d.orders:
 		if not order is Dictionary or not order.has_all(["status","slot","card_id","count"]) or not order.count is int:
 			return false
@@ -246,6 +247,11 @@ static func valid(d: Dictionary) -> bool:
 				if locked(d,row.slot,row.card_id) > b.stock.get(row.card_id,0):
 					return false
 		else:
+			if continuous:
+				# 同一拍可能有堵在营口的旧批与其他营刚生产的新批，按营保序。
+				if not row.get("next_tick") is int or row.next_tick<maxi(0,d.tick-1) or row.next_tick>d.tick:
+					return false
+				continue
 			if not row.get("next_tick") is int or row.next_tick < due or row.next_tick > d.tick+C.COURTYARD_TICKS:
 				return false
 			due = row.next_tick

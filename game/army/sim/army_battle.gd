@@ -150,8 +150,8 @@ func state_hash() -> String:
 	return ctx.finish().hex_encode()
 
 
-func battle_summary() -> Dictionary:
-	var r: Dictionary = d.report.duplicate(true)
+func battle_summary(report_copy := {}) -> Dictionary:
+	var r: Dictionary = report_copy.duplicate() if report_copy else d.report.duplicate(true)
 	if d.has("furnace_mana_gained"):
 		r.furnace_mana_gained = d.furnace_mana_gained
 	if d.wave.has("boss_kind"):
@@ -177,7 +177,7 @@ func ui_state() -> Dictionary:
 	view.paused = paused
 	view.available_mana = d.city.mana - d.reserved
 	view.window_open = _open()
-	view.summary = battle_summary()
+	view.summary = battle_summary(view.report)
 	if view.city.has("field"):
 		view.field = view.city.field
 		if view.field.has("wall_x"):
@@ -687,6 +687,8 @@ func _batch(card: Dictionary, lane: int, x: float, source: String, count: int, p
 	var id: int = d.batches.size()
 	d.batches.append({"id": id, "card_id": card.id, "kind": card.kind, "lane": lane, "x": x,
 		"source": source, "tick": d.tick, "count": count, "cost": card.cost, "plan_id": plan_id})
+	if d.city.get("field",{}).has("wall_x") and source!="enemy":
+		d.batches.back().lost = 0
 	if source == "auto":
 		d.report.auto_batches += 1
 	for i in count:
@@ -757,7 +759,7 @@ func _dispatch() -> void:
 			if d.city.has("field"):
 				enemy.depart = {"origin":row.pos,"post":row.post}
 				if places:
-					enemy.depart.merge({"landings":places,"start":d.units.size(),"task":row.task,"goal":row.route.back()})
+					enemy.depart.merge({"landings":places,"start":d.units.size(),"task":row.task,"goal":row.route.back(),"route":row.route})
 			_batch(enemy, row.lane, row.pos.x if d.city.has("field") else C.BARRACKS_X, "enemy", row.count, row.id)
 
 
@@ -777,13 +779,13 @@ func _drum_schedule(b: Dictionary) -> void:
 		b.cycle_ticks = b.next_tick - d.tick
 
 
-func _suppress(lane: int) -> void:
+func _suppress(lane: int, exposed := {}) -> void:
 	var line: Dictionary = d.lanes[lane]
 	if line.delay_ticks >= C.SUPPRESS_LIMIT:
 		return
 	var delayed := false
 	for row in d.wave.plan:
-		if row.kind not in U.BOSSES and row.lane == lane and row.actual_tick < 0 and not row.cancelled:
+		if row.kind not in U.BOSSES and row.lane == lane and row.actual_tick < 0 and not row.cancelled and (not exposed or exposed.has(row.id)):
 			row.due_tick += 1
 			delayed = true
 	if delayed:
@@ -1228,6 +1230,8 @@ func _casualties(damage: Dictionary) -> void:
 	for u in d.units:
 		u.hp -= damage.get(u.uid, 0)
 		if u.hp <= 0:
+			if not u.enemy and u.has("deployed") and u.parent_uid<0:
+				d.batches[u.batch_id].lost += 1
 			_emit("kill", {"uid": u.uid, "kind": u.kind, "enemy": u.enemy, "lane": u.lane,
 				"reason": COMBAT_DEATH, "x": u.x, "y": u.y})
 			if u.enemy and not u.is_summoned_minion:
@@ -1243,6 +1247,8 @@ func _casualties(damage: Dictionary) -> void:
 			continue
 		_decay(u)
 		if u.current_max_hp <= 0:
+			if not u.enemy and u.has("deployed") and u.parent_uid<0:
+				d.batches[u.batch_id].lost += 1
 			var retired := {"uid": u.uid, "reason": DESPAWN, "lane": u.lane, "kind": u.kind}
 			if d.city.has("field"):
 				retired.merge({"x":u.x,"y":u.y})

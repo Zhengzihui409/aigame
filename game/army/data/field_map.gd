@@ -89,9 +89,29 @@ static func _graph(field: Dictionary) -> void:
 		_links.append(edges)
 
 
+# 先在墙内向目标纵深靠拢，回城先离开战斗。预览和逐步行走使用同一转向点。
+static func approach(a: Vector2, b: Vector2) -> Vector2:
+	if a.x<GATE.x and b.x>=GATE.x and absf(b.y-a.y)>PITCH:
+		return Vector2(34,b.y)
+	if a.x>=GATE.x and b.x<GATE.x:
+		return Vector2(34,a.y)
+	return b
+
+
 static func route(field: Dictionary, a: Vector2, b: Vector2) -> Array:
 	if not field.has("wall_x"):
 		return path(a,b)
+	var via := approach(a,b)
+	var result := _route_leg(field,a,via)
+	if via!=b and result:
+		var tail := _route_leg(field,via,b)
+		if not tail:
+			return []
+		result.append_array(tail.slice(1))
+	return result
+
+
+static func _route_leg(field: Dictionary, a: Vector2, b: Vector2) -> Array:
 	if not walkable(field,a) or not walkable(field,b):
 		return []
 	if visible(field,a,b):
@@ -183,6 +203,14 @@ static func _fronts(w: Dictionary) -> void:
 
 # 锁定侦察表，不消耗额外随机数，不增减原预算。第二波开始首两批普通兵走侧翼。
 static func plan(w: Dictionary) -> void:
+	if w.get("rules_version")==C.WALL_RULES:
+		_fronts(w)
+		# 旧 lane 仅保留原预算、统计和压制上限，不再代表地图方位。
+		var lead := "中部" if w.wave_type=="boss_hunt" or w.plan[0].task=="press" else ("北侧" if w.plan[0].pos.y<GATE.y else "南侧")
+		w.scout = w.scout.replace("上路第","第").replace("下路第","第").replace("上路",lead).replace("下路",lead)
+		w.name = w.name.replace("双路","两翼")
+		w.scout = w.scout.replace("两路","两翼").replace("双路","两翼")
+		return
 	var flank := 0
 	for row in w.plan:
 		var side := -1 if row.lane==0 else 1
@@ -191,8 +219,6 @@ static func plan(w: Dictionary) -> void:
 		if w.stage_wave>1 and flank<2 and not row.kind.begins_with("boss_"):
 			row.post = 1
 			flank += 1
-	if w.get("rules_version")==C.WALL_RULES:
-		_fronts(w)
 	w.name = w.name.replace("双路","两翼")
 	w.scout = w.scout.replace("上路","北侧").replace("下路","南侧").replace("两路","两翼").replace("双路","两翼")
 
@@ -285,6 +311,8 @@ static func valid(city: Dictionary) -> bool:
 	for key in ["bounds","gate","camp","gate_radius","obstacles"]:
 		if f.get(key)!=base[key]:
 			return false
+	if not f.has("wall_x") and (f.has("origins") or f.has("exits") or f.has("yard") or f.has("home_obstacles")):
+		return false
 	if f.has("wall_x"):
 		var fixed := _city_map(city)
 		for key in fixed:
