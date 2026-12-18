@@ -21,6 +21,8 @@ func run() -> void:
 		await relic()
 		if FileAccess.file_exists(out.path_join("boss.bin")):
 			await chapter_samples()
+		if renders:
+			await live()
 		u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":13})
 		await frame()
 		check(not u.minimap.visible and Map.KEY not in u.regions and not u.prep.has("field"),"legacy interface")
@@ -34,6 +36,33 @@ func run() -> void:
 func start() -> void:
 	u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":14})
 	await frame()
+
+
+func live() -> void:
+	await start()
+	u.set_process(true)
+	await click("start",true)
+	await create_timer(3.2).timeout
+	check(u.view.tick>40 and not u.battle.paused,"live clock")
+	var ally: int = u.view.units.filter(func(a): return not a.enemy).front().uid
+	await tap(u.stage.unit_center(ally),true)
+	var before := proof()
+	check(ally in u.field.ids,"live selection")
+	var pos := map_point(u.view.field.camp)
+	touch(pos,true)
+	move(pos-Vector2(52,-20))
+	move(pos)
+	touch(Vector2(screen/2,340),false)
+	check(before==proof(),"live drag leaves sim unchanged at input boundary")
+	await frame()
+	var target: Dictionary = u.view.units.filter(func(a): return a.enemy).front()
+	await tap(u.stage.unit_center(target.uid),true)
+	check(u.field.by_id[ally].intent.op=="focus","live focus")
+	await tap(map_point(u.view.field.bounds.get_center()))
+	await tap(screen_pos(Vector2(980,635)),true)
+	check(u.field.by_id[ally].intent.op=="move" and u.battle.d.sequence==before[1]+2,"live move")
+	print("LIVE ",screen," tick=",u.view.tick," ids=",u.field.ids," seq=",u.battle.d.sequence)
+	u.set_process(false)
 
 
 func sample_data(id: String) -> Dictionary:
