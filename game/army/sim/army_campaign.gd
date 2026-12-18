@@ -1,4 +1,5 @@
 extends RefCounted
+const Field = preload("res://army/data/field_map.gd")
 ## d 为远征状态。战中 d.city 与 battle.d.city 共用，快照在模拟步边界取得。
 const C = preload("res://army/data/config.gd")
 const Units = preload("res://army/data/units.gd")
@@ -73,7 +74,7 @@ static func _classic_position(wave_index: int) -> Dictionary:
 
 func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id := "",
 		lord_id := Lords.DEFAULT, enable_roguelike: Variant = null, difficulty := "normal", rules := C.TACTICS_RULES) -> bool:
-	if rules not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES] or (rules < 10 and difficulty != "normal"):
+	if rules not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES,C.FIELD_RULES] or (rules < 10 and difficulty != "normal"):
 		return false
 	if not C.DIFFICULTIES.has(difficulty) or (chapter_id == "" and difficulty != "normal"):
 		return false
@@ -98,7 +99,9 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 			d.difficulty = difficulty
 		if rules >= C.SUPPLY_RULES:
 			City.prepare_supply(d.city)
-		if rules >= C.FLAG_RULES:
+		if rules == C.FIELD_RULES:
+			Field.migrate(d.city)
+		elif rules >= C.FLAG_RULES:
 			Battle.Flags.init(d.city)
 		var chapter_map := Chapters.generate_map(chapter_id, run_seed, d.rules_version)
 		d.merge({"mode":CHAPTER, "chapter_id":chapter_id, "chapter_map":chapter_map,
@@ -106,6 +109,8 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 			"stage_index":1, "stage_wave":1, "last_migration":{}})
 	Rogue.bind(d, Rogue.initial(d.mode == CHAPTER if enable_roguelike == null else enable_roguelike))
 	d.wave = _wave_for(d)
+	if d.city.has("field"):
+		Field.forecast(d.city,d.wave)
 	return true
 
 
@@ -114,7 +119,10 @@ func extra_choice() -> Dictionary:
 
 
 func choose_enemy(option_id: String) -> Dictionary:
-	return Rogue.choose_enemy(d, option_id)
+	var result := Rogue.choose_enemy(d, option_id)
+	if result.ok and d.city.has("field"):
+		Field.forecast(d.city,d.wave)
+	return result
 
 
 func choose_relic(relic_id: String) -> Dictionary:
@@ -399,6 +407,8 @@ func finish_reward(skip_remaining := false) -> bool:
 func _advance_wave() -> void:
 	d.wave_index += 1
 	d.wave = _wave_for(d)
+	if d.city.has("field"):
+		Field.forecast(d.city,d.wave)
 	d.phase = PREP
 	d.city.phase = "prep"
 	Rogue.prepare(d, _stream("relic"), _stream("event"))
@@ -437,6 +447,8 @@ func choose_node(node_id: String) -> Dictionary:
 	d.city.gate_hp = d.last_migration.gate_after
 	d.current_node = node_id
 	d.visited_nodes.append(node_id)
+	if d.city.has("field"):
+		Field.migrate(d.city)
 	d.stage_index += 1
 	d.stage_wave = 1
 	_advance_wave()
@@ -480,6 +492,8 @@ func campaign_summary() -> Dictionary:
 	for b in d.city.barracks:
 		var card := {} if b.card_id == "" else City.resolve_card(d.city, d.city.cards[b.card_id])
 		summary.lineup.append({"instance_id":b.instance_id, "lane":b.lane, "card":card})
+		if d.city.has("field"):
+			summary.lineup.back().merge({"behavior":b.behavior,"pos":b.pos})
 	return summary
 
 
@@ -493,6 +507,8 @@ func snapshot() -> Dictionary:
 func ui_state() -> Dictionary:
 	var view := d.duplicate(true)
 	Rogue.redact(view)
+	if view.city.has("field"):
+		view.field = view.city.field
 	for item in view.city.morgue:
 		item.erase("roll")
 	for item in view.reward.get("remains", []):
@@ -618,6 +634,11 @@ static func _restore_position(state: Dictionary) -> bool:
 	var wave := _wave_for(state, state.wave.get("enemy_option","standard"))
 	if wave.is_empty() or state.wave != wave or wave.wave_index != state.wave_index:
 		return false
+	if state.city.has("field"):
+		var scout := {"field":{}}
+		Field.forecast(scout,wave)
+		if scout.field.threats!=state.city.field.threats:
+			return false
 	if state.phase == REWARD and _last_wave(state):
 		return false
 	return state.phase != CAMPAIGN_WIN or _last_wave(state)
@@ -756,11 +777,13 @@ func restore(data: Dictionary) -> bool:
 	next.get_or_add("rules_version", 8)
 	next.get_or_add("lord_id", next.city.lord_id)
 	next.get_or_add("roguelike", Rogue.initial(false))
-	if next.rules_version not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES] or not next.rules_version is int:
+	if next.rules_version not in [8,9,10,C.SUPPLY_RULES,C.FLAG_RULES,C.TACTICS_RULES,C.FIELD_RULES] or not next.rules_version is int:
 		return false
 	if (next.rules_version >= C.SUPPLY_RULES) != next.city.has("mana_floor"):
 		return false
-	if (next.rules_version >= C.FLAG_RULES) != next.city.has("flags"):
+	if (next.rules_version == C.FIELD_RULES) != next.city.has("field") or (next.city.has("field") and not Field.valid(next.city)):
+		return false
+	if (next.rules_version in [C.FLAG_RULES,C.TACTICS_RULES]) != next.city.has("flags"):
 		return false
 	if next.city.has("flags") and not Battle.Flags.valid(next.city):
 		return false
@@ -816,7 +839,21 @@ static func _matches_scout(active: Dictionary, scout: Dictionary) -> bool:
 		if not batch is Dictionary or not batch.get("due_tick") is int or not batch.get("actual_tick") is int \
 				or not batch.get("cancelled") is bool:
 			return false
+		if scout.get("rules_version")==C.FIELD_RULES and (batch.get("pos")!=scout.plan[i].pos or batch.get("post")!=scout.plan[i].post):
+			return false
 		for field in ["id","kind","lane","count","plan_tick"]:
 			if batch.get(field) != scout.plan[i][field]:
 				return false
 	return true
+
+
+func field_preview(order: Dictionary) -> Dictionary:
+	if battle:
+		return battle.field_preview(order)
+	return City.field_preview(d.city,order)
+
+
+func field_issue(order: Dictionary) -> Dictionary:
+	if battle:
+		return battle.field_issue(order)
+	return City.field_issue(d.city,order)

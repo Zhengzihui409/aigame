@@ -1,4 +1,5 @@
 extends RefCounted
+const Field = preload("res://army/data/field_map.gd")
 const C = preload("res://army/data/config.gd")
 const Buildings = preload("res://army/data/buildings.gd")
 const Units = preload("res://army/data/units.gd")
@@ -68,6 +69,8 @@ static func resolve_card(s: Dictionary, card: Dictionary, interval_pct := 100) -
 
 
 static func prepare_supply(s: Dictionary) -> void:
+	if s.has("field"):
+		Field.defaults(s)
 	s.get_or_add("mana_floor", C.SUPPLY_FLOOR)
 	for b in s.barracks:
 		b.get_or_add("priority", 1)
@@ -278,3 +281,26 @@ static func valid(s: Dictionary) -> bool:
 	var expected := s.duplicate(true)
 	_refresh(expected)
 	return expected == s and s.morgue.size() <= s.morgue_capacity
+
+
+static func field_preview(s: Dictionary, order: Dictionary) -> Dictionary:
+	if not s.has("field") or s.phase not in ["prep","battle"] or order.get("op")!="stance":
+		return _reject("当前不能部署")
+	var slot = order.get("slot")
+	var behavior = order.get("behavior")
+	if not slot is int or slot<0 or slot>=s.barracks.size() or behavior not in Field.BEHAVIORS:
+		return _reject("请选择兵营和行动")
+	var pos = Field.CAMP if behavior=="attack" else order.get("pos",Field.WATCH)
+	if not Field.legal(pos):
+		return _reject("请选空地")
+	return {"ok":true,"reason":"","ids":[],"cost":0,"ticks":0,"slot":slot,"behavior":behavior,
+		"pos":pos,"path":Field.path(Field.GATE,pos)}
+
+
+static func field_issue(s: Dictionary, order: Dictionary) -> Dictionary:
+	var p := field_preview(s,order)
+	if p.ok:
+		var b: Dictionary = s.barracks[p.slot]
+		b.behavior = p.behavior
+		b.pos = p.pos
+	return p
