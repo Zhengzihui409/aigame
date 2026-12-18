@@ -55,7 +55,7 @@ static func advance(battle) -> void:
 	var marches: Array = d.supply.marches
 	while marches and marches[0].next_tick <= d.tick:
 		var row: Dictionary = marches.pop_front()
-		battle._depart_batch(row.card_id,row.lane,C.GATE_X,"auto",row.count,row.instance_id,row.get("flag",0))
+		battle._depart_batch(row.card_id,row.lane,C.GATE_X,"auto",row.count,row.instance_id,row.get("flag",0),row)
 	if not battle._open():
 		return
 	for b in d.city.barracks:
@@ -96,7 +96,7 @@ static func _make(battle, slot: int, free: bool) -> void:
 			march(d,slot,card.id,Flags.get_flag(d.city,id).lane,plan.picked[id],id)
 			if free:
 				d.supply.marches.back().next_tick = 0
-	elif free:
+	elif free and not d.city.has("field"):
 		march(d,slot,card.id,b.lane,card.batch)
 		d.supply.marches.back().next_tick = 0
 	else:

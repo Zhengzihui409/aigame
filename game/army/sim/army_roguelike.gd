@@ -1,4 +1,5 @@
 extends RefCounted
+const Field = preload("res://army/data/field_map.gd")
 ## Campaign 管阶段与随机流。这里只在进入整备时抽取，预览和读档都不抽签。
 const Waves = preload("res://army/data/waves.gd")
 const R = preload("res://army/data/relics.gd")
@@ -145,7 +146,7 @@ static func _lineup(city: Dictionary) -> Array:
 	var result := []
 	for b in city.barracks:
 		if b.card_id != "":
-			result.append({"instance_id":b.instance_id, "card_id":b.card_id, "lane":b.lane})
+			result.append({"instance_id":b.instance_id, "card_id":b.card_id, "lane":int(b.pos.y>Field.GATE.y) if city.has("field") else b.lane})
 	return result
 
 
@@ -220,7 +221,7 @@ static func can_offer(d: Dictionary, id: String) -> bool:
 				if not card.grafts.is_empty():
 					return true
 		"soul_bell":
-			return C.LANE_Y.size() == 2 and C.BRIDGE_LEFT <= C.BRIDGE_RIGHT
+			return s.has("field") or C.LANE_Y.size() == 2 and C.BRIDGE_LEFT <= C.BRIDGE_RIGHT
 		"lantern_path":
 			for b in s.barracks:
 				if b.card_id != "" and not City.resolve_card(s, s.cards[b.card_id]).over_mana_cap:

@@ -1,4 +1,5 @@
 extends RefCounted
+const Field = preload("res://army/data/field_map.gd")
 const C = preload("res://army/data/config.gd")
 const Chapters = preload("res://army/data/chapters.gd")
 const Units = preload("res://army/data/units.gd")
@@ -172,6 +173,8 @@ static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: 
 		wave.guaranteed_remains = elite
 	if rules >= 9:
 		_generate(wave, rng, flip, run_seed)
+		if rules==C.FIELD_RULES:
+			Field.plan(wave)
 		return wave
 	for row in spec.rows:
 		var tick: int = row[0] * C.TICK_HZ

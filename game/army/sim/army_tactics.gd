@@ -1,4 +1,5 @@
 extends RefCounted
+const M = preload("res://army/data/field_map.gd")
 ## 规则 13。战术只改变进场后的意图，不改派兵表、兵种属性或路线。
 const C = preload("res://army/data/config.gd")
 const Flags = preload("res://army/sim/army_flags.gd")
@@ -8,7 +9,9 @@ static func init(d: Dictionary) -> void:
 	d.skill = {"used":false,"pending":{},"target":{},"until":0,"raid_warned":false}
 
 
-static func _shape(lord: String, t: Dictionary) -> bool:
+static func _shape(lord: String, t: Dictionary, field := false) -> bool:
+	if field:
+		return M.legal(t.get("pos"))
 	if lord=="warden":
 		return t.get("lane") in [0,1] and t.get("x") is float and is_finite(t.x) and t.x>=C.GATE_X and t.x<=C.DROP_MAX
 	return t.get("flag") is int and t.flag>0
@@ -29,12 +32,14 @@ static func valid(d: Dictionary) -> bool:
 			if u.has(key) and not u[key] is int:
 				return false
 	if s.used:
-		return s.pending.is_empty() and _shape(lord,s.target) and s.until>=C.LORD_SKILLS[lord].ticks \
+		return s.pending.is_empty() and _shape(lord,s.target,d.city.has("field")) and s.until>=C.LORD_SKILLS[lord].ticks \
 				and s.until<d.tick+C.LORD_SKILLS[lord].ticks
-	return s.until==0 and s.target.is_empty() and (s.pending.is_empty() or _shape(lord,s.pending))
+	return s.until==0 and s.target.is_empty() and (s.pending.is_empty() or _shape(lord,s.pending,d.city.has("field")))
 
 
 static func inside(u: Dictionary, t: Dictionary) -> bool:
+	if u.has("intent"):
+		return not u.enemy and M.point(u).distance_to(t.pos)<=M.SKILL_RADIUS
 	return not u.enemy and u.lane==t.lane and Vector2(u.x-t.x,u.y-C.LANE_Y[t.lane]).length()<=C.LORD_SKILLS.warden.radius
 
 
@@ -47,7 +52,13 @@ static func preview(d: Dictionary, t: Dictionary) -> Dictionary:
 	if not d.has("skill") or d.skill.used or d.skill.pending or d.result:
 		return p
 	var lord: String = d.city.lord_id
-	if not _shape(lord,t):
+	if not _shape(lord,t,d.city.has("field")):
+		return p
+	if d.city.has("field"):
+		for u in d.units:
+			if inside(u,t) and (lord!="stitcher" or (u.parent_uid<0 and not u.is_summoned_minion)):
+				p.ids.append(u.uid)
+		p.ok = lord=="warden" or not p.ids.is_empty()
 		return p
 	if lord=="warden":
 		if t.x>d.lanes[t.lane].control_x:
@@ -74,7 +85,7 @@ static func advance(b) -> void:
 	var raid := flank(d.wave)
 	if raid and not s.raid_warned and raid.due_tick-d.tick<=C.SCOUT_LEAD and not raid.cancelled:
 		s.raid_warned = true
-		b._emit("raid_warning",{"lane":raid.lane})
+		b._emit("raid_warning",{"lane":raid.lane,"pos":raid.pos} if raid.has("pos") else {"lane":raid.lane})
 	if not s.pending:
 		return
 	var t: Dictionary = s.pending
