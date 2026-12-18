@@ -10,6 +10,7 @@ var repeat_count := 0
 var ids := []
 var pool := []
 var named := []
+var roster = preload("res://army/view/army_roster_ui.gd").new()
 var group := 0
 var page := 0
 var confirm := {}
@@ -72,6 +73,8 @@ func sync(u) -> void:
 
 
 func team(u,id: int) -> Dictionary:
+	if u.phase==u.PREP:
+		return roster.lookup(u,id)
 	for t in u.view.field.get("teams",[]):
 		if t.id==id:
 			return t
@@ -100,6 +103,7 @@ func replace(chosen: Array, squad := 0) -> void:
 
 
 func cancel(u) -> void:
+	roster.close()
 	if mode=="count":
 		ids = old_ids.filter(func(uid): return by_id.has(uid))
 	mode = ""
@@ -125,7 +129,7 @@ func issue(u,o: Dictionary) -> bool:
 	if u.phase==u.BATTLE and (u.battle.paused or u.hud.menu or u.hud.legend):
 		return false
 	var p := preview(u,o)
-	if o.op=="dispatch" and o.get("ticket",-1)!=p.get("ticket",-1) and p.ok:
+	if o.op in ["dispatch","team_reinforce"] and o.get("ticket",-1)!=p.get("ticket",-1) and p.ok:
 		u.tell("请重新选择储兵")
 		return false
 	if not p.ok:
@@ -520,6 +524,8 @@ func act(u,key: String) -> void:
 	var action := key.get_slice("/",1)
 	var arg := key.get_slice("/",2)
 	match action:
+		"roster":
+			roster.act(u,key)
 		"assist":
 			var on: bool = not u.prep.get("precise",true)
 			u.prep.precise = on
@@ -555,7 +561,8 @@ func act(u,key: String) -> void:
 				issue(u,{"op":action,"team":t.id,"enabled":not t.get(flag,false)})
 		"team_save":
 			if ids and u.view.field.teams.size()<4:
-				issue(u,{"op":action,"ids":ids.duplicate()})
+				if issue(u,{"op":action,"ids":ids.duplicate()}) and u.view.field.teams:
+					group = u.view.field.teams.back().id
 		"team_depart":
 			issue(u,{"op":action,"team":group})
 		"team_update","team_disband":

@@ -53,6 +53,9 @@ func draw(u) -> void:
 		if u.hud.inspected:
 			u.hud._inspector(u)
 		return
+	if f.roster.active:
+		f.roster.draw(u)
+		return
 	if f.aim:
 		draw_aim(u)
 		return
@@ -132,9 +135,11 @@ func _squads(u) -> void:
 					portraits.append(row)
 				elif row is String and row in u.view.city.cards:
 					portraits.append(u.view.city.cards[row])
-		if portraits:
+		if portraits.size()>1:
 			u.portrait(portraits.back(),Rect2(x+34,612,54,59))
 			u.portrait(portraits.front(),Rect2(x+4,619,54,59))
+		elif portraits:
+			u.portrait(portraits.front(),Rect2(x+17,612,60,63))
 		else:
 			icon(u,"team",Vector2(x+47,646),u.MUTED)
 		u.label("%d/%d"%[t.arrived,t.total],x+47,687,19,u.CREAM)
@@ -142,13 +147,16 @@ func _squads(u) -> void:
 			icon(u,"star",Vector2(x+13,620),u.GOLD,24)
 		if t.auto:
 			icon(u,"auto",Vector2(x+81,620),u.ICE,24)
+		u.label(str(t.id),x+12,685,16,u.GOLD)
+		if t.get("unavailable",[]):
+			u.label("!",x+83,685,20,u.RED)
 		u.regions["field/team/%d"%t.id] = r
 		x += 102
 	var selected: Dictionary = f.team(u,f.group)
 	if not selected:
 		return
 	if u.is_in_city():
-		action(u,"field/clear","close",Rect2(u.width-510,543,54,56))
+		action(u,"field/clear","close",Rect2(u.width-592,543,54,56))
 	x = u.width-72
 	action(u,"field/team_auto/%d"%f.group,"auto",Rect2(x,543,56,56),selected.auto)
 	action(u,"field/team_star/%d"%f.group,"star",Rect2(x-64,543,56,56),selected.star)
@@ -159,6 +167,15 @@ func _squads(u) -> void:
 		x -= 64
 	if selected.waiting and selected.arrived>0:
 		u.button("field/team_depart",Rect2(x-102,543,158,56),"提前派出 %d 人"%selected.arrived,"ice")
+	if selected.has("targets"):
+		action(u,"field/roster/open/%d"%selected.id,"team",Rect2(u.width-523,543,58,56))
+		if not f.confirm:
+			var status := "在途 %d"%selected.en_route if selected.en_route else ""
+			if selected.unavailable:
+				status += "   缺兵，点队伍图标换兵"
+			if status:
+				u.panel(Rect2(u.width-523,490,325,45))
+				u.label(status,u.width-360,512,18,u.GOLD)
 	if f.confirm:
 		u.panel(Rect2(u.width-372,486,356,47))
 		u.label("再点一次解散，士兵继续行动" if f.confirm.key=="field/team_disband" else "再点一次改为选中的 %d 人"%f.ids.size(),u.width-194,509,18,u.GOLD)

@@ -346,6 +346,8 @@ func refresh(sync_stage := true) -> void:
 			stage.tick_visual(0.0, battle.paused)
 		stage.set_overlay(hud.overlay(self))
 	elif phase == PREP:
+		if prep.has("field") and prep.field.teams:
+			field.roster.prep_view = run.ui_state()
 		if bound_battle:
 			bound_battle = null
 			stage.bind(null)
@@ -451,7 +453,7 @@ func _notification(what: int) -> void:
 
 
 func back() -> void:
-	var selected := not field.aim.is_empty() or field.mode!="" or tactics.active or teams.flag!=0 or not teams.ids.is_empty() or teams.gesture!=""
+	var selected: bool = field.roster.active!=0 or not field.aim.is_empty() or field.mode!="" or tactics.active or teams.flag!=0 or not teams.ids.is_empty() or teams.gesture!=""
 	_cancel_press()
 	if selected and phase in [PREP,BATTLE]:
 		teams.clear()
@@ -563,7 +565,7 @@ func _process(delta: float) -> void:
 		return
 	if OS.is_debug_build() and OS.has_feature("android") and Time.get_ticks_msec() >= next_sample_ms:
 		next_sample_ms = Time.get_ticks_msec() + 1000
-		print("ARMY_PERF tick=%d fps=%d draws=%d" % [view.tick, Engine.get_frames_per_second(),
+		print("ARMY_PERF tick=%d fps=%d units=%d speed=%.2f draws=%d" % [view.tick, Engine.get_frames_per_second(), view.units.size(), eff,
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
 	hud.enrage_left = maxf(0,hud.enrage_left-delta)
 	accumulator += delta * eff

@@ -275,6 +275,8 @@ static func allocate(battle) -> void:
 	var teams: Array = d.city.field.teams
 	if not teams:
 		return
+	# This pass only adds marches. Recount once per eligible team, then reserve each seat immediately.
+	var counts := {}
 	for slot in d.city.barracks.size():
 		var camp: Dictionary = d.city.barracks[slot]
 		for key in camp.stock.keys():
@@ -287,7 +289,9 @@ static func allocate(battle) -> void:
 					var t: Dictionary = teams[(last+1+i)%teams.size()]
 					if not t.auto or not t.targets.has(key):
 						continue
-					var occupied: Dictionary = tally(d,t.id).occupied
+					if not counts.has(t.id):
+						counts[t.id] = tally(d,t.id).occupied
+					var occupied: Dictionary = counts[t.id]
 					if occupied.get(key,0) >= t.targets[key]:
 						continue
 					var need := _size(t.targets) - _size(occupied)
@@ -299,6 +303,7 @@ static func allocate(battle) -> void:
 				if not pick:
 					break
 				send(battle,slot,key,1,pick)
+				_add(counts[pick],key,1)
 				d.supply.last_team = pick
 
 

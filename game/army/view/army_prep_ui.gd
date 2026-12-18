@@ -290,6 +290,11 @@ func draw(u) -> void:
 	if modal:
 		_dialog(u,x)
 	u.rogue.draw(u,x)
+	if u.prep.has("field") and u.prep.field.teams and can_pan(u) and not u.rogue.pending(u):
+		if u.field.roster.active:
+			u.field.roster.draw(u)
+		else:
+			ArmyTheme.action(u,"field/roster/open/%d"%u.prep.field.teams[0].id,Rect2(u.width-292,626,72,72),"team")
 
 
 func _resolved(s: Dictionary,id: String) -> Dictionary:
@@ -521,9 +526,22 @@ func _forge(u,x: float) -> void:
 	if not c and s.cards:
 		c = _resolved(s,s.cards.keys()[0])
 	var frame := Rect2(x-178,80,356,282)
+	var changes: Array = p.get("team_changes",[])
+	if changes:
+		frame = Rect2(x-136,80,272,211)
+		var start := x-changes.size()*68
+		for row in changes:
+			u.panel(Rect2(start,296,134,64))
+			u.label("%d队"%row.team,start+30,312,17,u.GOLD)
+			if row.changed:
+				u.portrait(c,Rect2(start+56,298,40,38))
+				u.label("×%d"%row.changed,start+113,317,18,u.ICE)
+			if row.emptied:
+				u.label("空出 %d 人"%row.emptied,start+66,344,18,u.RED)
+			start += 136
 	if c:
 		var choices := _look(u,p.before,c) if p.ok else {}
-		u.draw_circle(frame.get_center(),141,Color("0b1724bf"),true,-1,true)
+		u.draw_circle(frame.get_center(),frame.size.y*.5,Color("0b1724bf"),true,-1,true)
 		var t := 1-stitch_left/STITCH_SECONDS
 		var flash := sin(t*PI)
 		if stitch_left>0:
