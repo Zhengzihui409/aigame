@@ -100,7 +100,7 @@ class Curtain extends Foreshore {
     }
     static void pier(){
         // End of the patrol walk: three tiers of a heavy battered river cutwater.
-        double x=-46,y=714;
+        double x=-46,y=PIER_Y;
         P[] footing=oct(x,y,100,68,0,.42);
         bastion(footing,24,2,0x566678);
         for(int j:new int[]{3,4,5}){
@@ -117,7 +117,7 @@ class Curtain extends Foreshore {
         bastion(oct(x,y,84,56,H-9,.46),9,1,0x939ca6);
         P[] ring=oct(x,y,84,56,H,.46);
         Shape old=g.getClip();g.clip(path(ring));
-        paving(-135,42,649,783,H,5,24,0x7a8896);g.setClip(old);
+        paving(-135,42,y-65,y+69,H,5,24,0x7a8896);g.setClip(old);
         for(int i:new int[]{0,2,3,4,5,6,7}){
             P a=ring[i],b=ring[(i+1)%8],o=at(x,y,H);
             P c=a.lerp(o,.195),d=b.lerp(o,.195);

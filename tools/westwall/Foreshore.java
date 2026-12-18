@@ -4,6 +4,9 @@ import java.awt.geom.*;
 import java.io.IOException;
 
 class Foreshore extends Stonework {
+    // Gate-relative. The last walkable row projects to 635.44. The highest
+    // projected merlon is 160.5 above the centre, the wet toe 96 below it.
+    static final int PIER_Y=808;
     static void rubble(P a,double w,int tint){
         P l=a.plus(-w,0),u=a.plus(-w*.52,-w*.79),m=a.plus(w*.22,-w*.87),v=a.plus(w*.82,-w*.53);
         P b=a.plus(w,w*.18),d=a.plus(-w*.4,w*.37),j=a.plus(-w*.02,-w*.14);
@@ -72,11 +75,12 @@ class Foreshore extends Stonework {
             }
         }
         for(int j=0;j<88;j++){
-            double x=jitter(93)-52, y=rand(681,805);
-            wash(p(x,y),61,8,0x0d1f34,.56*(1.-(y-681)/146));
+            double x=jitter(93)-52, y=rand(681,PIER_Y+91);
+            wash(p(x,y),61,8,0x0d1f34,.56*(1.-(y-681)/(PIER_Y+113.-681)));
         }
         for(int j=0;j<152;j++){
-            double a=rand(0,Math.PI*2), d=rand(.94,1.29);P s=p(-61+114*d*Math.cos(a),757+50*d*Math.sin(a));
+            double a=rand(0,Math.PI*2), d=rand(.94,1.29);
+            P s=p(-61+114*d*Math.cos(a),PIER_Y+43+50*d*Math.sin(a));
             line(0xb4d6db,rand(.21,.88),rand(.6,1.53),s.plus(-rand(1,9),0),s.plus(0,jitter(2)),s.plus(rand(3,17),0));
         }
         g.setClip(null);
@@ -90,10 +94,10 @@ class Foreshore extends Stonework {
     static void apron() throws IOException {
         begin(-320,-950,576,1860);
         // Sun from upper left. Ground projection always falls to the east and a little south.
-        gradeShadow(-95,-970,644,-70,.49);
-        gradeShadow(-118,-970,647,-30,.40);
-        gradeShadow(-21,-975,660,138,.72);
-        gradeShadow(-6,-972,655,42,.72);
+        gradeShadow(-95,-970,PIER_Y-70,-70,.49);
+        gradeShadow(-118,-970,PIER_Y-67,-30,.40);
+        gradeShadow(-21,-975,PIER_Y-54,138,.72);
+        gradeShadow(-6,-972,PIER_Y-59,42,.72);
         for(int i=-946;i<633;i+=57){
             for(int z=0;z<6;z++){
                 double x=46-z*3;
@@ -110,8 +114,8 @@ class Foreshore extends Stonework {
         wash(p(-168,86),83,46,0x0c121d,.86);
         wash(p(-135,-48),117,89,0x141d2c,.85);
         wash(p(-78,-50),168,95,0x101728,.91);
-        wash(p(-36,651),186,64,0x0b121d,.93);
-        gradeShadow(-72,594,726,211,.78);
+        wash(p(-36,PIER_Y-63),186,64,0x0b121d,.93);
+        gradeShadow(-72,PIER_Y-120,PIER_Y+12,211,.78);
         // Cobbled threshold, grading out into the battle road.
         for(int i=-5;i<=6;i++)for(int j=-2;j<=10;j++){
             double x=j*21+(i%2)*10;
@@ -128,6 +132,8 @@ class Foreshore extends Stonework {
             if(Math.abs(y)<76) continue;
             rubble(p(x,y),rand(.5,4.6),val(0x525450,jitter(17)));
         }
+        // Keep loose stones and grass at ground level, out of the wall face.
+        roots(-4,12,60,-941,663);
         export("wall_apron",.6);
     }
     static void roots(int x0,int x1,int rows,int lo,int hi){

@@ -155,23 +155,22 @@ public class WestWall extends Curtain {
         water();
         apron();
         begin(-320,-950,448,1860);
-        roots(-128,-104,81,-950,605);
+        roots(-128,-104,84,-950,665);
         curtain(-1010,-12);
         gate();
-        curtain(108,682);
+        curtain(108,PIER_Y-32);
         pier();
-        roots(-4,12,58,-941,610);
         flag(at(-3,352,78),23,51);
         flag(at(-3,-309,78),23,51);
         lantern(at(-3,331,68),1.08);
         lantern(at(-3,-334,68),1.08);
         export("western_curtain",1);
         // Independent alignment proof on a neutral mat. Never used as a game screenshot.
-        BufferedImage proof=new BufferedImage(790,1160,BufferedImage.TYPE_INT_RGB);
+        BufferedImage proof=new BufferedImage(790,1300,BufferedImage.TYPE_INT_RGB);
         g=proof.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC);
         g.translate(386,328);
-        g.setColor(c(0x51565a,1));g.fillRect(-410,-360,888,1250);
+        g.setColor(c(0x51565a,1));g.fillRect(-410,-360,888,1660);
         for(String key:new String[]{"quay_stream","wall_apron","western_curtain"}){
             BufferedImage t=ImageIO.read(new File(key+".png"));
             g.drawImage(t,key.equals("quay_stream")?-1024:-320,key.equals("quay_stream")?598:-950,t.getWidth()/K,t.getHeight()/K,null);
