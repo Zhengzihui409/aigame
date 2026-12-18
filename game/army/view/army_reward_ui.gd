@@ -106,7 +106,7 @@ static func confirm(u,id: String,action: String) -> void:
 	var p: Dictionary = u.run.preview_remains(id,action)
 	var x: float = u.width/2
 	u.dialog(648,340)
-	u.label(Units.DEFS[p.revive_kind].name+" · 遗骸",x,246,26,u.GOLD,true)
+	u.label(Units.DEFS[p.revive_kind].name+"的遗骸",x,246,26,u.GOLD,true)
 	var text := ""
 	match action:
 		"extract":
@@ -115,7 +115,7 @@ static func confirm(u,id: String,action: String) -> void:
 				names.append(Organs.DEFS[part].name)
 			text = "随机获得  "+" / ".join(names)
 		"revive": text = "获得 "+Units.DEFS[p.revive_kind].name
-		"store": text = "停尸 %d / %d"%[u.prep.morgue.size()+1,u.prep.morgue_capacity]
+		"store": text = "寄存后 %d / %d"%[u.prep.morgue.size()+1,u.prep.morgue_capacity]
 		"abandon": text = "放弃遗骸"
 	u.label(text,x,333,22,u.CREAM)
 	if p.cost:
@@ -130,8 +130,17 @@ func _outcome(h: Dictionary) -> String:
 	return RESULTS[h.result]
 
 
+static func gate_loss(r: Dictionary,field: bool) -> int:
+	if not field:
+		return r.gate_damage_by_lane[0]+r.gate_damage_by_lane[1]
+	var sum := 0
+	for value in r.gate_damage_by_kind.values():
+		sum += value
+	return sum
+
+
 func _first(r: Dictionary) -> String:
-	return "无" if r.first_gate_hit_tick < 0 else "%.1fs"%(r.first_gate_hit_tick*C.STEP)
+	return "无" if r.first_gate_hit_tick < 0 else "%.1f秒"%(r.first_gate_hit_tick*C.STEP)
 
 
 func draw(u) -> void:
@@ -152,7 +161,7 @@ func draw(u) -> void:
 	match modal:
 		"findings": _findings(u,x)
 		"confirm": confirm(u,target,choice)
-		"menu": u.menu()
+		"menu": ArmyTheme.expedition_menu(u)
 		"ledger":
 			var r: Dictionary = d.history.back().recycle
 			u.dialog(634,330)
@@ -181,8 +190,9 @@ func draw(u) -> void:
 		"wave":
 			var r: Dictionary = d.history[int(target)]
 			u.dialog(650,532)
-			u.label(r.name+" · "+_outcome(r),x,156,27,u.GOLD,true)
-			u.label("上路 %d    下路 %d    首损 %s"%[r.gate_damage_by_lane[0],r.gate_damage_by_lane[1],_first(r)],x,218,21)
+			u.label(r.name+"   "+_outcome(r),x,156,27,u.GOLD,true)
+			var damage := "城门损失 %d"%gate_loss(r,true) if d.rules_version>=14 else "上路 %d    下路 %d"%r.gate_damage_by_lane
+			u.label(damage+"     首次受击 "+_first(r),x,218,21)
 			var kinds: Array = r.gate_damage_by_kind.keys()
 			for i in kinds.size():
 				var kind: String = kinds[i]
@@ -197,14 +207,14 @@ func _ledger(h: Dictionary) -> String:
 	var r: Dictionary = h.get("roguelike",{})
 	var e: Dictionary = r.get("effect",{})
 	match e.get("event_id",""):
-		"mine_iou": return "借据 +%d金   ·   偿还 %d金   ·   本波收入 %d金"%[e.advance,-r.mine_iou,h.gold_income]
-		"gatekeeper_bet": return "押 %d金   ·   返 %d金   ·   本波收入 %d金"%[e.stake,r.gatekeeper_bet,h.gold_income]
+		"mine_iou": return "借据 +%d金    偿还 %d金    本波收入 %d金"%[e.advance,-r.mine_iou,h.gold_income]
+		"gatekeeper_bet": return "押 %d金    返 %d金    本波收入 %d金"%[e.stake,r.gatekeeper_bet,h.gold_income]
 	return ""
 
 
 func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 	u.panel(Rect2(x-609,19,1218,81))
-	u.label("第 %d 波 · "%u.run.d.wave_index+_outcome(h),x-472,58,22,u.CREAM,true)
+	u.label("第 %d 波   "%u.run.d.wave_index+_outcome(h),x-472,58,22,u.CREAM,true)
 	var ledger := _ledger(h)
 	var prize: int = h.get("stage_trophy_gold",0)
 	var bounty: int = h.get("bounty_gold",0)
@@ -217,9 +227,9 @@ func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 	if ledger:
 		u.label(ledger,x+271,57,18,u.CREAM)
 	else:
-		u.label("门伤 %d   ·   击杀 %d"%[h.gate_damage_by_lane[0]+h.gate_damage_by_lane[1],h.kills],x+255,57,20)
-	u.button("menu",Rect2(x+520,33,72,52),"菜单")
-	u.label("援军 · 三选一",x-488,145,24,u.CREAM,true)
+		u.label("城门损失 %d    击杀 %d"%[gate_loss(h,u.run.d.rules_version>=14),h.kills],x+255,57,20)
+	ArmyTheme.action(u,"menu",Rect2(x+534,33,58,52),"menu")
+	u.label("任选一支援军",x-488,145,24,u.CREAM,true)
 	if h.get("blueprint_unlocked","")=="furnace":
 		u.icon("blueprint",Vector2(x-321,144),58)
 		u.label("血肉熔炉蓝图",x-194,144,22,u.GOLD,true)
@@ -243,11 +253,11 @@ func _reward(u,x: float,r: Dictionary,h: Dictionary) -> void:
 		u.portrait(card,Rect2(cx-89,y+62,178,153),active)
 		u._draw_organ_badge(u,card.native,Rect2(cx-79,y+228,47,47))
 		u.label(Organs.DEFS[card.native].name,cx+29,y+251,19,ink,true)
-		u.hud._mark(u,Vector2(cx-74,y+300),"HOLD",Color("325664"),.55)
-		u.hud._mark(u,Vector2(cx+20,y+300),"ATTACK",Color("873627"),.55)
+		ArmyTheme.action_icon(u,"hp",Rect2(cx-88,y+286,28,28),Color("325664"))
+		ArmyTheme.action_icon(u,"attack",Rect2(cx+6,y+286,28,28),Color("873627"))
 		u.label(str(card.hp),cx-35,y+300,19,ink)
 		u.label(str(card.damage),cx+60,y+300,19,ink)
-		u.label("每批 %d   ·   %s %d灵"%[card.batch,"生产" if u.prep.has("mana_floor") else "召援",card.cost],cx,y+333,18,ink)
+		u.label("每批%d人    %s%d灵"%[card.batch,"生产" if u.prep.has("mana_floor") else "召援",card.cost],cx,y+333,18,ink)
 		if not r.picked:
 			u.regions["pick/"+k] = rect
 		elif not active:
@@ -309,7 +319,7 @@ func _recap(u,x: float,d: Dictionary) -> void:
 	u.panel(Rect2(x-607,132,702,365),u.PANEL,u.EDGE,true)
 	var total_gate_damage := 0
 	for wave in d.waves:
-		total_gate_damage += wave.gate_damage_by_lane[0]+wave.gate_damage_by_lane[1]
+		total_gate_damage += gate_loss(wave,u.run.d.rules_version>=14)
 	var lossless := won and total_gate_damage==0
 	if lossless:
 		_heroes(u,x-256,d)
@@ -346,8 +356,8 @@ func _recap(u,x: float,d: Dictionary) -> void:
 
 func _wave_table(u,x: float,top_y: float,d: Dictionary) -> void:
 	u.label("战线",x-247,top_y+27,21,u.GOLD,true)
-	u.label("首损",x-75,top_y+27,19,u.MUTED)
-	u.label("门伤   上 / 下",x+63,top_y+27,19,u.MUTED)
+	u.label("首次受击",x-75,top_y+27,19,u.MUTED)
+	u.label("城门损失" if u.run.d.rules_version>=14 else "门伤   上 / 下",x+63,top_y+27,19,u.MUTED)
 	u.label("首要威胁",x+237,top_y+27,19,u.MUTED)
 	var stride := minf(39.0,307.0/d.waves.size())
 	for i in d.waves.size():
@@ -362,7 +372,7 @@ func _wave_table(u,x: float,top_y: float,d: Dictionary) -> void:
 		var number: String = "%d-%d"%[r.stage_index,r.stage_wave] if d.mode==Campaign.CHAPTER else str(i+1)
 		u.label("%s   %s"%[number,r.name.trim_prefix("血月 · ")],x-247,y,19,u.CREAM,true)
 		u.label(_first(r),x-75,y,18,u.MUTED)
-		u.label("%d / %d"%r.gate_damage_by_lane,x+63,y,19,u.RED if top else u.MUTED)
+		u.label(str(gate_loss(r,true)) if u.run.d.rules_version>=14 else "%d / %d"%r.gate_damage_by_lane,x+63,y,19,u.RED if top else u.MUTED)
 		u.label("%s %d"%[Units.DEFS[top].name,a[top]] if top else "无",x+237,y,18,u.RED if top else u.MUTED)
 
 
@@ -399,7 +409,7 @@ func _heroes(u,x: float,d: Dictionary) -> void:
 			title = title.get_slice("+",0)
 			u.label("+%s"%c.name.get_slice("+",1),r.end.x-20,219,18,u.ICE)
 		u.label(title,cx,346,name_size,u.CREAM,true)
-		u.label("每批 %d · %ss"%[c.batch,str(c.interval_sec).trim_suffix(".0")],cx,374,18,u.MUTED)
+		u.label("每批%d人    %s秒"%[c.batch,str(c.interval_sec).trim_suffix(".0")],cx,374,18,u.MUTED)
 		u.label(("生产 %d灵" if city.has("mana_floor") else "召援 %d灵")%c.cost,cx,400,18,u.ICE)
 		_badges(u,c.organs,cx,416,step-14,30 if c.organs.size()>7 else 50)
 
@@ -590,7 +600,7 @@ func finale(u) -> void:
 	if u.phase==Campaign.CAMPAIGN_WIN:
 		var caption := "雾谷既平，孤城再迁"
 		if u.first_boss=="boss_monarch":
-			caption = "无冕骨王伏诛 · "+caption
+			caption = "无冕骨王伏诛，"+caption
 		u.MapUI.caravan(u,u.MapUI.departure_scene(u.width>1440),1-u.finale_left/u.WIN_SECONDS,caption,status,true)
 	else:
 		var t: float = 1-u.finale_left/u.LOSS_SECONDS

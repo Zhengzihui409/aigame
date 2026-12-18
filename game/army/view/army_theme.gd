@@ -421,3 +421,30 @@ static func scene_texture(scene_key: String, wide := false) -> Texture2D:
 
 static func draw_scene(canvas: CanvasItem, scene_key: String, rect: Rect2, wide := false) -> void:
 	draw_cover(canvas, scene_texture(scene_key, wide), rect)
+
+
+const ActionIcons = preload("res://army/view/army_action_icons.gd")
+
+
+static func action_icon(canvas: CanvasItem,id: String,rect: Rect2,tint := Color.WHITE) -> void:
+	ActionIcons.draw(canvas,id,rect,tint)
+
+
+static func action(u,key: String,rect: Rect2,id: String,style := "") -> void:
+	u.button(key,rect,"",style)
+	var tint: Color = u.INK if style in ["gold","primary"] else (u.ICE if style=="ice" else u.CREAM)
+	var span := minf(44,minf(rect.size.x,rect.size.y)*.66)
+	action_icon(u,id,Rect2(rect.get_center()-Vector2.ONE*span/2,Vector2.ONE*span),u.MUTED if style=="off" else tint)
+
+
+# Same main actions in preparation, rewards and the chapter chart.
+static func expedition_menu(u) -> void:
+	var x: float = u.width*.5
+	u.dialog(436,282)
+	u.label("雾谷远征",x,266,26,u.GOLD,true)
+	action(u,"close",Rect2(x-173,305,108,70),"play","primary")
+	action(u,"home",Rect2(x-54,305,108,70),"gate")
+	u.button("mute",Rect2(x+65,305,108,70),"")
+	u.hud._mark(u,Vector2(x+119,340),"silent" if u.sound.muted else "mute",u.CREAM,1.1)
+	u.button("exit",Rect2(x-173,405,166,55),"保存退出","",20)
+	u.button("restart",Rect2(x+7,405,166,55),"另开新局","",20)

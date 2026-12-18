@@ -25,8 +25,8 @@ func select(u, id: String) -> void:
 
 func _goal(wave: Dictionary) -> String:
 	match wave.wave_type:
-		"timed_siege": return "限时攻城 %ds" % (wave.get("time_limit_ticks",C.SIEGE_LIMIT)*C.STEP)
-		"timed_hold": return "极限坚守 %ds" % (wave.get("time_limit_ticks",C.HOLD_LIMIT)*C.STEP)
+		"timed_siege": return "%d秒内破营" % (wave.get("time_limit_ticks",C.SIEGE_LIMIT)*C.STEP)
+		"timed_hold": return "守住城门%d秒" % (wave.get("time_limit_ticks",C.HOLD_LIMIT)*C.STEP)
 		"boss_hunt": return "斩杀"+wave.get("boss_name","无冕骨王")
 	return "守城或破营"
 
@@ -43,13 +43,12 @@ func draw(u) -> void:
 	ArmyTheme.draw_scene(u,"fog_map",Rect2(0,0,w,720))
 	u.draw_primitive([Vector2.ZERO,Vector2(w,0),Vector2(w,103),Vector2(0,103)],
 		[Color("091522c2"),Color("091522c2"),Color("09152200"),Color("09152200")],[])
-	u.button("home",Rect2(24,18,104,50),"← 主城")
+	ArmyTheme.action(u,"home",Rect2(26,16,64,56),"gate")
 	u.label("雾谷",194,42,30,u.CREAM,true)
-	u.label("%d/%d 关    ·    %d/%d 波"%[d.stage_index,d.chapter_map.total_stages,d.history.size(),
+	u.label("%d/%d 关    %d/%d 波"%[d.stage_index,d.chapter_map.total_stages,d.history.size(),
 		d.chapter_map.total_waves],361,43,20)
 	u.resources(w-526,43)
-	u.button("menu",Rect2(w-80,18,54,50),"")
-	u.hud._mark(u,Vector2(w-53,43),"menu",u.CREAM,.8)
+	ArmyTheme.action(u,"menu",Rect2(w-80,18,54,50),"menu")
 	var nodes: Dictionary = d.chapter_map.nodes
 	var options: Array = u.run.available_next_nodes()
 	var points := {}
@@ -74,7 +73,7 @@ func draw(u) -> void:
 		u.panel(Rect2(w/2-132,621,264,57))
 		u.label("选择下一关",w/2,649,23,u.CREAM,true)
 	if menu:
-		u.menu()
+		ArmyTheme.expedition_menu(u)
 
 
 func _node(u,node: Dictionary,p: Vector2,reachable: bool) -> void:
@@ -122,7 +121,7 @@ func _details(u) -> void:
 	if boss:
 		ArmyTheme.draw_boss_splash(u,boss,Rect2(x-609,577,190,106))
 		u.panel(Rect2(x-609,660,190,37))
-		u.label(node.name+(" · 狂怒" if boss=="boss_monarch" and u.run.d.rules_version>=10 else ""),x-514,678,19,u.CREAM,true)
+		u.label(node.name+("   狂怒" if boss=="boss_monarch" and u.run.d.rules_version>=10 else ""),x-514,678,19,u.CREAM,true)
 	else:
 		u.label(node.name,x-516,637,24,u.CREAM,true)
 	for divider in [-408,137,371]:
@@ -144,7 +143,7 @@ static func manifest(city: Dictionary) -> Array:
 		if id and id in city.buildings:
 			var b: Dictionary = city.buildings[id]
 			var item := {"id":id,"kind":b.kind,"level":b.level,"plot":b.plot_index}
-			if b.kind=="barrack":
+			if b.kind=="barrack" and not city.has("field"):
 				var index: int = city.barracks.find_custom(func(slot): return slot.instance_id==id)
 				item.lane = city.barracks[index].lane
 			list.append(item)
@@ -232,7 +231,7 @@ static func _rooftop(u,item: Dictionary,dir: float,time: float) -> void:
 		u.glow(foot-Vector2(0,20*k),56*k,Color(1,.58,.23,.7*light))
 	match kind:
 		"barrack":
-			var cloth := Color("306994") if item.lane==0 else Color("ad423c")
+			var cloth := Color("306994") if item.get("lane",0)==0 else Color("ad423c")
 			_banner(u,r.position+Vector2(.31,.14)*r.size,k,dir,cloth,time)
 		"mine":
 			u.glow(r.position+r.size*Vector2(.76,.49),54*k,Color(1,.65,.18,light))
@@ -306,5 +305,5 @@ func migration(u,t: float) -> void:
 	var status := "城门  %d / %d"%[u.prep.gate_hp,C.GATE_HP]
 	if d.last_migration and d.stage_wave==1 and d.last_migration.gate_after==u.prep.gate_hp:
 		status = _repair(d.last_migration)
-	caravan(u,"migrate_"+ArmyTheme.DESTINATIONS[d.current_node],t,"抵达 · "+d.wave.node_name,status)
+	caravan(u,"migrate_"+ArmyTheme.DESTINATIONS[d.current_node],t,"抵达"+d.wave.node_name,status)
 	u.regions.skip_migration = Rect2(0,0,u.width,720)
