@@ -13,6 +13,10 @@ func _run() -> void:
 	stage.set_viewport_size(Vector2(width,720))
 	if "live" in args:
 		await _wall_battle()
+	elif "joints" in args:
+		await _joints()
+		if render:
+			await _cost(true)
 	elif "perf" in args or "wall" in args:
 		await _cost()
 	else:
@@ -237,12 +241,30 @@ func _wall_battle() -> void:
 	print("LIVE tick=",b.d.tick," phase=",phase," hits=",contacts.keys().slice(0,8)," peak=",peak," uid=",uid)
 
 
-func _cost() -> void:
+# Repeatable crops of the return, gate apron and two southern tower bases.
+func _joints() -> void:
+	var f = _world(0)
+	stage.bind(f)
+	var redraws := [0]
+	stage._open.wall.draw.connect(func(): redraws[0] += 1)
+	for zoom in [1.,1.85]:
+		stage.set_view_zoom(zoom)
+		for y in [0,625,858,1128]:
+			var pos := Vector2(f.field.wall_x,y)
+			stage.browse_world(pos,y==0)
+			check(stage.visible_world_rect().has_point(pos),"wall in frame")
+			check(stage.screen_to_world(stage.world_to_screen(pos)).distance_to(pos)<.002,"wall position")
+			await _capture("wall-%d-%d"%[y,roundi(zoom*100)])
+	if render:
+		check(redraws[0]<=1,"no wall redraw on camera motion")
+
+
+func _cost(joints := false) -> void:
 	if not render:
 		check(false,"window required")
 		return
-	var wall := "wall" in OS.get_cmdline_user_args()
-	for mode in ["empty","dense","pan","bars","siege"]:
+	var wall := joints or "wall" in OS.get_cmdline_user_args()
+	for mode in (["empty","siege"] if joints else ["empty","dense","pan","bars","siege"]):
 		var n := 0 if mode=="empty" else 32
 		var f = _world(n) if wall else Fixture.new(n)
 		if mode=="siege":
@@ -250,7 +272,7 @@ func _cost() -> void:
 				u.x -= 548
 		stage.set_hp_bar_mode("always" if mode in ["bars","siege"] else "smart")
 		stage.bind(f)
-		stage.focus_world(Vector2(200 if mode=="siege" else 815,656))
+		stage.focus_world(Vector2(200 if joints or mode=="siege" else 815,656))
 		var frames := []
 		var calls := []
 		var cpu := []
