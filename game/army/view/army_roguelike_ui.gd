@@ -189,7 +189,7 @@ func header(u,_x: float) -> void:
 	elif r.pending:
 		var e: Dictionary = r.pending
 		match e.event_id:
-			"gatekeeper_bet": u.label("无损胜返 %d金"%e.return_gold,x,34,18,u.GOLD)
+			"gatekeeper_bet": u.label("城防无损获胜返 %d金"%e.return_gold,x,34,18,u.GOLD)
 			"mine_iou": u.label("大厅 -%d金"%e.debt,x,34,18,u.GOLD)
 			"fog_lantern": u.label(("照亮北侧" if e.lane==0 else "照亮南侧") if u.prep.has("field") else "提灯   "+u.LANES[e.lane],x,34,18,u.ICE)
 
@@ -240,7 +240,7 @@ func draw(u,x: float) -> void:
 			u.icon("tower",Vector2(x,305),165)
 			u.label("修门不抵损伤" if p.ok else p.reason,x,427,20,u.MUTED if p.ok else u.RED)
 			u.button("rogue/event/bet",Rect2(x-295,479,590,62),
-				"押%d金，下波获胜且城门未受伤就返%d金"%[offer.stake,offer.return_gold],"gold" if p.ok else "off",22)
+				"押%d金，下波城防无损获胜返%d金"%[offer.stake,offer.return_gold],"gold" if p.ok else "off",22)
 	u.button("rogue/event/skip",Rect2(x-133,577,266,54),DECLINE[id],"",20)
 
 

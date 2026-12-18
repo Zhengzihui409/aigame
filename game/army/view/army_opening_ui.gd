@@ -67,14 +67,13 @@ func draw(u) -> void:
 		u.dialog(1100,538)
 		var left := x-209
 		var right := x+341
-		u.label("启程器官   三选一",left,151,32,u.GOLD,true)
+		u.label("选一件器官",left,151,32,u.GOLD,true)
 		u.hub._rule(u,left,194,293,u.GOLD)
 		for i in 3:
 			var id: String = u.run.d.opening_offer.options[i]
 			_card(u,id,Vector2(left+(i-1)*214,332))
 		u.label(u.workshop.EFFECT[organ],left,480,23,u.ICE)
-		u.label("免费领取一件材料",left-144,558,20,u.MUTED)
-		u.button("receive/"+organ,Rect2(left-6,526,274,65),"确认入库","primary",24)
+		u.button("receive/"+organ,Rect2(left-137,526,274,65),"确认入库","primary",24)
 		u.draw_line(Vector2(x+133,142),Vector2(x+133,578),u.EDGE,1)
 		u.label("试装",right,155,23,u.CREAM,true)
 		u.glow(Vector2(right,337),341,Color(u.ICE,.15))
