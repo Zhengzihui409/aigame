@@ -39,13 +39,13 @@ func run() -> void:
 		await shot("02-world")
 		await click("embark",true)
 		await frame()
-		if u.run.d.rules_version==C.OPENING_RULES:
+		if u.run.d.rules_version==C.WALL_RULES:
 			await click("receive/"+u.run.d.opening_offer.options[0],true)
 			await click("keep",true)
 		else:
 			check(u.run.d.rules_version==C.FIELD_RULES,"legacy field campaign")
 		check(u.prep.has("field"),"default field campaign")
-		var kept := int(u.run.d.rules_version==C.OPENING_RULES)
+		var kept := int(u.run.d.rules_version==C.WALL_RULES)
 		check(u.prep.materials.size()==kept,"starting inventory")
 		var s: Dictionary = u.prep
 		print("prep rules ",u.run.d.rules_version)

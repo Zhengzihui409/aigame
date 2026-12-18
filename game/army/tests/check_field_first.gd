@@ -142,7 +142,7 @@ func start_default() -> void:
 	await button("depart")
 	await button("embark")
 	print("new ",u.run.d.run_seed," rules ",u.run.d.rules_version)
-	if u.run.d.rules_version==C.OPENING_RULES:
+	if u.run.d.rules_version==C.WALL_RULES:
 		await button("receive/"+u.run.d.opening_offer.options[0])
 		await button("keep")
 	else:

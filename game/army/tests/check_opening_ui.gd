@@ -28,7 +28,7 @@ func cold_resume() -> void:
 func choose() -> String:
 	var offer: Dictionary = loaded().opening_offer
 	print("OPEN seed=",u.run.d.run_seed," slot=",slot," options=",offer.options)
-	check(u.run.d.rules_version==C.OPENING_RULES and u.run.opening_pending() and not u.sync_pending,"new run")
+	check(u.run.d.rules_version==C.WALL_RULES and u.run.opening_pending() and not u.sync_pending,"new run")
 	var discoveries: Dictionary = u.profile.d.discoveries.duplicate(true)
 	var city := u.prep.duplicate(true)
 	for id in offer.options:
