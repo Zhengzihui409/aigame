@@ -175,11 +175,18 @@ static func _mounts(key: String, organs: Array) -> Array:
 	return result
 
 
+# The sheet, source region and pivot never depend on an individual fighter.
+static var _parts := [{},{},{},{}]
+
+
 static func _region(kind: String, enemy: bool, enraged: bool) -> Dictionary:
 	if kind in ["enemy_wolf","enemy_archer"]:
 		enemy = true
 		kind = kind.trim_prefix("enemy_")
-	return ArmyTheme.unit_region(kind,enemy,enraged)
+	var cache: Dictionary = _parts[int(enemy)+2*int(enraged)]
+	if not cache.has(kind):
+		cache[kind] = ArmyTheme.unit_region(kind,enemy,enraged)
+	return cache[kind]
 
 
 # Envelope for the neutral pose, including bow tips, floating tails and
@@ -2226,8 +2233,21 @@ func _bar(p: Vector2, u: Dictionary, alpha: float) -> void:
 	var left := (p-Vector2(width*0.5,0)).round()
 	var parts := health_segments(u)*width
 	var tint := Color("d65f57") if u.enemy else Color("60ccca")
-	capsule(c,left,width,h+2.5,Color("101523",alpha*0.92))
-	capsule(c,left,width,h,Color("462435" if u.enemy else "18333a",alpha*0.87))
+	var edge_color := Color("101523",alpha*.92)
+	var empty := Color("462435" if u.enemy else "18333a",alpha*.87)
+	if u.is_boss:
+		capsule(c,left,width,h+2.5,edge_color)
+		capsule(c,left,width,h,empty)
+	else:
+		# At four pixels high use a bevel instead of four separate cap fans.
+		var end := left+Vector2(width,0)
+		var d := Vector2(0,3.25)
+		c.draw_primitive([left-d,end-d,end+d,left+d],[edge_color],[])
+		for side in [-1,1]:
+			var at := left if side<0 else end
+			var tip := at+Vector2(2*side,0)
+			c.draw_primitive([at-d,tip-Vector2.DOWN,tip+Vector2.DOWN,at+d],[edge_color],[])
+		Ink.line(c,left,end,empty,h)
 	Ink.line(c,left,left+Vector2(parts.x,0),Color(tint,alpha),h)
 	Ink.line(c,left+Vector2(0,-h*0.35),left+Vector2(parts.x,-h*0.35),Color(tint.lightened(0.52),alpha),1)
 	if parts.z > 0:
