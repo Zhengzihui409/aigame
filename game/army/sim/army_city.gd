@@ -1,4 +1,5 @@
 extends RefCounted
+const Squads = preload("res://army/sim/army_squads.gd")
 const Field = preload("res://army/data/field_map.gd")
 const C = preload("res://army/data/config.gd")
 const Buildings = preload("res://army/data/buildings.gd")
@@ -284,6 +285,8 @@ static func valid(s: Dictionary) -> bool:
 
 
 static func field_preview(s: Dictionary, order: Dictionary) -> Dictionary:
+	if s.has("field") and s.phase == "prep" and str(order.get("op")).begins_with("team_"):
+		return Squads.preview(s,order)
 	if not s.has("field") or s.phase not in ["prep","battle"] or order.get("op")!="stance":
 		return _reject("当前不能部署")
 	var slot = order.get("slot")
@@ -299,7 +302,9 @@ static func field_preview(s: Dictionary, order: Dictionary) -> Dictionary:
 
 static func field_issue(s: Dictionary, order: Dictionary) -> Dictionary:
 	var p := field_preview(s,order)
-	if p.ok:
+	if p.ok and p.has("team"):
+		Squads.apply(s,order,p)
+	elif p.ok:
 		var b: Dictionary = s.barracks[p.slot]
 		b.behavior = p.behavior
 		b.pos = p.pos

@@ -1,4 +1,5 @@
 extends RefCounted
+const Squads = preload("res://army/sim/army_squads.gd")
 ## 规则 11。库存含已锁定的人，行军队列已离开库存。仅在穿过城门时生成战场单位。
 const C = preload("res://army/data/config.gd")
 const Flags = preload("res://army/sim/army_flags.gd")
@@ -9,6 +10,9 @@ static func begin(battle) -> void:
 	var d: Dictionary = battle.d
 	City.prepare_supply(d.city)
 	d.supply = {"cursor":[-1,-1,-1], "waiting":[-1,-1,-1], "marches":[], "ticket":0}
+	if d.city.has("field"):
+		d.supply.made = {}
+		d.supply.assembly = []
 	d.report.production_mana = 0
 	d.report.teleport_mana = 0
 	d.report.free_batches = 0
@@ -55,7 +59,13 @@ static func advance(battle) -> void:
 	var marches: Array = d.supply.marches
 	while marches and marches[0].next_tick <= d.tick:
 		var row: Dictionary = marches.pop_front()
+		if d.city.has("field") and row.has("team"):
+			d.supply.get_or_add("assembly",[]).append(row)
+			continue
 		battle._depart_batch(row.card_id,row.lane,C.GATE_X,"auto",row.count,row.instance_id,row.get("flag",0),row)
+	if d.city.has("field"):
+		Squads.muster(battle)
+		Squads.allocate(battle)
 	if not battle._open():
 		return
 	for b in d.city.barracks:
@@ -85,7 +95,18 @@ static func _make(battle, slot: int, free: bool) -> void:
 		d.report.free_batches += 1
 	else:
 		d.report.paid_batches += 1
-	if b.policy != "advance":
+	if d.city.has("field"):
+		if d.supply.has("made"):
+			var made: Dictionary = d.supply.made
+			made[card.id] = made.get(card.id,0) + card.batch
+		var prior: int = b.stock.get(card.id,0)
+		b.stock[card.id] = prior + card.batch
+		Squads.allocate(battle)
+		var extra: int = b.stock.get(card.id,0) - prior
+		if b.policy == "advance" and extra > 0:
+			take(b,card.id,extra)
+			march(d,slot,card.id,b.lane,extra)
+	elif b.policy != "advance":
 		b.stock[card.id] = b.stock.get(card.id,0) + card.batch
 	elif d.city.has("flags"):
 		var plan := Flags.allocation(d,b,card)
@@ -96,7 +117,7 @@ static func _make(battle, slot: int, free: bool) -> void:
 			march(d,slot,card.id,Flags.get_flag(d.city,id).lane,plan.picked[id],id)
 			if free:
 				d.supply.marches.back().next_tick = 0
-	elif free and not d.city.has("field"):
+	elif free:
 		march(d,slot,card.id,b.lane,card.batch)
 		d.supply.marches.back().next_tick = 0
 	else:

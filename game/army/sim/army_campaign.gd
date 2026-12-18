@@ -515,7 +515,11 @@ func ui_state() -> Dictionary:
 		item.erase("roll")
 	if battle != null:
 		view.battle = battle.ui_state()
+		if view.city.has("field"):
+			view.field.teams = view.battle.field.teams
 		view.battle.city.morgue = view.city.morgue
+	elif view.city.has("field"):
+		Field.Squads.decorate(view.city)
 	return view
 
 
