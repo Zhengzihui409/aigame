@@ -8,6 +8,13 @@ var cache := SubViewport.new()
 var canvas := Node2D.new()
 var rows := []
 var combat := false
+# Six visible selection faces and at most two per saved squad.
+const TILE := 72
+const COLUMNS := 7
+var faces := SubViewport.new()
+var portraits := Node2D.new()
+var stamps := []
+var cursor := 0
 
 
 func _init() -> void:
@@ -27,6 +34,14 @@ func _init() -> void:
 	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.draw.connect(_paint)
 	texture = cache.get_texture()
+	faces.disable_3d = true
+	faces.transparent_bg = true
+	faces.gui_disable_input = true
+	faces.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(faces)
+	faces.add_child(portraits)
+	portraits.texture_filter = canvas.texture_filter
+	portraits.draw.connect(_paint_faces)
 
 
 func sync(u, in_battle: bool) -> void:
@@ -36,11 +51,7 @@ func sync(u, in_battle: bool) -> void:
 		var c: Dictionary = b.card if in_battle else (u.workshop._resolved(u.prep,b.card_id) if b.card_id else {})
 		var kind: String = c.get("kind","")
 		var organs: Array = c.get("organs",[])
-		var active := false
-		if in_battle:
-			var members: Array = u.field.from_camp.get(b.instance_id,[])
-			active = u.city.id==b.instance_id or (members and members.all(func(uid): return uid in u.field.ids))
-		next.append([kind,organs,u.creation_variants(kind,organs) if kind else {},b.policy,b.behavior,active])
+		next.append([kind,organs,u.creation_variants(kind,organs) if kind else {},b.policy,b.behavior])
 	var density := maxf(1.0,get_screen_transform().y.length()/scale.y)
 	var pixels := Vector2i((AREA*density).ceil())
 	if combat!=in_battle or next!=rows or cache.size!=pixels:
@@ -51,7 +62,36 @@ func sync(u, in_battle: bool) -> void:
 		scale = Vector2.ONE/canvas.scale
 		cache.render_target_update_mode = SubViewport.UPDATE_ONCE
 		canvas.queue_redraw()
+	cursor = 0
 	show()
+
+
+# Batch only the art. Counts, orders and selection rings stay live.
+func face(u,row: Dictionary,r: Rect2) -> void:
+	if not is_inside_tree() or cursor>=COLUMNS*2 or u.actors_script!=Actors:
+		u.portrait(row,r)
+		return
+	var tile := ceili(TILE*canvas.scale.y)
+	if faces.size!=Vector2i(tile*COLUMNS,tile*2):
+		faces.size = Vector2i(tile*COLUMNS,tile*2)
+		portraits.scale = Vector2.ONE*tile/TILE
+		stamps.clear()
+	var organs: Array = row.get("organs",[])
+	var signature := [row.kind,organs,u.creation_variants(row.kind,organs),r.size]
+	var source := Rect2(Vector2(cursor%COLUMNS,floori(float(cursor)/COLUMNS))*TILE+Vector2.ONE*4,r.size)
+	if cursor==stamps.size() or stamps[cursor][0]!=signature:
+		stamps.resize(cursor+1)
+		stamps[cursor] = [signature.duplicate(true),source]
+		portraits.queue_redraw()
+		faces.render_target_update_mode = SubViewport.UPDATE_ONCE
+	u.draw_texture_rect_region(faces.get_texture(),r,portraits.transform*source)
+	cursor += 1
+
+
+func _paint_faces() -> void:
+	for stamp in stamps:
+		var data: Array = stamp[0]
+		Actors.draw_portrait(portraits,data[0],data[1],stamp[1],false,false,data[2])
 
 
 func _paint() -> void:
@@ -62,7 +102,7 @@ func _paint() -> void:
 	for i in rows.size():
 		var r: Array = rows[i]
 		var x := 4+(width+8)*i
-		Art.thin_plate(canvas,Rect2(x,4,width,86),Art.SLATE_GLASS,u.ICE if r[5] else Art.HAIRLINE)
+		Art.thin_plate(canvas,Rect2(x,4,width,86),Art.SLATE_GLASS,Art.HAIRLINE)
 		if r[0]:
 			Actors.draw_portrait(canvas,r[0],r[1],Rect2(x+(2 if combat else 4),10,50 if compact else 66,68),false,false,r[2])
 		else:

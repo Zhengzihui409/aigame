@@ -107,7 +107,7 @@ func _selection(u) -> void:
 		var r := Rect2(x,535,74,74)
 		u.draw_circle(r.get_center(),35,u.INK)
 		u.draw_arc(r.get_center(),35,0,TAU,40,u.ICE if n else u.EDGE,2,true)
-		u.portrait(f.by_id[list[0]],Rect2(x+7,541,60,60))
+		u.camp_art.face(u,f.by_id[list[0]],Rect2(x+7,541,60,60))
 		u.draw_circle(Vector2(x+60,595),15,u.INK)
 		u.label(str(n),x+60,595,19,u.ICE if n else u.MUTED)
 		u.regions["field/face/"+kind] = r
@@ -151,10 +151,10 @@ func _squads(u) -> void:
 				elif row is String and row in u.view.city.cards:
 					portraits.append(u.view.city.cards[row])
 		if portraits.size()>1:
-			u.portrait(portraits.back(),Rect2(x+34,612,54,59))
-			u.portrait(portraits.front(),Rect2(x+4,619,54,59))
+			u.camp_art.face(u,portraits.back(),Rect2(x+34,612,54,59))
+			u.camp_art.face(u,portraits.front(),Rect2(x+4,619,54,59))
 		elif portraits:
-			u.portrait(portraits.front(),Rect2(x+17,612,60,63))
+			u.camp_art.face(u,portraits.front(),Rect2(x+17,612,60,63))
 		else:
 			icon(u,"team",Vector2(x+47,646),u.MUTED)
 		u.label("%d/%d"%[t.arrived,t.total],x+47,687,19,u.CREAM)
