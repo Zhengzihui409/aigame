@@ -21,8 +21,13 @@ const EFFECT := {
 }
 const STANCES := ["attack","defend","rally"]
 const POLICY_LABELS := ["出门","入仓","停产"]
+const HOLD_SECONDS := 0.45
+const HINT_SECONDS := 1.9
 var candidate := ""
-var show_priority := false
+var held_setting := ""
+var held_since := 0.0
+var setting_note := ""
+var note_until := 0.0
 var origin := Vector2.ZERO
 var stats_tab := 0
 var part_focus := ""
@@ -76,6 +81,9 @@ func act(u, key: String) -> bool:
 	var s: Dictionary = u.prep
 	var id := key.get_slice("/",1)
 	var action := key.get_slice("/",0)
+	if held_setting and key==held_setting and u.visual_time-held_since>=HOLD_SECONDS:
+		held_setting = ""
+		return false
 	if action in ["page","host","select","fill_card","swap","cancel","detach"]:
 		organ_page = 0
 		clear_draft()
@@ -86,7 +94,8 @@ func act(u, key: String) -> bool:
 			picker_start = 0
 			origin = Vector2(92,604)
 			camp = 0
-			show_priority = false
+			setting_note = ""
+			held_setting = ""
 			candidate = ""
 		"workshop":
 			modal = ""
@@ -124,6 +133,7 @@ func act(u, key: String) -> bool:
 			if modal=="camp" and id==s.barracks[camp].instance_id:
 				var quote := City.confirm_upgrade(s,id)
 				if quote.ok:
+					setting_note = ""
 					u.sound.play("build")
 				else:
 					u.tell(quote.reason)
@@ -136,10 +146,12 @@ func act(u, key: String) -> bool:
 		"more": offset = int(id)
 		"prep_policy":
 			s.barracks[camp].policy = id
+			if s.has("field"):
+				_note(u,_policy_hint(id))
 			return true
 		"prep_priority":
 			s.barracks[camp].priority = int(id)
-			show_priority = true
+			_note(u,_priority_hint(int(id)))
 			return true
 		"lane": return not s.has("field") and Forge.set_main_lane(s,int(id),1-s.barracks[int(id)].lane)
 		"picker": picker_start = int(id)
@@ -148,7 +160,8 @@ func act(u, key: String) -> bool:
 			city.back()
 			picker_start = 0
 			camp = int(id)
-			show_priority = false
+			setting_note = ""
+			held_setting = ""
 			candidate = ""
 			origin = u.pointer
 			modal = key.get_slice("/",0)
@@ -301,7 +314,7 @@ func _lineup(u) -> void:
 			var c := _resolved(s,b.card_id)
 			u.portrait(c,Rect2(x+4,624,66,68))
 			if s.has("field"):
-				ArmyTheme.action_icon(u,b.policy,Rect2(x+81,626,32,32),u.ICE)
+				ArmyTheme.action_icon(u,b.policy,Rect2(x+81,626,32,32),u.RED if b.policy=="stop" else u.ICE)
 				ArmyTheme.action_icon(u,b.behavior,Rect2(x+81,663,32,32),u.CREAM)
 		else:
 			ArmyTheme.action_icon(u,"plus",Rect2(x+20,645,32,32),u.MUTED)
@@ -722,7 +735,8 @@ func _dialog(u,x: float) -> void:
 		else:
 			var p := Forge.preview_fusion(s,base,mat)
 			var c: Dictionary = _resolved(s,detail) if detail in s.cards else (p.after if p.ok else _resolved(s,base))
-			_details(u,x,c,_look(u,p.before,c) if p.ok and detail in ["product","face"] else {})
+			var preview: bool = p.ok and detail in ["product","face"]
+			_details(u,x,c,_look(u,p.before,c) if preview else {},p.before if preview else {})
 		return
 	if modal in ["part","remove"]:
 		_part(u,x,detail)
@@ -828,7 +842,7 @@ func _picker(u,ids: Array) -> void:
 	var rows := maxi(1,ceili(count/7.0))
 	var field := supply and s.has("field")
 	var w := maxi(cols*123+28,490 if supply else 310)
-	var h := 76+rows*120+(217 if supply else 0)+(58 if ids.size()>PICKER_PAGE else 0)
+	var h := 76+rows*120+(185 if field else (217 if supply else 0))+(58 if ids.size()>PICKER_PAGE else 0)
 	var at := _popup(u,Vector2(w,h),origin,barrack)
 	var x := at.x+w*.5
 	var y := at.y+66
@@ -885,12 +899,48 @@ static func upgrade_text(s: Dictionary,b: Dictionary,p: Dictionary) -> String:
 	return time+"    "+capacity
 
 
-func _setting(u,key: String,icon: String,value: String,title: String,x: float,y: float) -> void:
-	u.label(title,x,y+15,18,u.MUTED)
-	u.button(key,Rect2(x-59,y+36,118,51),"")
-	ArmyTheme.action_icon(u,icon,Rect2(x-52,y+45,33,33),u.ICE)
-	u.label(value,x+6,y+61,19,u.CREAM)
-	ArmyTheme.action_icon(u,"next",Rect2(x+32,y+52,18,18),u.MUTED)
+func _note(u,text: String) -> void:
+	setting_note = text
+	note_until = u.visual_time+HINT_SECONDS
+
+
+static func _policy_hint(policy: String) -> String:
+	match policy:
+		"advance": return "新兵练好就出门。"
+		"stock": return "新兵留在营里，等你派遣。"
+	return "首批入仓，之后暂停训练。"
+
+
+static func _priority_hint(priority: int) -> String:
+	return ["低优先级，最后用灵力。","普通优先级，同级轮流用灵力。","高优先级，先用灵力。"][priority]
+
+
+# A cycle button's action names the NEXT value. While holding, describe
+# the current setting, never the pending change. A long press consumes release.
+func _setting_help(u,b: Dictionary) -> void:
+	var key: String = u.pressed
+	var group := key.get_slice("/",0)
+	if group not in ["prep_policy","prep_priority","stance"] or not u.regions.has(key) or u.drag_started:
+		held_setting = ""
+		return
+	if key!=held_setting:
+		held_setting = key
+		held_since = u.visual_time
+	elif u.visual_time-held_since>=HOLD_SECONDS:
+		match group:
+			"prep_policy": _note(u,_policy_hint(b.policy))
+			"prep_priority": _note(u,_priority_hint(b.priority))
+			"stance":
+				match key.get_slice("/",1):
+					"attack": _note(u,"新兵向敌营推进，沿途迎敌。")
+					"defend": _note(u,"新兵拦截敌人后，回到防守点。")
+					"rally": _note(u,"新兵到指定位置等待，不追击。")
+
+
+func _setting(u,key: String,icon: String,x: float,y: float,tint: Color) -> void:
+	u.button(key,Rect2(x-47,y+36,94,54),"")
+	ArmyTheme.action_icon(u,icon,Rect2(x-31,y+44,38,38),tint)
+	ArmyTheme.action_icon(u,"next",Rect2(x+17,y+52,22,22),u.MUTED)
 
 
 func _training(u,left: float,w: float,y: float,b: Dictionary,field: bool) -> void:
@@ -898,16 +948,15 @@ func _training(u,left: float,w: float,y: float,b: Dictionary,field: bool) -> voi
 	var p := City.preview_upgrade(s,b.instance_id)
 	var x := left+w*.5
 	if field:
-		# Production and priority cycle independently. Keep all three orders
-		# directly accessible, as aim can move the camera out of the city.
+		y -= 32
 		var policy := SupplyUI.POLICIES.find(b.policy)
 		var next: String = SupplyUI.POLICIES[(policy+1)%3]
-		_setting(u,"prep_policy/"+next,b.policy,POLICY_LABELS[policy],"训练后",x-164,y)
-		_setting(u,"prep_priority/%d"%((b.priority+1)%3),"priority%d"%b.priority,SupplyUI.GRADES[b.priority],"优先级",x-31,y)
-		var stance := STANCES.find(b.behavior)
-		u.label("出门后  "+["进攻","防守","集结"][stance],x+135,y+15,18,u.CREAM)
+		_setting(u,"prep_policy/"+next,b.policy,x-168,y,u.RED if b.policy=="stop" else u.ICE)
+		_setting(u,"prep_priority/%d"%((b.priority+1)%3),"priority%d"%b.priority,x-61,y,u.GOLD)
+		u.draw_line(Vector2(x+8,y+41),Vector2(x+8,y+85),u.EDGE,2)
 		for i in 3:
-			ArmyTheme.action(u,"stance/"+STANCES[i],Rect2(x+47+i*61,y+36,54,51),STANCES[i],"ice" if i==stance else "")
+			ArmyTheme.action(u,"stance/"+STANCES[i],Rect2(x+31+i*64,y+36,58,54),STANCES[i],"ice" if STANCES[i]==b.behavior else "")
+		_setting_help(u,b)
 	else:
 		u.label("训练后  "+POLICY_LABELS[SupplyUI.POLICIES.find(b.policy)],x-121,y+15,18,u.CREAM)
 		u.label("优先级  "+SupplyUI.GRADES[b.priority],x+121,y+15,18,u.CREAM)
@@ -920,12 +969,12 @@ func _training(u,left: float,w: float,y: float,b: Dictionary,field: bool) -> voi
 		u.label("首批%d人免费"%c.batch,left+83,y+116,19,u.CREAM)
 		u.label("之后每批%d灵"%c.cost,left+245,y+116,19,u.RED if c.over_mana_cap else u.ICE)
 		if c.over_mana_cap:
-			u.label("灵力上限不足",left+160,y+197,18,u.RED)
-		elif show_priority:
-			u.label("优先级高的先用灵力，同级轮流。",left+166,y+197,18,u.MUTED)
+			u.label("灵力上限不足",left+245,y+140,18,u.RED)
 	else:
 		u.label("空营不会出兵",left+105,y+116,19,u.MUTED)
 	u.label(upgrade_text(s,b,p),left+19,y+166,19,u.ICE,false,true)
+	if setting_note and u.visual_time<note_until:
+		u.label(setting_note,left+166,y+196,18,u.MUTED)
 	if p.has("cost"):
 		var box := Rect2(left+w-144,y+103,128,62)
 		u.button("upgrade/"+b.instance_id,box,"","" if p.ok else "off")
@@ -964,15 +1013,23 @@ func _part(u,_x: float,id: String) -> void:
 		u.button("detach",Rect2(at.x+286,at.y+h-70,211,54),"拆回   "+u.RogueUI.price(p,"灵"),"danger" if p.ok else "off",22)
 
 
-func _details(u,_x: float,c: Dictionary,choices := {}) -> void:
+func _value(u,icon: String,text: String,center: Vector2,tint: Color) -> void:
+	var width: float = u.SANS.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x
+	u.icon(icon,center-Vector2(width*.5+6,0),30)
+	u.label(text,center.x+18,center.y,20,tint)
+
+
+func _details(u,_x: float,c: Dictionary,choices := {},before := {}) -> void:
 	var focus: String = part_focus if part_focus in c.organs else c.native
 	var legacy: bool = not u.in_hub and not u.prep.has("field")
 	var lines := effect_lines(focus,legacy)
 	var rows := ceili(c.organs.size()/8.0)
-	var h := 246+rows*60+lines.size()*30 if stats_tab==0 else 339
+	var tab := mini(stats_tab,2)
+	var explain: bool = stats_tab==3 and c.overload>0
+	var h := 246+rows*60+lines.size()*30 if tab==0 else (301 if tab==1 else 347)
 	if c.has("first_seed"):
 		h += 70
-	if stats_tab==2 and c.overload:
+	if explain:
 		h += 47
 	var at := _popup(u,Vector2(606,h),origin if not u.in_hub else Vector2(u.width*.5,360))
 	var x := at.x+303
@@ -987,11 +1044,14 @@ func _details(u,_x: float,c: Dictionary,choices := {}) -> void:
 		var cx := x-85+i*117
 		var rect := Rect2(cx-48,y+75,109,52)
 		u.regions["stats/1/%d"%i] = rect
-		ArmyTheme.action_icon(u,["hp","attack","clock"][i],Rect2(cx-43,y+84,32,32),[u.RED,u.CREAM,u.ICE][i])
-		u.label([str(c.hp),str(c.damage),seconds(c.cooldown*C.STEP)][i],cx+28,y+101,19,u.CREAM)
+		var cy := y+(84 if tab==1 else 101)
+		ArmyTheme.action_icon(u,["hp","attack","clock"][i],Rect2(cx-43,cy-16,32,32),[u.RED,u.CREAM,u.ICE][i])
+		u.label([str(c.hp),str(c.damage),seconds(c.cooldown*C.STEP)][i],cx+28,cy,19,u.CREAM)
+		if tab==1:
+			u.label(["生命","伤害","攻击间隔"][i],cx+7,y+118,18,u.MUTED)
 	for i in 3:
-		u.button("stats/%d"%i,Rect2(x-117+i*123,y+143,114,50),["特性","属性","生产"][i],"ice" if stats_tab==i else "")
-	match stats_tab:
+		u.button("stats/%d"%i,Rect2(x-117+i*123,y+143,114,50),["特性","属性","生产"][i],"ice" if tab==i else "")
+	match tab:
 		0:
 			for i in c.organs.size():
 				var id: String = c.organs[i]
@@ -1004,15 +1064,25 @@ func _details(u,_x: float,c: Dictionary,choices := {}) -> void:
 			for i in lines.size():
 				u.label(lines[i],x-138,row+i*30,19,u.CREAM,false,true)
 		1:
-			u.label("生命 %d    伤害 %d    每%s攻击一次"%[c.hp,c.damage,seconds(c.cooldown*C.STEP)],x,y+224,20)
-			u.label("射程 %s    移速 %s"%[c.reach,c.speed],x,y+263,19,u.ICE)
-			u.label("出城%s后，生命上限每秒减少初始值的%d%%。"%[seconds(c.stable_ticks*C.STEP),roundi(c.decay_rate_per_sec*100)],x,y+303,19,u.MUTED)
+			u.label("射程 %s    移速 %s"%[str(c.reach).trim_suffix(".0"),str(c.speed).trim_suffix(".0")],x,y+227,20,u.ICE)
+			u.label("出城%s后，生命上限每秒减少初始值的%d%%。"%[seconds(c.stable_ticks*C.STEP),roundi(c.decay_rate_per_sec*100)],x,y+266,19,u.MUTED)
 		2:
 			var supply: bool = u.in_hub or u.prep.has("mana_floor")
-			u.label("每%s训练%d人"%[seconds(c.interval_sec),c.batch],x,y+225,21)
-			u.label("首批免费，之后每批花%d点灵力。"%c.cost if supply else "每次增援花%d点灵力。"%c.cost,x,y+262,20,u.ICE)
-			u.label("负荷 %d / %d"%[c.load,c.capacity]+("    超载%d点"%c.overload if c.overload else ""),x,y+301,19,u.RED if c.overload else u.MUTED)
+			var period := seconds(c.interval_sec)
+			var price := "%d灵"%c.cost
+			if before and before.interval_ticks!=c.interval_ticks:
+				period = seconds(before.interval_sec)+" → "+period
+			if before and before.cost!=c.cost:
+				price = "%d灵 → "%before.cost+price
+			u.label("每批%d人"%c.batch,x-135,y+228,20)
+			u.label("首批免费" if supply else "每次增援",x+135,y+228,20)
+			_value(u,"hourglass",period,Vector2(x-135,y+266),u.ICE)
+			_value(u,"soul",price,Vector2(x+135,y+266),u.RED if c.over_mana_cap else u.ICE)
+			u.label("负荷 %d / %d"%[c.load,c.capacity],x-135 if c.overload else x,y+308,19,u.MUTED)
 			if c.overload:
+				u.label("超载%d点"%c.overload,x+84,y+308,19,u.RED)
+				u.button("stats/2" if explain else "stats/3",Rect2(x+173,y+283,54,50),"?","ice" if explain else "",22)
+			if explain:
 				var lord: String = u.profile.d.selected_lord if u.in_hub else u.prep.lord_id
 				var percent: int = Lords.traits(lord).get("load_cost",C.LOAD_COST)
-				u.label("每超载1点，训练时间增加%d%%，灵力花费增加%d%%。"%[C.LOAD_TIME,percent],x,y+344,19,u.MUTED)
+				u.label("每超载1点，训练时间增加%d%%，灵力花费增加%d%%。"%[C.LOAD_TIME,percent],x,y+360,19,u.MUTED)
