@@ -9,6 +9,7 @@ func run() -> void:
 		slot = "orders_%d_%d"%[OS.get_process_id(),width]
 		await frame()
 		await mount(true)
+		await joined()
 		await desktop()
 		await sources()
 		await muster()
@@ -85,6 +86,49 @@ func pick(uid: int) -> Vector2:
 				return p
 	check(false,"pickable %d at %s"%[uid,feet])
 	return feet
+
+
+func joined() -> void:
+	u._depart({"chapter_id":"fog_valley","seed":1214,"starter_id":"default","lord_id":"warden","rules_version":15})
+	await frame()
+	await click("receive/iron_plate",true)
+	check(not u.minimap.visible and not u.regions.has("overview"),"no map above receipt")
+	await click("keep",true)
+	await click("start",true)
+	await advance(3)
+	var before: String = u.battle.state_hash()
+	var seq: int = u.view.sequence
+	var ids := active(0)
+	var other := active(1)
+	var enemy: Dictionary = u.view.units.filter(func(row): return row.enemy)[0]
+	var started := Time.get_ticks_msec()
+	await click("field/select_camp/0",true)
+	var selected := Time.get_ticks_msec()-started
+	var point_on_map: Vector2 = u.minimap.position+u.minimap.projection*Vector2(enemy.x,enemy.y)
+	touch(u.regions.overview.get_center(),true)
+	move(point_on_map)
+	touch(point_on_map,false)
+	await frame()
+	check(u.field.ids==ids and u.battle.state_hash()==before,"only camera changed")
+	var seen := Time.get_ticks_msec()-started
+	await tap(pick(enemy.uid),true)
+	print("JOIN ",screen," ms selected=",selected," seen=",seen," focus=",Time.get_ticks_msec()-started," ids=",ids," enemy=",enemy.uid)
+	check(u.view.sequence==seq+1 and ids.size()==2 and other.size()==1,"focus once")
+	var mana: int = u.view.city.mana
+	await click("field/manage/0",true)
+	await click("field/supply/stance/attack",true)
+	check(u.view.city.barracks[0].behavior=="attack" and u.view.city.mana==mana and u.view.sequence==seq+2 and u.field.ids==ids,"only future production")
+	for uid in ids:
+		check(u.field.by_id[uid].intent.op=="focus" and u.field.by_id[uid].intent.target==enemy.uid,"retain target")
+	check(u.field.by_id[other[0]].intent.op=="hold","other camp unaffected")
+	await shot("00-joined")
+	for i in 20:
+		await advance(.5)
+		if active(0).any(func(uid): return uid not in ids):
+			break
+	var fresh := active(0).filter(func(uid): return uid not in ids)
+	print("NEXT ",fresh," orders=",fresh.map(func(uid): return u.field.by_id[uid].intent))
+	check(not fresh.is_empty() and fresh.all(func(uid): return u.field.by_id[uid].intent.op=="attack") and u.field.ids==ids,"new soldiers not selected")
 
 
 func desktop() -> void:

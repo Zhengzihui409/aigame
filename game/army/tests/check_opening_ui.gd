@@ -37,6 +37,7 @@ func choose() -> String:
 			await click("try/"+host,true)
 			check(u.workshop.picker.host==host,"switch trial host")
 		check("start" not in u.regions and not u.workshop.can_pan(u),"blocks field")
+	check(not u.minimap.visible and not u.regions.has("overview"),"map covered")
 	check(city==u.prep and discoveries==u.profile.d.discoveries,"inspection is reversible")
 	await click("menu",true)
 	await click("home",true)

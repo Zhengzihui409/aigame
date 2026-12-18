@@ -154,6 +154,8 @@ func issue(u,o: Dictionary) -> bool:
 	if not r.ok:
 		u.tell(r.reason)
 		return false
+	if OS.is_debug_build() and OS.has_feature("android"):
+		print("ARMY_ISSUED tick=",u.view.get("tick",0)," order=",sent)
 	if o.op in ["move","attack_move","retreat","focus","follow"]:
 		receipt = {"field_marker":r.pos,"field_mode":o.op,"field_path":r.path.duplicate(),
 			"field_target":o.get("target",-1),"field_ok":true}
