@@ -92,7 +92,9 @@ func opening() -> void:
 		await rest(.3)
 	print("waiting ",u.view.field.teams)
 	await shot("06-gate")
-	check(not u.field.from_camp and not u.field.ids,"assembly is not deployed")
+	check(not u.field.from_camp.has("barrack_0") and not u.field.ids,"assembly is not deployed")
+	if scenario=="manual":
+		check(u.field.from_camp.has("barrack_1"),"other camp still deploys independently")
 	await button("field/select_camp/0")
 	check(not u.field.ids and u.field.group==1,"empty card keeps waiting squad")
 	var count := 2 if scenario=="manual" else 3
