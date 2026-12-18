@@ -1,8 +1,14 @@
 # 长夜孤城（军团版）
 
+## V0.15.1 西墙复查版
+
+本机双击原工作区的 `build/rampart-20261218/package/Nightwatch-Field-0.15.1.exe`。原图 `build/rampart-20261218/Nightwatch-0.15.1-Wall-1920x1080.png`，同目录有 `REPORT.md`。进入战场后向南移镜，滚轮缩小，可同屏检查门楼、中段和临水基座。复查版使用独立存档。全线攻防旧墙对照包在 `build/nightwatch-v015-20261218/join/Nightwatch-Field-0.15.0.exe`，旧局仍用原包。
+
+本树对应原图的源码提交为 `e839b2b`。用 Godot 4.8 stable 打开 [game/project.godot](game/project.godot) 按 F5。新局沿用规则 16。南岸最下端有一处脚点与石墩外缘重叠，见[复验记录](docs/progress.md)。
+
 ## V0.15.0 全线攻防 · 纵墙重做前基线
 
-本机双击原工作区的 `build/nightwatch-v015-20261218/join/Nightwatch-Field-0.15.0.exe`。同目录的 `index.html` 可看实战、原速录像与同档对照，验收边界见 `REPORT.md`。本树用 Godot 4.8 stable 打开 [game/project.godot](game/project.godot) 按 F5。游戏提交 `31ef2b4`，新局按规则 16 独立保存。续旧局仍请打开对应旧版。
+本机双击原工作区的 `build/nightwatch-v015-20261218/join/Nightwatch-Field-0.15.0.exe`。同目录的 `index.html` 可看实战、原速录像与同档对照，验收边界见 `REPORT.md`。游戏提交 `31ef2b4`，新局按规则 16 独立保存。续旧局仍请打开对应旧版。
 
 雾谷启程自选已解锁的领主与编组，三件器官选一。首波先看小地图的来敌箭头。点侧翼箭头侦察，选骷髅营的盾，移到同侧墙外点地确认，另一营留守中央。两营都守中央会漏掉侧翼。战中按住空地拖框，点墙内街道撤回。沿墙移动镜头，依次点内街和另一处墙外空地，同一组选兵会转移再出击。鼠标左拖选兵、右键下令。点墙上的警报定位现场，顶栏切换城内与前线。
 
