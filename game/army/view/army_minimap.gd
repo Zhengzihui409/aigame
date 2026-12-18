@@ -21,6 +21,7 @@ var terrain := {}
 var projection := Transform2D.IDENTITY
 var frame := Rect2()
 var warnings := {}
+var approaches := []
 var danger := {}
 var alarms := {} # world hit -> severity, without per-tick distance or counts
 var _posts := []
@@ -109,11 +110,17 @@ func sync(u) -> void:
 		if item.get("level",0)>0:
 			threats[item.pos] = maxi(item.level,threats.get(item.pos,0))
 	var incoming := entrances(v.wave.plan if combat else u.run.d.wave.plan,tick,layout.has("wall_x"))
-	var signature := [units.size(),units.back().uid if units else 0,threats,
+	var signature := [combat,units.size(),units.back().uid if units else 0,threats,
 		incoming,u.field.ids.duplicate(),layout.posts]
 	if changed or not visible or signature!=_dirty or tick<_last_tick or tick-_last_tick>=C.TICK_HZ*.1:
 		_dirty = signature
 		warnings = incoming
+		approaches.clear()
+		if not combat and layout.has("wall_x"):
+			for pos in warnings:
+				var anchor: Vector2 = projection*pos
+				if not approaches.any(func(p): return anchor.distance_to(projection*p)<10):
+					approaches.append(pos)
 		danger = alert
 		alarms = threats
 		_units = units
@@ -263,9 +270,25 @@ func _stamp(index: int,p: Vector2) -> void:
 	marks.draw_texture_rect_region(_cache.get_texture(),Rect2(p-CELL*.5,CELL),_cell(index))
 
 
+# Indicate disclosed approaches without turning repeated batches into a
+# count. Keep the camp itself visible to the right of each brush mark.
+func _approach(p: Vector2) -> void:
+	var tip := p+Vector2.LEFT*17
+	var arrow := PackedVector2Array([tip+Vector2(8,-6),tip,tip+Vector2(8,6)])
+	marks.draw_line(tip,p,INK,5,true)
+	marks.draw_polyline(arrow,INK,6,true)
+	marks.draw_line(tip,p,FIRE,2.5,true)
+	marks.draw_polyline(arrow,GOLD,3,true)
+	marks.draw_circle(p,2.6,FIRE,true,-1,true)
+
+
 func _draw_marks() -> void:
-	for pos in warnings:
-		_stamp(WARNING,projection*pos)
+	if approaches:
+		for pos in approaches:
+			_approach(projection*pos)
+	else:
+		for pos in warnings:
+			_stamp(WARNING,projection*pos)
 	for post in _posts:
 		var key := OWNED if post.owner=="ally" else (LOST if post.owner=="enemy" else NEUTRAL)
 		_stamp(CONTESTED if post.contested else key,projection*post.pos)
@@ -324,6 +347,11 @@ func clear_press() -> void:
 func _browse(u, at: Vector2, dragging := false) -> void:
 	var local := at-position
 	var goal := projection.affine_inverse()*local.clamp(INNER.position,INNER.end)
+	if not dragging:
+		for pos in approaches:
+			if Rect2(projection*pos-Vector2(22,10),Vector2(28,20)).has_point(local):
+				goal = pos
+				break
 	var alarm := false
 	var continuous := terrain.has("wall_x")
 	# Resolve overlapping targets by distance. A drag browses freely between

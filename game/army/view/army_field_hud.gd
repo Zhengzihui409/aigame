@@ -37,6 +37,14 @@ func action(u,key: String,id: String,r: Rect2,on := false,enabled := true) -> vo
 		u.regions[key] = r
 
 
+func _travel(u,inside: bool) -> void:
+	# Reserve the same full-size target on both sides of the wall.
+	var slot := Rect2(u.width-400,0,64,62)
+	if not u.continuous_field():
+		slot = Rect2(u.width-69 if inside else 9,316,60,62)
+	action(u,"front" if inside else "city_view","advance" if inside else "gate",slot)
+
+
 func draw(u) -> void:
 	var f = u.field
 	f.points.clear()
@@ -67,7 +75,7 @@ func draw(u) -> void:
 	u.hud.supply.field_camps(u)
 	if f.aim:
 		if u.is_in_city():
-			action(u,"front","advance",Rect2(u.width-69,316,60,62))
+			_travel(u,true)
 		draw_aim(u)
 		return
 	if f.mode=="box":
@@ -85,12 +93,16 @@ func draw(u) -> void:
 		var offset := 98 if u.continuous_field() else 0
 		u.icon("gold",Vector2(38+offset,142),36)
 		u.label(str(u.view.city.gold),95+offset,142,20,u.GOLD)
-		action(u,"front","advance",Rect2(u.width-69,316,60,62))
+		_travel(u,true)
 	else:
-		action(u,"city_view","gate",Rect2(9,316,60,62))
+		_travel(u,false)
 	_selection(u)
-	_alerts(u)
-	_squads(u)
+	if u.continuous_field():
+		_squads(u)
+		_alerts(u)
+	else:
+		_alerts(u)
+		_squads(u)
 
 
 func _selection(u) -> void:
@@ -197,6 +209,38 @@ func _squads(u) -> void:
 		u.label("再点一次解散，士兵继续行动" if f.confirm.key=="field/team_disband" else "再点一次改为选中的 %d 人"%f.ids.size(),right-194,y-34,18,u.GOLD)
 
 
+# Slide along the edge, never inward. Side slots leave the door and
+# crossing feet clear. The skill portrait is painted after these marks.
+func _rim(u,p: Vector2) -> Rect2:
+	var side: bool = p.x<0 or p.x>=u.width
+	var reserved: Array = u.regions.values()
+	reserved.append(Rect2(0,62,240,120))
+	if u.message_time>0 or u.hud.enrage_left>0:
+		reserved.append(Rect2(u.width*.5-218,70,436,110))
+	if u.phase==u.PREP:
+		reserved.append(Rect2(u.width-350,552,350,65))
+	elif u.field.group:
+		reserved.append(Rect2(u.width-530,486,530,120))
+	var best := Rect2()
+	var nearest := INF
+	var slots := [218,282,412,476] if side else range(42,int(u.width)-32,66)
+	for at in slots:
+		var center: Vector2
+		if side:
+			center = Vector2(42 if p.x<0 else u.width-42,at)
+		else:
+			center = Vector2(at,106 if p.y<65 else 566)
+		var delta := absf(at-p.y) if side else absf(at-p.x)
+		if delta>=nearest:
+			continue
+		var box := Rect2(center-Vector2.ONE*28,Vector2.ONE*56)
+		var padded := box.grow(5)
+		if not reserved.any(func(other): return padded.intersects(other)):
+			nearest = delta
+			best = box
+	return best
+
+
 func _alert(u,key: String,id: String,world: Vector2,tint: Color,canvas: CanvasItem = null) -> void:
 	if not canvas:
 		canvas = u
@@ -206,17 +250,19 @@ func _alert(u,key: String,id: String,world: Vector2,tint: Color,canvas: CanvasIt
 		return
 	var dir := (p-area.get_center()).normalized()
 	var edge := area.get_center()+dir*minf(area.size.x*.5/maxf(absf(dir.x),.001),area.size.y*.5/maxf(absf(dir.y),.001))
-	var r := Rect2()
-	for shift in [0,64,-64,128,-128,192,-192]:
-		var center := Vector2(edge.x,clampf(edge.y+shift,205,485))
-		var candidate := Rect2(center-Vector2.ONE*28,Vector2.ONE*56)
-		if not u.regions.values().any(func(area_rect): return candidate.intersects(area_rect)):
-			r = candidate
-			break
-	if not r.has_area():
-		if u.continuous_field():
+	var r := Rect2(edge-Vector2.ONE*28,Vector2.ONE*56)
+	if u.continuous_field():
+		r = _rim(u,p)
+		if not r.has_area():
 			return
-		r = Rect2(edge-Vector2.ONE*28,Vector2.ONE*56)
+		dir = r.get_center().direction_to(p)
+	else:
+		for shift in [0,64,-64,128,-128,192,-192]:
+			var center := Vector2(edge.x,clampf(edge.y+shift,205,485))
+			var candidate := Rect2(center-Vector2.ONE*28,Vector2.ONE*56)
+			if not u.regions.values().any(func(area_rect): return candidate.intersects(area_rect)):
+				r = candidate
+				break
 	edge = r.get_center()
 	u.hud._plate(canvas,r,u.INK,tint)
 	icon(canvas,id,edge,tint,32)

@@ -78,6 +78,16 @@ func crossing() -> void:
 	await advance(3.5)
 	check(u.field.by_id[ids[0]].x<80 and u.field.by_id[ids[1]].x>=80,"one inside")
 	await shot("04-half")
+	# At 1280 the returning skeleton overlaps the former gate control.
+	var foot := u.field.foot(u,u.field.by_id[ids[0]])
+	print("DOOR ",screen," foot=",foot," hit=",u.hit(foot)," nav=",u.regions.city_view)
+	check(u.hit(foot)=="ground" and not u.regions.city_view.intersects(Rect2(foot-Vector2(32,18),Vector2(64,36))),"clear gate")
+	var picked := pick(ids[0])
+	var before_pick: int = u.view.sequence
+	await tap(picked,true)
+	check(not u.field.ids and u.view.sequence==before_pick,"tap returning soldier at door")
+	await tap(picked)
+	check(u.field.ids==[ids[0]] and u.view.sequence==before_pick,"mouse reselect at door")
 	await click("field/select_camp/0",true)
 	check(u.field.ids==ids,"select across wall")
 	await browse(Vector2(-215,514))
@@ -253,6 +263,7 @@ func siege() -> void:
 		return
 	await browse(u.view.field.camp)
 	await shot("11-alarms")
+	edge_targets()
 	print("HITS ",screen," tick=",u.view.tick," ",hits," edge=",u.field.points)
 	var edges := u.field.points.keys().filter(func(k): return k=="field/locate/gate" or k.begins_with("field/locate/wall"))
 	check(edges.size()>=2,"two edge controls without overlap")
@@ -272,6 +283,7 @@ func siege() -> void:
 		print("FOCUS ",screen," world=",p," screen=",pos," lens=",lens)
 		check(lens.is_equal_approx(u.stage.visible_world_rect()) and Rect2(0,65,screen*.5,530).has_point(pos) and u.field.ids==ids,"focus exact hit outside")
 		await shot("12-hit-%d"%i)
+		edge_targets()
 	# Camera remains at the south hit. Focus a real enemy from inside.
 	var foe: Dictionary = u.view.units.filter(func(r): return r.enemy and r.y>1030 and r.x<250).front()
 	await right(pick(foe.uid))
@@ -349,3 +361,21 @@ func assemble() -> void:
 		check(u.field.ids==veterans,"retrain preserves veterans")
 	else:
 		check(false,"expected spare recruit")
+
+
+func edge_targets() -> void:
+	for key in u.field.points:
+		var box: Rect2 = u.regions[key]
+		var target: Vector2 = u.field.points[key]
+		var p := world(target)
+		print("RIM ",screen," ",key," target=",target," box=",box)
+		check(box.size.x>=56 and box.size.y>=56,"full size alert")
+		if p.x<0 or p.x>=screen:
+			check(box.end.x<=76 or box.position.x>=screen-76,"side rim")
+		elif p.y<65:
+			check(box.end.y<=140,"upper rim")
+		else:
+			check(box.position.y>=530,"lower rim")
+		for other in u.regions:
+			if other!=key:
+				check(not box.intersects(u.regions[other]),"alert avoids "+other)
