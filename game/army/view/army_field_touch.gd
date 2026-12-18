@@ -10,6 +10,7 @@ var repeat_count := 0
 var ids := []
 var pool := []
 var named := []
+var desktop = preload("res://army/view/army_field_desktop.gd").new()
 var roster = preload("res://army/view/army_roster_ui.gd").new()
 var group := 0
 var page := 0
@@ -31,6 +32,7 @@ var original_count := 0
 var midpoint := Vector2.ZERO
 var points := {}
 var by_id := {}
+var from_camp := {}
 
 
 static func shape(row: Dictionary) -> String:
@@ -55,9 +57,18 @@ func foot(u,row: Dictionary) -> Vector2:
 
 func sync(u) -> void:
 	by_id.clear()
+	from_camp.clear()
+	var batches: Array = u.view.get("batches",[])
 	for row in u.view.units:
 		if row.get("hp",1)>0:
 			by_id[row.uid] = row
+			# Only departures create active units. Children share the parent's batch.
+			var batch: int = row.get("batch_id",-1)
+			if row.enemy or row.get("is_summoned_minion",false) or row.get("parent_uid",-1)>=0 or batch<0 or batch>=batches.size():
+				continue
+			var source: String = batches[batch].get("instance_id","")
+			if source:
+				from_camp.get_or_add(source,[]).append(row.uid)
 	for list in [ids,pool,named]:
 		for i in range(list.size()-1,-1,-1):
 			if not by_id.has(list[i]):
@@ -103,6 +114,7 @@ func replace(chosen: Array, squad := 0) -> void:
 
 
 func cancel(u) -> void:
+	desktop.reset()
 	roster.close()
 	if mode=="count":
 		ids = old_ids.filter(func(uid): return by_id.has(uid))
@@ -163,7 +175,7 @@ func start_aim(u,o: Dictionary) -> void:
 		issue(u,o)
 		return
 	aim = o.duplicate(true)
-	if u.is_in_city():
+	if u.is_in_city() and u.phase==u.PREP:
 		u.travel(false)
 	redraw(u)
 
@@ -281,6 +293,7 @@ func _count(u) -> void:
 
 
 func tick(u,dt: float) -> void:
+	desktop.tick(u,dt)
 	if receipt:
 		receipt_left -= dt
 		if receipt_left<=0:
@@ -348,7 +361,7 @@ func _begin(u) -> void:
 			_draft(u,{"op":"retreat","ids":ids.duplicate()})
 		return
 	u.pan_elapsed = u.PAN_SECONDS
-	if u.phase==u.BATTLE and (u.hud.menu or u.hud.legend):
+	if u.phase==u.BATTLE and (u.hud.menu or u.hud.legend or roster.active):
 		return
 	mode = "map"
 	if u.is_in_city() or u.phase==u.BATTLE and u.battle.paused:
@@ -417,6 +430,15 @@ func _drag(u,previous: Vector2) -> void:
 	redraw(u)
 
 
+func in_box(u) -> Array:
+	var box := Rect2(u.origin,u.pointer-u.origin).abs()
+	var selected := []
+	for unit in by_id.values():
+		if not unit.enemy and box.has_point(foot(u,unit)):
+			selected.append(unit.uid)
+	return selected
+
+
 func _release(u) -> void:
 	var pos: Vector2 = u.pointer
 	var key: String = u.pressed
@@ -425,16 +447,11 @@ func _release(u) -> void:
 	mode = ""
 	u.end_precision()
 	if before=="box":
-		var box := Rect2(u.origin,pos-u.origin).abs()
-		var selected := []
-		for unit in by_id.values():
-			if not unit.enemy and box.has_point(foot(u,unit)):
-				selected.append(unit.uid)
-		replace(selected)
+		replace(in_box(u))
 	elif before=="aim":
 		_aim_point(u)
 	elif before=="count" or before=="pan":
-		if u.is_in_city() and aim:
+		if u.is_in_city() and aim and aim.op=="skill":
 			cancel(u)
 	elif before=="button" and key=="floor":
 		u.activate(key,pos)
@@ -449,6 +466,12 @@ func _release(u) -> void:
 		elif before in ["map","button"]:
 			if not key.begins_with("field/team/"):
 				last_id = ""
+			if aim and key=="ground" and u.is_in_city():
+				return
+			if aim and key=="front":
+				u.travel(false)
+				redraw(u)
+				return
 			if aim and not key.begins_with("field/"):
 				cancel(u)
 			if key=="field/retreat":
@@ -581,9 +604,21 @@ func act(u,key: String) -> void:
 				confirm = {}
 			else:
 				confirm = {"key":key,"ids":ids.duplicate()}
-		"camp":
-			u.city.select({"type":"building","id":u.view.city.barracks[int(arg)].instance_id,
-				"screen_rect":u.regions[key]})
+		"select_camp":
+			var camp: Dictionary = u.view.city.barracks[int(arg)]
+			var members: Array = from_camp.get(camp.instance_id,[])
+			u.city.close()
+			if members:
+				replace(members)
+			else:
+				u.tell("已出城  0")
+		"manage":
+			var camp: Dictionary = u.view.city.barracks[int(arg)]
+			if u.city.id==camp.instance_id:
+				u.city.close()
+			else:
+				u.city.select({"type":"building","id":camp.instance_id,"screen_rect":u.regions[key]})
+				u.city.quick = true
 		"supply":
 			var supply = u.hud.supply
 			if arg in ["walk","teleport","count"] and stock_press!={"card_id":supply.id,"count":supply.count,"slot":supply.slot}:

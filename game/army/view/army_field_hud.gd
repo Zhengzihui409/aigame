@@ -3,6 +3,11 @@ const C = preload("res://army/data/config.gd")
 const ThemeArt = preload("res://army/view/army_theme.gd")
 const Units = preload("res://army/data/units.gd")
 const PAGE := 6
+const DESKTOP := [
+	["team","左键点选或拖框，Shift 增减。"],
+	["move","右键点地移动、点敌集火。Ctrl 加右键沿途迎敌。"],
+	["focus","中键拖动或 WASD 移镜头。1~4 选队，再按定位。"]
+]
 const GUIDE := [
 	["move","点友军增减人数，双击选中同屏的相同造物。"],
 	["team","长按空地后拖动选兵。长按头像上下拖动调人数。"],
@@ -37,6 +42,9 @@ func draw(u) -> void:
 	f.points.clear()
 	if u.hud.legend:
 		var guide := GUIDE.filter(func(row): return row[0] not in ["auto","star"] or u.view.supply.has("assembly"))
+		if not OS.has_feature("mobile"):
+			guide = DESKTOP+guide.slice(4)
+		guide.push_front(["advance","点兵营头像选本营现役兵，点右侧改新兵去向。"])
 		var y := 360-(guide.size()*53+117)/2
 		u.dialog(678,guide.size()*53+117)
 		for row in guide:
@@ -56,7 +64,10 @@ func draw(u) -> void:
 	if f.roster.active:
 		f.roster.draw(u)
 		return
+	u.hud.supply.field_camps(u)
 	if f.aim:
+		if u.is_in_city():
+			action(u,"front","advance",Rect2(u.width-69,316,60,62))
 		draw_aim(u)
 		return
 	if f.mode=="box":
@@ -71,13 +82,12 @@ func draw(u) -> void:
 		u.city.draw(u)
 		return
 	if u.is_in_city():
-		u.icon("gold",Vector2(u.width-121,147),36)
-		u.label(str(u.view.city.gold),u.width-67,147,20,u.GOLD)
-		u.hud.supply.field_camps(u)
+		u.icon("gold",Vector2(38,142),36)
+		u.label(str(u.view.city.gold),95,142,20,u.GOLD)
 		action(u,"front","advance",Rect2(u.width-69,316,60,62))
 	else:
 		action(u,"city_view","gate",Rect2(9,316,60,62))
-		_selection(u)
+	_selection(u)
 	_alerts(u)
 	_squads(u)
 
@@ -94,22 +104,26 @@ func _selection(u) -> void:
 		var kind: String = groups.keys()[i]
 		var list: Array = groups[kind]
 		var n := list.filter(func(uid): return uid in f.ids).size()
-		var r := Rect2(x,603,84,101)
-		u.hud._plate(u,r,u.INK,u.ICE if n else u.EDGE)
-		u.portrait(f.by_id[list[0]],Rect2(x+8,605,68,69))
-		u.label(str(n),x+42,686,22,u.ICE if n else u.MUTED)
+		var r := Rect2(x,535,74,74)
+		u.draw_circle(r.get_center(),35,u.INK)
+		u.draw_arc(r.get_center(),35,0,TAU,40,u.ICE if n else u.EDGE,2,true)
+		u.portrait(f.by_id[list[0]],Rect2(x+7,541,60,60))
+		u.draw_circle(Vector2(x+60,595),15,u.INK)
+		u.label(str(n),x+60,595,19,u.ICE if n else u.MUTED)
 		u.regions["field/face/"+kind] = r
-		x += 90
+		x += 81
 	if groups.size()>PAGE:
-		action(u,"field/page/%d"%((f.page+PAGE) if f.page+PAGE<groups.size() else 0),"next",Rect2(x,637,51,58))
-		x += 58
+		action(u,"field/page/%d"%((f.page+PAGE) if f.page+PAGE<groups.size() else 0),"next",Rect2(x,544,51,58))
+	# Fixed between the fourth barracks and four squad cards, even in town.
+	var middle: float = u.width*.5+70
 	if f.ids:
-		action(u,"field/retreat","retreat",Rect2(x,637,58,58))
-		x += 64
+		u.draw_circle(Vector2(middle-106,661),25,u.INK)
+		u.label(str(f.ids.size()),middle-106,661,21,u.ICE)
+		u.regions["field/total"] = Rect2(middle-131,636,50,50)
+		action(u,"field/retreat","retreat",Rect2(middle-74,631,60,60))
 		if u.view.supply.has("assembly") and u.view.field.teams.size()<4 and not f.group:
-			action(u,"field/team_save","team",Rect2(x,637,58,58))
-			x += 64
-	action(u,"field/clear","close",Rect2(x,637,54,58))
+			action(u,"field/team_save","team",Rect2(middle-7,631,60,60))
+	action(u,"field/clear","close",Rect2(middle+60,631,60,60))
 
 
 func _squads(u) -> void:
@@ -118,7 +132,8 @@ func _squads(u) -> void:
 		return
 	var f = u.field
 	var x: float = u.width-12-102*teams.size()
-	for t in teams:
+	for index in teams.size():
+		var t: Dictionary = teams[index]
 		var r := Rect2(x,611,94,94)
 		u.hud._plate(u,r,Color("152338"),u.GOLD if t.id==f.group else u.EDGE)
 		var portraits := []
@@ -147,7 +162,7 @@ func _squads(u) -> void:
 			icon(u,"star",Vector2(x+13,620),u.GOLD,24)
 		if t.auto:
 			icon(u,"auto",Vector2(x+81,620),u.ICE,24)
-		u.label(str(t.id),x+12,685,16,u.GOLD)
+		u.label(str(index+1),x+12,685,16,u.GOLD)
 		if t.get("unavailable",[]):
 			u.label("!",x+83,685,20,u.RED)
 		u.regions["field/team/%d"%t.id] = r
@@ -155,12 +170,8 @@ func _squads(u) -> void:
 	var selected: Dictionary = f.team(u,f.group)
 	if not selected:
 		return
-	# Barracks own their portrait labels down to y=577. Use the empty tray in town.
-	var in_town: bool = u.is_in_city()
-	var right: float = 610 if in_town else u.width
-	var y := 641 if in_town else 543
-	if in_town:
-		action(u,"field/clear","close",Rect2(right-592,y,54,56))
+	var right: float = u.width
+	var y := 543
 	x = right-72
 	action(u,"field/team_auto/%d"%f.group,"auto",Rect2(x,y,56,56),selected.auto)
 	action(u,"field/team_star/%d"%f.group,"star",Rect2(x-64,y,56,56),selected.star)
@@ -263,6 +274,8 @@ func draw_aim(u) -> void:
 				"harbinger":"5 秒内移动快 35%，攻击快 20%"}[lord]
 			for uid in p.get("ids",[]):
 				u.tactics._mark(u,uid,u.ICE)
+	if u.phase==u.BATTLE:
+		x += 242
 	var r := Rect2(x-312,623,624,78)
 	u.panel(r)
 	if f.order and not ok:

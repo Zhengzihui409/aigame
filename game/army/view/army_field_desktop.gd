@@ -1,0 +1,178 @@
+extends RefCounted
+## Own only desktop ground gestures. HUD buttons, aim and touchscreen stay in
+## FieldTouch. Mouse input generated from a touch must never issue twice.
+const PAN_SPEED := 680.0
+const PAN_KEYS := {KEY_W:Vector2.UP,KEY_A:Vector2.LEFT,KEY_S:Vector2.DOWN,KEY_D:Vector2.RIGHT}
+const POINTER := -3
+var keys := {}
+var button := 0
+var shift := false
+
+
+func reset() -> void:
+	keys.clear()
+	button = 0
+	shift = false
+
+
+func _blocked(u) -> bool:
+	return u.field.roster.active or u.city.open() or u.battle.paused or u.hud.legend or u.hud.menu
+
+
+func tick(u,delta: float) -> void:
+	if not keys:
+		return
+	if _blocked(u):
+		keys.clear()
+		return
+	if u.finger!=-1 or u.pinching:
+		return
+	var direction := Vector2.ZERO
+	for code in keys:
+		direction += PAN_KEYS[code]
+	if direction:
+		u.pan_elapsed = u.PAN_SECONDS
+		u.stage.pan_view(direction.normalized()*PAN_SPEED*delta)
+		u.field.redraw(u)
+
+
+func _key(u,e: InputEventKey) -> bool:
+	var code := e.keycode
+	if code in PAN_KEYS:
+		if not e.pressed:
+			keys.erase(code)
+		elif not e.echo and not _blocked(u):
+			keys[code] = true
+		return true
+	if code<KEY_1 or code>KEY_4:
+		return false
+	if e.pressed and not e.echo and not _blocked(u) and u.finger==-1 and not u.pinching and not u.field.aim:
+		var index := code-KEY_1
+		if index<u.view.field.teams.size():
+			var t: Dictionary = u.view.field.teams[index]
+			var again: bool = u.field.group==t.id and u.field.ids==t.ids
+			u.field.replace(t.ids,t.id)
+			u.field.last_id = ""
+			if again:
+				u.field.focus(u,t.pos)
+			else:
+				u.field.redraw(u)
+	return true
+
+
+func _right(u,ctrl: bool) -> void:
+	var f = u.field
+	if not f.ids:
+		return
+	var draft := {"ids":f.ids.duplicate()}
+	if f.target and f.target.enemy:
+		draft.merge({"op":"focus","target":f.target.uid})
+	elif f.screen(u,u.view.field.camp).distance_to(u.origin)<57:
+		draft.merge({"op":"focus","target":0})
+	else:
+		draft.merge({"op":"attack_move" if ctrl else "move","pos":u.stage.screen_to_world(u._local(u.origin))})
+	f._draft(u,draft)
+
+
+func _start(u,e: InputEventMouseButton) -> void:
+	var f = u.field
+	button = e.button_index
+	shift = e.shift_pressed
+	u.finger = POINTER
+	u.pan_elapsed = u.PAN_SECONDS
+	u.origin = e.position
+	u.pointer = e.position
+	u.pressed = "ground"
+	f.confirm = {}
+	f.mode = "mouse"
+	if button==MOUSE_BUTTON_MIDDLE:
+		f.mode = "pan"
+		return
+	f.target = u.unit_at(e.position)
+	f.receipt = {}
+	if button==MOUSE_BUTTON_RIGHT:
+		_right(u,e.ctrl_pressed)
+
+
+func _drag(u,pos: Vector2) -> void:
+	var f = u.field
+	var previous: Vector2 = u.pointer
+	u.pointer = pos
+	if button==MOUSE_BUTTON_MIDDLE:
+		u.stage.pan_view(pos-previous)
+	elif button==MOUSE_BUTTON_LEFT and u.origin.distance_to(pos)>6:
+		f.mode = "box"
+	elif button==MOUSE_BUTTON_RIGHT and u.origin.distance_to(pos)>f.TOUCH_SLOP:
+		f._draft(u,{})
+	f.redraw(u)
+
+
+func _finish(u,e: InputEventMouseButton) -> void:
+	var f = u.field
+	_drag(u,e.position)
+	var box: bool = f.mode=="box"
+	u.finger = -1
+	u.pressed = ""
+	f.mode = ""
+	if not e.canceled and not _blocked(u):
+		if button==MOUSE_BUTTON_LEFT:
+			var selected := []
+			if box:
+				selected = f.in_box(u)
+			elif f.target and not f.target.enemy and f.by_id.has(f.target.uid):
+				selected = [f.target.uid]
+			if shift:
+				var changed: Array = f.ids.duplicate()
+				for uid in selected:
+					if uid in changed:
+						changed.erase(uid)
+					else:
+						changed.append(uid)
+				f.replace(changed,f.group)
+			else:
+				f.replace(selected)
+		elif button==MOUSE_BUTTON_RIGHT and f.order and u.hit(e.position)=="ground":
+			f.issue(u,f.order)
+	if button!=MOUSE_BUTTON_MIDDLE:
+		f.order = {}
+		f.quote = {}
+	button = 0
+	f.redraw(u)
+
+
+func input(u,e: InputEvent) -> bool:
+	if e is InputEventKey:
+		return u.phase==u.BATTLE and _key(u,e)
+	if not e is InputEventMouse:
+		if button and e is InputEventScreenTouch:
+			u._cancel_press()
+			u.field.redraw(u)
+			return true
+		return false
+	if e.device==InputEvent.DEVICE_ID_EMULATION:
+		return true
+	if e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_RIGHT and e.pressed and u.field.aim:
+		u._cancel_press()
+		u.field.redraw(u)
+		return true
+	if u.phase!=u.BATTLE:
+		return false
+	if button:
+		if e is InputEventMouseMotion:
+			_drag(u,e.position)
+		elif e is InputEventMouseButton and e.button_index==button and not e.pressed:
+			_finish(u,e)
+		return true
+	if not e is InputEventMouseButton:
+		return false
+	if e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		if e.pressed and u.finger==-1 and not u.pinching and not _blocked(u) and u.hit(e.position)=="ground":
+			u.zoom_to(u.zoom_level()*(1.16 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),e.position)
+		return true
+	if e.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+		return false
+	if e.pressed and u.finger==-1 and not u.pinching and not _blocked(u) and u.hit(e.position)=="ground":
+		if e.button_index==MOUSE_BUTTON_MIDDLE or (not u.is_in_city() and not u.field.aim):
+			_start(u,e)
+			return true
+	return e.button_index!=MOUSE_BUTTON_LEFT

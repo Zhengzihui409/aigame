@@ -93,7 +93,8 @@ func draw(u) -> void:
 	u.regions.clear()
 	u.panel(Rect2(x,164,672,392),Color("0c1826fa"),u.EDGE)
 	ui.action(u,"field/roster/close","close",Rect2(x+602,176,54,54))
-	u.label("%d 队   已到 %d/%d   在途 %d"%[t.id,t.arrived,t.total,t.en_route],x+162,202,21,u.CREAM)
+	var number: int = state(u).field.teams.find(t)+1
+	u.label("%d 队   已到 %d/%d   在途 %d"%[number,t.arrived,t.total,t.en_route],x+162,202,21,u.CREAM)
 	if transfer:
 		var plus := transfer.duplicate()
 		plus.count += 1
@@ -114,7 +115,7 @@ func draw(u) -> void:
 				u.label("自动补员" if t.auto else "手动补员",x+382,505,18,u.ICE if t.auto else u.GOLD)
 		var j := 0
 		for row in state(u).field.teams:
-			u.button("field/roster/open/%d"%row.id,Rect2(x+320+66*j,176,60,54),str(row.id),"ice" if row.id==active else "")
+			u.button("field/roster/open/%d"%row.id,Rect2(x+320+66*j,176,60,54),str(j+1),"ice" if row.id==active else "")
 			j += 1
 		var cards: Array = city.cards.keys()
 		for i in range(offset,mini(cards.size(),offset+PAGE)):
