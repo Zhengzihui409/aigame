@@ -72,7 +72,7 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 	if wave.get("rules_version",0) >= C.SUPPLY_RULES:
 		if wave.rules_version in C.FIELD_VERSIONS:
 			if not city.has("field"):
-				M.migrate(city)
+				M.migrate(city,wave.rules_version)
 			M.forecast(city,wave)
 			d.report.gate_hits = []
 			d.report.post_owner = city.field.posts[0].owner
@@ -168,17 +168,23 @@ func battle_summary() -> Dictionary:
 
 
 func ui_state() -> Dictionary:
-	var view := snapshot().battle as Dictionary
+	# 界面不读取回放指令和待发事件。先筛掉再做独立深拷贝。
+	var public_state := d.duplicate()
+	public_state.erase("pending_events")
+	public_state.erase("inputs")
+	var view := public_state.duplicate(true)
 	Rogue.redact(view)
-	view.erase("pending_events")
-	view.erase("inputs")
 	view.paused = paused
 	view.available_mana = d.city.mana - d.reserved
 	view.window_open = _open()
 	view.summary = battle_summary()
 	if view.city.has("field"):
 		view.field = view.city.field
-		view.field.danger = Combat.danger(d)
+		if view.field.has("wall_x"):
+			view.field.dangers = Combat.dangers(d)
+			view.field.danger = view.field.dangers.front() if view.field.dangers else {"level":0,"count":0,"pos":M.GATE,"distance":INF}
+		else:
+			view.field.danger = Combat.danger(d)
 	view.idle_cards = idle_cards()
 	for lane in view.lanes.size():
 		view.lanes[lane].danger = _danger(lane)
@@ -651,6 +657,8 @@ func _depart_batch(id: String, lane: int, x: float, source: String, count: int, 
 		lane = int(dest.y>M.GATE.y)
 		card.depart = {"pos":dest,"behavior":"defend" if row.has("pos") else barrack.behavior,
 			"origin":dest if source=="active" else M.GATE}
+		if d.city.field.has("wall_x") and source!="active":
+			card.depart.origin = d.city.field.origins[row.slot]
 		if row.has("landings"):
 			card.depart.landings = row.landings
 			card.depart.start = d.units.size()
@@ -735,6 +743,11 @@ func _dispatch() -> void:
 				_drum_schedule(b)
 	for row in d.wave.plan:
 		if row.actual_tick < 0 and not row.cancelled and row.due_tick <= d.tick:
+			var places := []
+			if d.city.get("field",{}).has("wall_x"):
+				places = Combat.entry_places(d,row.pos,row.count)
+				if places.size()!=row.count:
+					continue
 			row.actual_tick = d.tick
 			var enemy := U.stats(row.kind)
 			if enemy.is_boss and d.wave.has("difficulty"):
@@ -743,6 +756,8 @@ func _dispatch() -> void:
 				enemy.organs = ["web_silk","venom_sac"]
 			if d.city.has("field"):
 				enemy.depart = {"origin":row.pos,"post":row.post}
+				if places:
+					enemy.depart.merge({"landings":places,"start":d.units.size(),"task":row.task,"goal":row.route.back()})
 			_batch(enemy, row.lane, row.pos.x if d.city.has("field") else C.BARRACKS_X, "enemy", row.count, row.id)
 
 
@@ -871,7 +886,7 @@ func _effects(u: Dictionary, damage: Dictionary) -> void:
 		area.targets = []
 		area.amount = C.SLAM_DAMAGE
 		for v in d.units:
-			if not v.enemy and Vector2(u.x,u.y).distance_to(Vector2(v.x,v.y)) <= radius:
+			if not v.enemy and (not v.has("deployed") or v.x>=M.GATE.x) and Vector2(u.x,u.y).distance_to(Vector2(v.x,v.y)) <= radius:
 				_hit(v, C.SLAM_DAMAGE, damage)
 				area.targets.append(v.uid)
 		_emit("boss_slam", area)
@@ -944,6 +959,8 @@ func _siphon(u: Dictionary) -> void:
 	var best := {}
 	var origin := Vector2(u.x, u.y)
 	for ally in d.units:
+		if ally.has("deployed") and ally.x<M.GATE.x:
+			continue
 		if ally.enemy != u.enemy or ally.uid == u.uid or (not d.city.has("field") and ally.lane != u.lane) or ally.hp >= ally.current_max_hp:
 			continue
 		if origin.distance_squared_to(Vector2(ally.x, ally.y)) > spec.radius * spec.radius:
@@ -1015,7 +1032,11 @@ func _building_hit(u: Dictionary, building: String) -> void:
 				if d.roguelike.enabled:
 					d.roguelike.gate_damaged = true
 			if d.city.has("field"):
-				r.gate_hits.append({"pos":M.point(u),"tick":d.tick,"amount":amount,"kind":u.kind})
+				var strike := {"pos":M.point(u),"tick":d.tick,"amount":amount,"kind":u.kind}
+				if d.city.field.has("wall_x"):
+					strike.from = M.point(u)
+					strike.pos = Vector2(M.GATE.x,u.y)
+				r.gate_hits.append(strike)
 			r.gate_damage_by_lane[u.lane] += amount
 			r.gate_damage_by_kind[u.kind] = r.gate_damage_by_kind.get(u.kind, 0) + amount
 		"post":
@@ -1026,6 +1047,8 @@ func _building_hit(u: Dictionary, building: String) -> void:
 	var hit := {"uid": u.uid, "kind": u.kind, "amount": amount, "lane": u.lane}
 	if d.city.has("field"):
 		var pos := M.GATE if building=="gate" else M.CAMP
+		if building=="gate" and d.city.field.has("wall_x"):
+			pos.y = u.y
 		hit.merge({"x":pos.x,"y":pos.y,"pos":pos,"from":M.point(u)})
 	_emit(building + "_hit", hit)
 
@@ -1145,6 +1168,8 @@ func heal(uid: int, amount: int) -> int:
 
 
 func _decay(u: Dictionary) -> void:
+	if not u.get("deployed",true):
+		return
 	if d.tick < u.get("stitch_until",0):
 		return
 	u.age += 1
@@ -1166,6 +1191,8 @@ func _credit_kill() -> void:
 
 
 func _blast(u: Dictionary, damage: Dictionary) -> void:
+	if u.has("deployed") and u.x<M.GATE.x:
+		return
 	var core: Dictionary = O.DEFS.volatile_core
 	var targets := []
 	var origin := Vector2(u.x, u.y)
@@ -1252,7 +1279,7 @@ func _recycle() -> void:
 	var theoretical := 0.0
 	var eligible := 0
 	for u in d.units:
-		if u.enemy or u.is_summoned_minion:
+		if u.enemy or u.is_summoned_minion or not u.get("deployed",true):
 			continue
 		var batch: Dictionary = d.batches[u.batch_id]
 		theoretical += float(batch.cost) / batch.count * u.hp / u.initial_max_hp * C.RECYCLE_RATE
@@ -1289,7 +1316,7 @@ func _finish(result: String) -> void:
 		if u.enemy:
 			d.report.withdrawn += int(not u.is_summoned_minion)
 		elif result not in [DEFEAT, DEFEAT_TIMEOUT]:
-			_emit("recycle", {"uid": u.uid, "reason": WAVE_RECYCLE, "eligible": not u.is_summoned_minion})
+			_emit("recycle", {"uid": u.uid, "reason": WAVE_RECYCLE, "eligible": not u.is_summoned_minion and u.get("deployed",true)})
 	d.units.clear()
 	if d.city.has("field"):
 		Field.capture(self,true)

@@ -58,16 +58,16 @@ static func preview(b, o: Dictionary) -> Dictionary:
 	else:
 		target = 0
 		if op=="retreat":
-			pos = M.GATE
+			pos = Vector2(12,start.y) if d.city.field.has("wall_x") else M.GATE
 		elif op=="hold" and pos==null:
 			pos = start
-	if not M.legal(pos):
+	if not M.walkable(d.city.field,pos):
 		return b._reject("请选空地")
-	if not M.legal(start):
+	if not M.walkable(d.city.field,start):
 		for u in d.units:
 			if u.uid==ids[0]:
 				start = M.point(u)
-	var path := M.path(start,pos)
+	var path := M.route(d.city.field,start,pos)
 	if not path:
 		return b._reject("此处无法到达")
 	return {"ok":true,"reason":"","ids":ids,"path":path,"pos":pos,"target":target,"cost":0,"ticks":0}
@@ -118,7 +118,9 @@ static func issue(b, o: Dictionary) -> Dictionary:
 		for u in d.units:
 			if u.uid in p.ids:
 				members.append(u)
-		assign(members,o.op,p.pos,p.target,p.seq)
+		for u in members:
+			u.erase("assembly")
+		assign(members,o.op,p.pos,p.target,p.seq,d.city.field)
 		if o.op in ["move","attack_move","retreat"] and R.has_relic(d.city,"soul_bell") and not d.roguelike.battle_used.has("soul_bell"):
 			d.roguelike.battle_used.soul_bell = {"seq":p.seq,"uids":p.ids.duplicate()}
 			for u in members:
@@ -126,7 +128,7 @@ static func issue(b, o: Dictionary) -> Dictionary:
 	return p
 
 
-static func assign(members: Array, op: String, pos: Vector2, target := 0, group := 0) -> void:
+static func assign(members: Array, op: String, pos: Vector2, target := 0, group := 0, field := {}) -> void:
 	var origin := Vector2.ZERO
 	var front := 0
 	for u in members:
@@ -146,8 +148,15 @@ static func assign(members: Array, op: String, pos: Vector2, target := 0, group 
 			depth += C.REAR_GAP+floori((front-1)/5.0)*M.PITCH
 		index[rear] += 1
 		var slot := pos+heading.orthogonal()*column-heading*depth
-		u.intent = {"op":op,"pos":pos,"target":target,"group":group,
-			"slot":slot if M.legal(slot) else pos,"heading":heading}
+		var center := pos
+		if field.has("wall_x"):
+			if op=="retreat":
+				center = Vector2(12,u.y)
+				slot = center
+			if (slot.x<M.GATE.x)!=(center.x<M.GATE.x):
+				slot.x = center.x
+		u.intent = {"op":op,"pos":center,"target":target,"group":group,
+			"slot":slot if M.walkable(field,slot) else center,"heading":heading}
 		u.erase("waypoint")
 		u.erase("detour")
 		u.queue = 0
@@ -176,7 +185,7 @@ static func _dispatch(b, o: Dictionary) -> Dictionary:
 	if not id is String or camp.stock.get(id,0)-Supply.locked(d,slot,id)<count:
 		return b._reject("储兵不足")
 	var pos = o.get("pos",null if teleport else camp.pos)
-	if not M.legal(pos):
+	if not M.walkable(d.city.field,pos):
 		return b._reject("请选空地")
 	if teleport and not b._open():
 		return b._reject("本波已停止传送")
@@ -191,7 +200,14 @@ static func _dispatch(b, o: Dictionary) -> Dictionary:
 	var lamp: bool = base>0 and R.has_relic(d.city,"lantern_path") and not d.roguelike.battle_used.has("lantern_path")
 	var channel := ceili(base*R.DEFS.lantern_path.channel) if lamp else base
 	var ticks := channel if teleport else C.COURTYARD_TICKS
-	return {"ok":true,"reason":"","ids":[],"path":[pos] if teleport else M.path(M.GATE,pos),
+	var origin: Vector2 = d.city.field.origins[slot] if d.city.field.has("wall_x") else M.GATE
+	var path := [pos] if teleport else M.route(d.city.field,origin,pos)
+	if not teleport and d.city.field.has("wall_x"):
+		var distance := 0.0
+		for i in range(1,path.size()):
+			distance += path[i-1].distance_to(path[i])
+		ticks = ceili(distance/(City.resolve_card(d.city,d.city.cards[id]).speed*M.SPEED*C.STEP))
+	return {"ok":true,"reason":"","ids":[],"path":path,
 		"cost":cost,"pos":pos,"x":pos.x,"y":pos.y,"lane":int(pos.y>M.GATE.y),"teleport":teleport,
 		"count":count,"card_id":id,"slot":slot,"instance_id":camp.instance_id,"ticket":d.supply.ticket,
 		"tick":d.tick,"ticks":ticks,"channel_ticks":channel,"base_channel_ticks":base,"lantern_path":lamp,
@@ -230,6 +246,9 @@ static func capture(b, closing := false) -> void:
 
 
 static func valid(d: Dictionary) -> bool:
+	var field: Dictionary = d.city.field
+	if field.has("wall_x")!=(d.wave.get("rules_version")==C.WALL_RULES):
+		return false
 	if not M.valid(d.city) or not d.report.get("gate_hits") is Array or d.report.get("post_owner")!=d.city.field.posts[0].owner:
 		return false
 	var seen := {}
@@ -238,15 +257,22 @@ static func valid(d: Dictionary) -> bool:
 		return false
 	for u in d.units:
 		if not u is Dictionary or not u.get("uid") is int or u.uid<1 or u.uid>d.uid or seen.has(u.uid) or not u.get("x") is float or not u.get("y") is float \
-				or not M.legal(M.point(u)) or not u.get("facing") is Vector2 or not u.get("team") is int or not u.get("intent") is Dictionary:
+				or not M.walkable(field,M.point(u)) or not u.get("facing") is Vector2 or not u.get("team") is int or not u.get("intent") is Dictionary:
+			return false
+		if field.has("wall_x"):
+			if not u.get("deployed") is bool or (not u.deployed and (u.x>=M.GATE.x or u.age!=0)) or (u.enemy and (u.x<M.GATE.x or u.get("task") not in ["press","flank"])):
+				return false
+			if u.has("assembly") and (u.assembly not in ["walking","ready"] or u.deployed or not u.team):
+				return false
+		elif u.has("deployed") or u.has("assembly"):
 			return false
 		seen[u.uid] = true
 		var i: Dictionary = u.intent
-		if not i.get("group") is int or not i.get("heading") is Vector2 or not M.legal(i.get("pos")) or not M.legal(i.get("slot")) or not i.get("target") is int \
+		if not i.get("group") is int or not i.get("heading") is Vector2 or not M.walkable(field,i.get("pos")) or not M.walkable(field,i.get("slot")) or not i.get("target") is int \
 				or (i.get("op") not in M.ORDERS and i.get("op") not in ["attack","rally","capture"]):
 			return false
 	for row in d.supply.marches:
-		if row.has("pos") and not M.legal(row.pos):
+		if row.has("pos") and not M.walkable(field,row.pos):
 			return false
 	for order in d.orders:
 		if not M.legal(order.get("pos")) or order.pos.x!=order.x or order.pos.y!=order.get("y") \
@@ -258,6 +284,8 @@ static func valid(d: Dictionary) -> bool:
 	if not Squads.valid_battle(d):
 		return false
 	for row in d.wave.plan:
+		if field.has("wall_x") and (not row is Dictionary or row.get("task") not in ["press","flank"] or not row.get("route") is Array or row.route.size()<2 or row.route[0]!=row.get("pos")):
+			return false
 		if not row is Dictionary or row.get("post") not in [0,1] or not M.legal(row.get("pos")):
 			return false
 	return true

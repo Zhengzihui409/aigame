@@ -57,7 +57,10 @@ static func head(d: Dictionary) -> int:
 static func advance(battle) -> void:
 	var d: Dictionary = battle.d
 	var marches: Array = d.supply.marches
-	while marches and marches[0].next_tick <= d.tick:
+	var continuous: bool = d.city.get("field",{}).has("wall_x")
+	if continuous:
+		_launch(battle)
+	while not continuous and marches and marches[0].next_tick <= d.tick:
 		var row: Dictionary = marches.pop_front()
 		if d.city.has("field") and row.has("team"):
 			d.supply.get_or_add("assembly",[]).append(row)
@@ -85,6 +88,32 @@ static func advance(battle) -> void:
 		d.supply.cursor[b.priority] = i
 		_make(battle,i,false)
 		i = head(d)
+
+
+# 同一营口满了只阻塞该营。按可用脚点分批离营，余数仍占原队名额。
+static func _launch(battle) -> void:
+	var d: Dictionary = battle.d
+	var blocked_slots := {}
+	for row in d.supply.marches.duplicate():
+		if row.next_tick>d.tick:
+			continue
+		var origin: Vector2 = d.city.field.origins[row.slot]
+		var places := []
+		if not blocked_slots.has(row.slot):
+			places = battle.Combat.street_places(d,origin,row.count)
+		var n := places.size()
+		if n:
+			var departure: Dictionary = row.duplicate()
+			departure.landings = places
+			row.count -= n
+			if not row.count:
+				d.supply.marches.erase(row)
+			battle._depart_batch(row.card_id,row.lane,origin.x,"auto",n,row.instance_id,0,departure)
+			if row.has("team"):
+				Squads.enlist(battle,d.units.slice(-n),row.team)
+		if row.count:
+			blocked_slots[row.slot] = true
+			row.next_tick = d.tick+1
 
 
 static func _make(battle, slot: int, free: bool) -> void:
@@ -129,7 +158,7 @@ static func _make(battle, slot: int, free: bool) -> void:
 
 static func march(d: Dictionary, slot: int, id: String, lane: int, count: int, flag := 0) -> void:
 	d.supply.marches.append({"instance_id":d.city.barracks[slot].instance_id, "slot":slot,
-		"card_id":id, "count":count, "lane":lane, "next_tick":d.tick+C.COURTYARD_TICKS})
+		"card_id":id, "count":count, "lane":lane, "next_tick":d.tick if d.city.get("field",{}).has("wall_x") else d.tick+C.COURTYARD_TICKS})
 	if flag:
 		d.supply.marches.back().flag = flag
 
@@ -154,7 +183,7 @@ static func decorate(v: Dictionary) -> void:
 	for row in v.supply.marches:
 		row.card = City.resolve_card(v.city,v.city.cards[row.card_id])
 		row.card.batch = row.count
-		row.remaining_ticks = row.next_tick-v.tick
+		row.remaining_ticks = maxi(0,row.next_tick-v.tick)
 		row.interval_ticks = C.COURTYARD_TICKS
 		row.march_ticks = C.COURTYARD_TICKS
 	for i in v.city.barracks.size():
@@ -193,7 +222,7 @@ static func valid(d: Dictionary) -> bool:
 			return false
 	var reserved := 0
 	var seen := {}
-	var due: int = d.tick
+	var due: int = d.tick-int(d.city.get("field",{}).has("wall_x"))
 	for order in d.orders:
 		if not order is Dictionary or not order.has_all(["status","slot","card_id","count"]) or not order.count is int:
 			return false

@@ -11,6 +11,70 @@ const ARRIVE := 6.0
 const TURNS := [0.0,0.48,-0.48,0.92,-0.92,1.24,-1.24,1.57,-1.57,1.95,-1.95]
 
 
+# 告警的坐标始终取自真实脚点投影或最近的实际命中。仅重叠脚点合计人数。
+static func dangers(d: Dictionary) -> Array:
+	var marks := {}
+	var hits: Array = d.report.gate_hits
+	for j in range(hits.size()-1,-1,-1):
+		var hit: Dictionary = hits[j]
+		if d.tick-hit.tick>C.DANGER_HIT_TICKS:
+			break
+		if not marks.has(hit.pos):
+			marks[hit.pos] = {"level":2,"count":0,"pos":hit.pos,"distance":0.0}
+	for u in d.units:
+		if not u.enemy:
+			continue
+		var distance: float = u.x-M.GATE.x
+		if distance>M.SIGHT:
+			continue
+		var p := Vector2(M.GATE.x,u.y)
+		if not marks.has(p):
+			marks[p] = {"level":2 if distance<160 else 1,"count":0,"pos":p,"distance":distance}
+		var m: Dictionary = marks[p]
+		m.count += 1
+		m.distance = minf(m.distance,distance)
+		m.level = maxi(m.level,2 if distance<160 else 1)
+	var result := marks.values()
+	var first := 0
+	for j in result.size():
+		if result[j].distance<result[first].distance:
+			first = j
+	if first:
+		result.push_front(result.pop_at(first))
+	return result
+
+
+# 出生区域固定在本营附近。预留整批位置后才扣队列，传送另走 landings。
+static func street_places(d: Dictionary, origin: Vector2, count: int) -> Array:
+	var result := []
+	for offset in [0,1,-1,2,-2]:
+		var p := origin+Vector2(offset*M.PITCH,0)
+		if M.walkable(d.city.field,p) and vacant(d.units,p):
+			result.append(p)
+			if result.size()==count:
+				break
+	return result
+
+
+static func entry_places(d: Dictionary, origin: Vector2, count: int) -> Array:
+	var result := []
+	for ring in 4:
+		for j in maxi(1,ring*8):
+			var p := origin+Vector2.DOWN.rotated(PI*j/maxi(1,4*ring))*M.PITCH*ring
+			if M.legal(p) and M.clear(origin,p) and vacant(d.units,p) and result.all(func(q): return p.distance_squared_to(q)>=SPACING*SPACING):
+				result.append(p)
+				if result.size()==count:
+					return result
+	return []
+
+
+static func stance(d: Dictionary, u: Dictionary, behavior: String, goal: Vector2) -> void:
+	var op := "hold" if behavior=="defend" else behavior
+	Field.assign([u],op,goal)
+	if op in ["hold","rally"]:
+		u.intent.slot = _watch_slot(d,goal,u.reach>C.MELEE)
+
+
 static func danger(d: Dictionary) -> Dictionary:
 	var nearest := INF
 	var count := 0
@@ -72,16 +136,20 @@ static func spawn(d: Dictionary, u: Dictionary) -> void:
 	if u.parent_uid<0:
 		batch.x = setup.origin.x
 		batch.y = setup.origin.y
+	if d.city.field.has("wall_x"):
+		u.deployed = u.enemy or p.x>=M.GATE.x or u.parent_uid>=0
+		if u.enemy:
+			u.task = setup.get("task","press")
 	if u.enemy:
 		var post: bool = setup.post==1
-		Field.assign([u],"capture" if post else "attack",M.ALTAR if post else M.GATE)
+		var dest: Vector2 = M.GATE
+		if u.has("task"):
+			dest = setup.get("goal",Vector2(M.GATE.x,p.y))
+		Field.assign([u],"capture" if post else "attack",M.ALTAR if post else dest)
 		if post:
 			u.gather_until = -1
 	else:
-		var op: String = "hold" if setup.behavior=="defend" else setup.behavior
-		Field.assign([u],op,setup.pos)
-		if op in ["hold","rally"]:
-			u.intent.slot = _watch_slot(d,setup.pos,u.reach>C.MELEE)
+		stance(d,u,setup.behavior,setup.pos)
 
 
 # 为连续出门的同营守军保留原位。上一批离开或阵亡才复用它的落脚点。
@@ -91,6 +159,17 @@ static func _watch_slot(d: Dictionary, center: Vector2, rear: bool) -> Vector2:
 		if not other.enemy and other.intent.op in ["hold","rally"]:
 			var p: Vector2 = other.intent.slot
 			taken.append({"x":p.x,"y":p.y})
+	if d.city.field.has("wall_x"):
+		# 临墙排兵不把后排放到墙另一侧。中心被占时沿纵深和两翼继续展开。
+		for ring in 14:
+			for j in maxi(1,ring*8):
+				var delta := Vector2.LEFT.rotated(PI*j/maxi(1,4*ring))*M.PITCH*ring
+				var candidate := center+delta
+				if rear and center.x>=M.GATE.x+C.REAR_GAP:
+					candidate.x -= C.REAR_GAP
+				if (candidate.x<M.GATE.x)==(center.x<M.GATE.x) and M.walkable(d.city.field,candidate) and vacant(taken,candidate):
+					return candidate
+		return center
 	for depth in 4:
 		for column in [0,1,-1,2,-2,3,-3]:
 			var x := -C.REAR_GAP-depth*M.PITCH if rear else depth*M.PITCH
@@ -130,14 +209,14 @@ static func _enemy(b, u: Dictionary, nearest: Dictionary, by_id: Dictionary) -> 
 					if other.enemy and other.intent.op=="capture" and M.point(other).distance_to(M.ALTAR)>=M.POST_RADIUS:
 						waiting = true
 			if not waiting:
-				Field.assign([u],"attack",M.GATE)
+				Field.assign([u],"attack",Vector2(M.GATE.x,pos.y) if u.has("task") else M.GATE)
 	if u.kind in ["archer","enemy_mage"]:
 		u.erase("cover")
 		var guard := {}
 		var range2 := M.SIGHT*M.SIGHT
 		var heading := pos.direction_to(u.intent.pos)
 		for v in d.units:
-			if v.enemy and v.kind=="armored" and v.intent.op==u.intent.op:
+			if v.enemy and v.kind=="armored" and v.intent.op==u.intent.op and v.get("task")==u.get("task"):
 				var delta := M.point(v)-pos
 				if delta.dot(heading)>=0 and delta.length_squared()<range2:
 					guard = v
@@ -145,7 +224,7 @@ static func _enemy(b, u: Dictionary, nearest: Dictionary, by_id: Dictionary) -> 
 		if guard:
 			u.cover = guard.uid
 			var victim: Dictionary = by_id.get(guard.target,{})
-			if guard.engaged and victim and pos.distance_to(M.point(victim))<=u.reach:
+			if guard.engaged and victim and (not u.has("task") or victim.x>=M.GATE.x) and pos.distance_to(M.point(victim))<=u.reach:
 				return victim
 	if u.kind=="wolf":
 		if not nearest or nearest.reach<=C.MELEE or pos.distance_to(M.point(nearest))<=C.MELEE \
@@ -162,8 +241,17 @@ static func _enemy(b, u: Dictionary, nearest: Dictionary, by_id: Dictionary) -> 
 static func _action(b,u: Dictionary,opponents: Array,by_id: Dictionary) -> Array:
 	var d: Dictionary = b.d
 	var pos := M.point(u)
-	var target := _nearest(u,opponents)
+	var continuous := u.has("deployed")
+	var inside := continuous and pos.x<M.GATE.x
+	var target := {} if inside else _nearest(u,opponents)
 	if u.enemy:
+		if continuous and target:
+			var delta := M.point(target)-pos
+			# 侧队只迎击挡路、贴身或已在射程内的威胁。中场诱饵不改变行军方向。
+			if u.task=="flank" and delta.length()>u.reach and (delta.x>SPACING or delta.length()>M.POST_RADIUS or absf(delta.y)>M.PITCH*2):
+				target = {}
+			elif delta.length()>maxf(M.SIGHT,u.reach):
+				target = {}
 		target = _enemy(b,u,target,by_id)
 	var i: Dictionary = u.intent
 	var aim: Dictionary = by_id.get(i.target,{})
@@ -172,19 +260,27 @@ static func _action(b,u: Dictionary,opponents: Array,by_id: Dictionary) -> Array
 		i = u.intent
 	if i.op in ["move","attack_move","retreat","hold","rally"] and u.queue>=8 and pos.distance_to(i.slot)<M.PITCH*1.5:
 		for nearby in d.units:
-			if nearby.uid!=u.uid and nearby.enemy==u.enemy and M.point(nearby).distance_to(i.slot)<SPACING:
+			if nearby.uid!=u.uid and nearby.enemy==u.enemy and M.point(nearby).distance_to(i.slot)<SPACING and (not continuous or inside==(i.slot.x<M.GATE.x)):
 				i.slot = pos
 				break
-	if i.op in ["move","attack_move","retreat"] and pos.distance_to(i.slot)<=ARRIVE:
+	if i.op in ["move","attack_move","retreat"] and pos.distance_to(i.slot)<=ARRIVE and (not continuous or inside==(i.slot.x<M.GATE.x)):
 		i.op = "hold"
 		i.erase("bell")
 	var goal: Vector2 = i.slot
 	if i.op=="attack_move" or (i.op=="attack" and i.group < 0):
 		i.heading = pos.direction_to(goal)
 	var base := M.GATE if u.enemy else M.CAMP
+	if continuous and u.enemy:
+		base.y = pos.y
+		if i.op=="attack" and (pos.x<720 or u.engaged or u.queue>6 or u.has("waypoint")):
+			i.pos = base
+			i.slot = base
+			goal = base
+	if continuous and not u.enemy and i.op in ["move","attack_move","retreat","rally","hold"] and goal.x<M.GATE.x:
+		return [u,{},"",goal]
 	var building := ""
 	var attacking: bool = i.op=="attack" or (i.op=="focus" and i.target==0)
-	if attacking and (u.enemy or (d.camp_hp>0 and not d.wave.camp_invulnerable)) and pos.distance_to(base)<=u.reach:
+	if attacking and (u.enemy or (d.camp_hp>0 and not d.wave.camp_invulnerable)) and pos.distance_to(base)<=u.reach and (not continuous or M.clear(pos,base)):
 		building = "gate" if u.enemy else "camp"
 	var dist := pos.distance_to(M.point(target)) if target else INF
 	var chase := false
@@ -197,7 +293,7 @@ static func _action(b,u: Dictionary,opponents: Array,by_id: Dictionary) -> Array
 		"follow":
 			var behind: Vector2 = -aim.facing if aim.facing!=Vector2.ZERO else Vector2.LEFT
 			goal = M.point(aim)+behind*(C.REAR_GAP if u.reach<=C.MELEE else C.SCREEN_GAP)
-			if not M.legal(goal):
+			if not M.walkable(d.city.field,goal) or (continuous and (goal.x<M.GATE.x)!=(aim.x<M.GATE.x)):
 				goal = M.point(aim)
 			if dist>u.reach or pos.distance_to(goal)>M.GUARD:
 				target = {}
@@ -218,7 +314,7 @@ static func _action(b,u: Dictionary,opponents: Array,by_id: Dictionary) -> Array
 			chase = target and (dist<=maxf(M.SIGHT,u.reach) or (i.op=="attack" and not u.enemy and (d.camp_hp<=0 or d.wave.camp_invulnerable)))
 	if target and (chase or dist<=u.reach):
 		var victim := M.point(target)
-		if pos.distance_to(victim)<=u.reach and M.clear(pos,victim):
+		if not inside and pos.distance_to(victim)<=u.reach and M.clear(pos,victim):
 			if target.has("fog_until"):
 				b._end_fog(target)
 			if u.has("fog_until"):
@@ -233,7 +329,7 @@ static func _action(b,u: Dictionary,opponents: Array,by_id: Dictionary) -> Array
 	if u.has("cover") and not chase:
 		var guard: Dictionary = by_id[u.cover]
 		var behind := M.point(guard)+M.point(guard).direction_to(pos)*C.SCREEN_GAP
-		if M.legal(behind):
+		if M.legal(behind) and (not continuous or guard.engaged or behind.x<pos.x):
 			goal = behind
 	if u.enemy:
 		var raid := Tactics.flank(d.wave)
@@ -281,7 +377,7 @@ static func _stride(b,u: Dictionary,group: Array,by_id: Dictionary,goal: Vector2
 	return speed*C.STEP
 
 
-static func _route(u: Dictionary, pos: Vector2, goal: Vector2) -> Vector2:
+static func _route(u: Dictionary, pos: Vector2, goal: Vector2, field := {}) -> Vector2:
 	# 仅桥上会车靠右。入口外先排成单列，桥外仍走可见图。
 	var bridge := M.BRIDGE
 	var east := goal.x>pos.x
@@ -297,12 +393,12 @@ static func _route(u: Dictionary, pos: Vector2, goal: Vector2) -> Vector2:
 			return entry
 		if M.clear(pos,exit):
 			return exit
-	if M.clear(pos,goal):
+	if M.visible(field,pos,goal):
 		u.erase("waypoint")
 		return goal
-	if u.has("waypoint") and pos.distance_to(u.waypoint)>1 and M.clear(pos,u.waypoint) and goal.distance_to(u.route_goal)<M.PITCH:
+	if u.has("waypoint") and pos.distance_to(u.waypoint)>1 and M.visible(field,pos,u.waypoint) and goal.distance_to(u.route_goal)<M.PITCH:
 		return u.waypoint
-	var path := M.path(pos,goal)
+	var path := M.route(field,pos,goal)
 	if path.size()<2:
 		return pos
 	u.route_goal = goal
@@ -323,7 +419,14 @@ static func _move(d: Dictionary,u: Dictionary,goal: Vector2,stride: float) -> vo
 	var pos := M.point(u)
 	if stride<=0 or pos.distance_to(goal)<1:
 		return
-	var waypoint := _route(u,pos,goal)
+	var field: Dictionary = d.city.field
+	if u.has("deployed") and not u.enemy:
+		# 从墙内沿巡防路换防，到达目标纵深再穿墙。回撤则先在当前纵深越墙。
+		if pos.x<M.GATE.x and goal.x>=M.GATE.x and absf(goal.y-pos.y)>M.PITCH:
+			goal = Vector2(34,goal.y)
+		elif pos.x>=M.GATE.x and goal.x<M.GATE.x:
+			goal = Vector2(34,pos.y)
+	var waypoint := _route(u,pos,goal,field)
 	var direction := pos.direction_to(waypoint)
 	if direction==Vector2.ZERO:
 		return
@@ -336,7 +439,9 @@ static func _move(d: Dictionary,u: Dictionary,goal: Vector2,stride: float) -> vo
 	for turn in TURNS:
 		var travel := direction.rotated(turn*side)
 		var next := pos+travel*minf(stride,pos.distance_to(waypoint))
-		if not M.legal(next) or not M.clear(pos,next):
+		if (u.enemy and next.x<M.GATE.x) or not M.walkable(field,next) or not M.visible(field,pos,next):
+			continue
+		if u.has("deployed") and pos.x<M.GATE.x and goal.x<M.GATE.x and next.x>=M.GATE.x:
 			continue
 		var obstacle := _blocker(nearby,pos,next)
 		if obstacle:
@@ -373,7 +478,8 @@ static func advance(b) -> Dictionary:
 	var teams := [[],[]]
 	for u in d.units:
 		by_id[u.uid] = u
-		teams[int(u.enemy)].append(u)
+		if not u.has("deployed") or u.x>=M.GATE.x:
+			teams[int(u.enemy)].append(u)
 		if u.intent.op=="attack_move" or (u.intent.op=="attack" and u.intent.group < 0):
 			groups.get_or_add(u.intent.group,[]).append(u)
 		if u.has("fog_until") and d.tick>=u.fog_until:
@@ -384,7 +490,7 @@ static func advance(b) -> Dictionary:
 			Field.Squads.regroup(b,u,by_id)
 		var a := _action(b,u,teams[int(not u.enemy)],by_id)
 		# 轻点移动或点杀允许绕路，连续被封住才攻击实际挡路者。
-		if u.queue>=8 and not a[1] and not a[2] and u.intent.op in ["move","focus","retreat"]:
+		if (not u.has("deployed") or (u.x>=M.GATE.x and u.intent.pos.x>=M.GATE.x)) and u.queue>=8 and not a[1] and not a[2] and u.intent.op in ["move","focus","retreat"]:
 			var block := _nearest(u,teams[int(not u.enemy)])
 			if block and M.point(u).distance_to(M.point(block))<=u.reach and M.clear(M.point(u),M.point(block)):
 				a[1] = block
@@ -414,7 +520,9 @@ static func advance(b) -> Dictionary:
 		var u: Dictionary = a[0]
 		if not u.engaged and not a[2]:
 			_move(d,u,a[3],_stride(b,u,groups.get(u.intent.group,[]),by_id,a[3]))
-		if not u.enemy and M.point(u).distance_to(M.CAMP)<M.SIGHT:
+		if not u.get("deployed",true) and u.x>=M.GATE.x:
+			u.deployed = true
+		if not u.enemy and (u.x>1300 if u.has("deployed") else M.point(u).distance_to(M.CAMP)<M.SIGHT):
 			for row in d.wave.plan:
 				if row.actual_tick<0 and not row.cancelled and M.point(u).distance_to(row.pos)<=maxf(u.reach,C.SCREEN_GAP):
 					pressing[row.lane] = true
