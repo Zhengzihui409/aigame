@@ -9,6 +9,8 @@ uniform vec2 pad;
 uniform vec2 gate;
 uniform vec2 camp;
 uniform vec2 spur;
+uniform bool interior = false;
+uniform float west;
 
 vec2 hash2(vec2 p) {
 	vec3 a = fract(p.xyx * vec3(.1031, .1030, .0973));
@@ -61,8 +63,18 @@ void fragment() {
 	vec2 bend = vec2(0.,42.*sin(p.x*.0067)*sin(p.x*.002));
 	float way = min(track(p+bend,gate,camp,113.), track(p-bend,gate+vec2(195.,0.),spur,80.)+.18);
 	way = min(way,track(p-bend,spur,camp-vec2(220.,0.),75.)+.19);
+	if (interior && p.x<gate.x) {
+		// Parallel patrol street with two branches at the actual camp doors.
+		vec2 lane = p + vec2(7.*sin(p.y*.014),4.*sin(p.x*.024));
+		way = min(way, abs(lane.x+46.)/61.);
+		way = min(way, track(lane,vec2(-733.,557.),vec2(-46.,557.),49.));
+		way = min(way, track(lane,vec2(-733.,759.),vec2(-46.,759.),49.));
+		way = min(way, abs(lane.x+733.)/47.);
+		way = min(way, track(lane,vec2(-733.,265.),vec2(-46.,265.),62.));
+		way = min(way, track(lane,vec2(-733.,1025.),vec2(-46.,1025.),62.));
+	}
 	float worn = 1.-smoothstep(.28,1.34,way+(grain-.5)*3.2);
-	float edge = min(min(bounds.y-p.y,p.y),min(camp.x-p.x,p.x-gate.x));
+	float edge = min(min(bounds.y-p.y,p.y),min(camp.x-p.x,p.x-(interior ? west : gate.x)));
 	float shades = smoothstep(-50.,190.,edge+110.*(grain-.5));
 	vec3 earth = brush(pigment,stroke*.92,vec2(168.,265.),vec2(244.,32.));
 	vec3 moss = brush(pigment,stroke*1.17,vec2(174.,189.),vec2(217.,31.));

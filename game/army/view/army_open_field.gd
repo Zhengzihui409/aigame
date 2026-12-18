@@ -24,6 +24,7 @@ const CLIPS := [
 	[179,359,172,341,186,350,185,339,194,350,202,331,212,327,211,340,227,331,214,350,230,347,220,360],
 	[35,210,29,201,39,206,36,196,46,202,47,192,54,203,66,198,58,207,71,202,63,212],
 ]
+var wall := preload("res://army/view/army_rampart.gd").new()
 var xf: Transform2D
 var land: Rect2
 var solids: Array = []
@@ -31,6 +32,7 @@ var _key := []
 var overview := {}
 var _brush := Node2D.new()
 var _detail := Node2D.new()
+var _deck := Node2D.new()
 var _scatter := Scatter.new()
 var _streams := []
 var _layout := {}
@@ -47,6 +49,15 @@ func _init() -> void:
 	_brush.material = paint
 	add_child(_brush)
 	add_child(_detail)
+	# The deck's many brush marks should be culled as one when fighting
+	# at the far wall. Keep legacy ordering inside the original shore layer.
+	add_child(_deck)
+	_deck.draw.connect(func():
+		if wall.visible and _streams.size()==2:
+			_bridge(_deck,_streams[0],_streams[1]))
+	add_child(wall.east)
+	wall.east.visible = false
+	add_child(wall)
 	_brush.draw.connect(_floor)
 	_detail.draw.connect(_shore)
 
@@ -54,14 +65,16 @@ func _init() -> void:
 func configure(layout: Dictionary, city: Transform2D, width: float, theme: String) -> void:
 	var spur: Vector2 = layout.posts[0].pos if layout.posts else layout.gate
 	var key := [layout.bounds,layout.gate,layout.camp,layout.obstacles,width,theme,spur]
+	if layout.has("wall_x"):
+		key.append_array([layout.wall_x,layout.yard,layout.home_obstacles,layout.exits])
 	if key == _key:
 		return
 	_key = key.duplicate(true)
 	_layout = layout
 	xf = Transform2D(Vector2.RIGHT*SCALE.x,Vector2.DOWN*SCALE.y,city*Citadel.ARCH-layout.gate*SCALE)
 	land = xf*layout.bounds
-	# The city still uses painted street coordinates. Express both plates
-	# in field space so the same inverse works on either side of the arch.
+	# Legacy streets use the painted plate. Continuous fields use the
+	# simulator's actual yard and the same inverse on either side.
 	var to_world := xf.affine_inverse()
 	overview = {"bounds":layout.bounds,"gate":layout.gate,"camp":layout.camp,
 		"yard":to_world*Rect2(-width,0,width,720),"roads":[],
@@ -69,7 +82,23 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 	for road in Citadel.road_segments():
 		overview.roads.append(PackedVector2Array([to_world*(city*road[0]),to_world*(city*road[1])]))
 	var paint := _brush.material as ShaderMaterial
+	wall.visible = layout.has("wall_x")
+	wall.east.visible = wall.visible
+	paint.set_shader_parameter("interior",wall.visible)
 	_margin = Vector2(width/SCALE.x+8,300)
+	if wall.visible:
+		wall.configure(layout,xf)
+		overview.yard = layout.yard
+		overview.wall_x = layout.wall_x
+		overview.home_obstacles = layout.home_obstacles.duplicate()
+		overview.exits = layout.exits.duplicate()
+		overview.roads.clear()
+		for x in [-733,-46]:
+			overview.roads.append(PackedVector2Array([Vector2(x,layout.yard.position.y),Vector2(x,layout.yard.end.y)]))
+		for y in [265,557,759,1025]:
+			overview.roads.append(PackedVector2Array([Vector2(-733,y),Vector2(-46,y)]))
+		_margin.x = maxf(_margin.x,absf(layout.yard.position.x)+180.)
+		paint.set_shader_parameter("west",layout.yard.position.x)
 	paint.set_shader_parameter("pad",_margin)
 	paint.set_shader_parameter("bounds",layout.bounds.size)
 	paint.set_shader_parameter("gate",layout.gate)
@@ -85,9 +114,10 @@ func configure(layout: Dictionary, city: Transform2D, width: float, theme: Strin
 			_streams.append(area)
 			overview.water.append(layout.obstacles[i])
 		else:
-			solids.append({"box":area,"depth":area.end.y,"stone":i!=0})
+			solids.append({"box":area,"depth":area.end.y,"stone":i!=0,"rubble":_rubble(area,i!=0)})
 	_brush.queue_redraw()
 	_detail.queue_redraw()
+	_deck.queue_redraw()
 
 
 func _floor_rect() -> Rect2:
@@ -149,6 +179,11 @@ class Scatter:
 		shadows.clear()
 		if points.is_empty():
 			return
+		var mesh := bake()
+		retained.append(mesh)
+		c.draw_mesh(mesh,CUTS)
+
+	func bake() -> ArrayMesh:
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = points
@@ -157,12 +192,11 @@ class Scatter:
 		arrays[Mesh.ARRAY_COLOR] = colors
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		retained.append(mesh)
-		c.draw_mesh(mesh,CUTS)
 		points.clear()
 		coords.clear()
 		indices.clear()
 		colors.clear()
+		return mesh
 
 
 class OpenClips:
@@ -222,10 +256,10 @@ func _shore() -> void:
 	for side in [-1,1]:
 		var y := land.position.y if side < 0 else land.end.y
 		for j in 84:
-			var base := Vector2(_random.randf_range(left,right+340),y+side*_random.randf_range(28,175))
+			var base := Vector2(_random.randf_range((xf*_layout.yard.position).x if wall.visible else left,right+340),y+side*_random.randf_range(28,175))
 			var width := _random.randf_range(42,157)
 			_shade(c,base,Vector2(width*1.52,width*0.41))
-			_stamp(c,_random.randi_range(0,6),base,width,Color("a5bacd"))
+			_stamp(c,_random.randi_range(0,3 if wall.visible else 6),base,width,Color("a5bacd"))
 	for j in 134:
 		var y := _random.randf_range(land.position.y-90,land.end.y+130)
 		var offset := _random.randf_range(38,315)
@@ -233,7 +267,7 @@ func _shore() -> void:
 			offset = _random.randf_range(30,66)
 		var p := Vector2(right+offset,y)
 		_shade(c,p,Vector2(172,60))
-		_stamp(c,j%7,p,_random.randf_range(37,117),Color("aab8c9cc"))
+		_stamp(c,j%4 if wall.visible else j%7,p,_random.randf_range(37,117),Color("aab8c9cc"))
 	for j in 107:
 		var p := Vector2(_random.randf_range(left,right),_random.randf_range(land.position.y,land.end.y))
 		var scale := _random.randf_range(13,39)
@@ -262,13 +296,29 @@ func _shore() -> void:
 	for r in _streams:
 		_water(c,r)
 	_scatter.flush(c)
-	if _streams.size()==2:
+	if not wall.visible and _streams.size()==2:
 		_bridge(c,_streams[0],_streams[1])
 	var shade: Color = Landscape.AIR.get(Landscape.THEMES.get(_key[5],_key[5]),Landscape.AIR.fog_crossing)[0]
-	c.draw_rect(land.grow(370),shade)
+	c.draw_rect(_floor_rect() if wall.visible else land.grow(370),shade)
 
 
 func _slab(c: Node2D, p: Vector2, s: Vector2, tint: Color) -> void:
+	if wall.visible:
+		# Whole weathered cobbles taken from the open courtyard. Vary the
+		# silhouette and fade to moss where the approach meets the road.
+		var q := p+Vector2(_random.randf_range(-3,3),_random.randf_range(-2,2))
+		var w := s.x*.52
+		var h := s.y*.52
+		var r := _random.randf_range(-.17,.17)
+		var uv := Rect2(465+_random.randi_range(0,3)*56,611+_random.randi_range(0,1)*26,62,25)
+		var down := Vector2(-3,h)
+		var side := Vector2(w,r*h)
+		var ink := Color(tint,tint.a*.77)
+		var edge := Color(ink,tint.a*.29)
+		var tex := YARD.get_size()
+		c.draw_primitive([q-down-side,q-down+side,q+down+side,q+down-side],[ink,edge,ink,ink],
+			[uv.position/tex,Vector2(uv.end.x,uv.position.y)/tex,uv.end/tex,Vector2(uv.position.x,uv.end.y)/tex],YARD)
+		return
 	var jitter := Vector2(_random.randf_range(-2,2),_random.randf_range(-1,1))
 	var a := p-s*0.5+jitter
 	var b := a+Vector2(s.x-2,0)
@@ -288,10 +338,23 @@ func _water(c: Node2D, r: Rect2) -> void:
 	# The stream can only occupy a blocking rectangle. Small ragged stone
 	# lips dress its bounds. Lower the water under the open bridge deck.
 	var row := r.size.y/5.0
-	for k in 5:
-		var offset := _random.randf_range(139,256)
-		var q := Rect2(r.position+Vector2(0,row*k),Vector2(r.size.x,row+1))
-		Landscape._quad(c,q,[Color("84bfde")],CUTS,Rect2(offset/650.,216./365.,49./650.,10./365.))
+	if wall.visible:
+		# Feather overlapping ripples. Stop UVs short of the bridge on CUTS.
+		var clear := Color("84afc2",0.)
+		var blue := Color("84afc2")
+		for k in 6:
+			var x := _random.randf_range(318,485)
+			var q := Rect2(r.position+Vector2(0,row*(k-1)),Vector2(r.size.x,row+1))
+			if k>0:
+				Landscape._quad(c,q,[clear,clear,blue,blue],CUTS,Rect2(x/1600.,528/900.,205/1600.,15/900.))
+			if k<5:
+				q.position.y += row
+				Landscape._quad(c,q,[blue,blue,clear,clear],CUTS,Rect2(x/1600.,543/900.,205/1600.,13/900.))
+	else:
+		for k in 5:
+			var offset := _random.randf_range(139,256)
+			var q := Rect2(r.position+Vector2(0,row*k),Vector2(r.size.x,row+1))
+			Landscape._quad(c,q,[Color("84bfde")],CUTS,Rect2(offset/650.,216./365.,49./650.,10./365.))
 	for j in 42:
 		var theta := TAU*(j+_random.randf_range(-.44,.44))/42
 		var dir := Vector2.from_angle(theta)
@@ -300,35 +363,74 @@ func _water(c: Node2D, r: Rect2) -> void:
 		_stamp(c,6 if j%5 == 0 else j%4,p+Vector2.DOWN*_random.randf_range(5,23),_random.randf_range(37,81),Color("b5cccd"))
 
 
-func _bridge(c: Node2D, a: Rect2, b: Rect2) -> void:
-	var x := maxf(a.position.x,b.position.x)
-	var gap := Rect2(x,a.end.y,minf(a.end.x,b.end.x)-x,b.position.y-a.end.y)
+func _bridge(c: Node2D, north: Rect2, south: Rect2) -> void:
+	var x := maxf(north.position.x,south.position.x)
+	var gap := Rect2(x,north.end.y,minf(north.end.x,south.end.x)-x,south.position.y-north.end.y)
 	if not gap.has_area():
 		return
 	gap = gap.grow_individual(24,0,24,0)
 	_shade(c,gap.get_center(),gap.size*1.8)
-	_scatter.flush(c)
-	c.draw_rect(gap,Color("46434a"))
+	if not wall.visible:
+		_scatter.flush(c)
 	var slab := gap.size/Vector2(10,5)
-	for i in 5:
-		for j in 10:
-			var p := gap.position+slab*Vector2(j+0.5,i+0.5)
-			_slab(c,p,slab+Vector2.ONE,Color("dfd7d6"))
+	if wall.visible:
+		# Unskew the original stone bridge and blend both ends into the
+		# scattered approach. All five bands refer to one continuous span.
+		var top := gap.position
+		var side := Vector2(0,gap.size.y)
+		var marks := [0.,.14,.37,.63,.86,1.]
+		var clear := Color("c2bebb",0.)
+		var tint := Color("cac6bf")
+		for j in range(1,marks.size()):
+			var a: float = marks[j-1]
+			var b: float = marks[j]
+			var start := top+Vector2(gap.size.x*a,0)
+			var end := top+Vector2(gap.size.x*b,0)
+			var left := clear if j==1 else tint
+			var right := clear if j==5 else tint
+			var u := Vector2(791+27*a,470+126*a)
+			var v := Vector2(791+27*b,470+126*b)
+			var width := Vector2(74,0)
+			var size := CUTS.get_size()
+			c.draw_primitive([start,end,end+side,start+side],[left,right,right,left],
+				[u/size,v/size,(v+width)/size,(u+width)/size],CUTS)
+		for i in 5:
+			for j in [0,9]:
+				var p := gap.position+slab*Vector2(j+0.5,i+0.5)
+				for k in _random.randi_range(2,5):
+					var fade := Color("ccc0aa",.86-.2*k)
+					_slab(c,p+Vector2(k*slab.x*(-1 if j==0 else 1),0),slab,fade)
+	else:
+		c.draw_rect(gap,Color("46434a"))
+		for i in 5:
+			for j in 10:
+				var p := gap.position+slab*Vector2(j+0.5,i+0.5)
+				_slab(c,p,slab+Vector2.ONE,Color("dfd7d6"))
+	var highlights := PackedVector2Array()
 	for y in [gap.position.y,gap.end.y]:
 		for j in 10:
 			var p := Vector2(gap.position.x+slab.x*(j+0.5),y)
 			var h := 22.0 if j in [0,9] else 10.0
+			if wall.visible:
+				var w := slab.x
+				var out := Rect2(p-Vector2(w*.51,h),Vector2(w*1.03,h+6))
+				if j in [0,9]:
+					c.draw_texture_rect_region(CUTS,out,Rect2(752,449,26,39))
+				else:
+					c.draw_texture_rect_region(YARD,out,Rect2(1340+32*(j%4),351,34,21))
+					highlights.append_array([out.position,out.position+Vector2(out.size.x,0)])
+				continue
 			Landscape._quad(c,Rect2(p-Vector2(slab.x*0.5,h),Vector2(slab.x,h+4)),[Color("dde1eb")],YARD,Rect2(.837,.39,.038,.029))
 			_slab(c,p-Vector2(0,h),Vector2(slab.x,10),Color("b7b6c0"))
 			Landscape._quad(c,Rect2(p.x+slab.x*.5,p.y-h,1.5,h),[DARK],YARD,Rect2(.83,.39,.004,.033))
+	if highlights:
+		c.draw_multiline(highlights,Color("cabda4"),1.4,true)
 
 
-func scenery(c: Node2D, item: Dictionary) -> void:
-	var r: Rect2 = item.box
-	var tint := Color.WHITE
-	if item.get("obscures",false):
-		tint.a = 0.44
-	if item.stone:
+# Merge the clipped stones once. A character behind them only changes tint.
+func _rubble(r: Rect2, stone: bool) -> ArrayMesh:
+	var batch := Scatter.new()
+	if stone:
 		for j in 4:
 			var y := r.position.y+r.size.y*(j+1)/4
 			for k in 4:
@@ -338,7 +440,20 @@ func scenery(c: Node2D, item: Dictionary) -> void:
 				p += Vector2(10*sin(k+j*8),12*cos(j*3+k*4))
 				if k==1 and j==2:
 					size *= 1.67
-				_stamp(c,(j*3+k)%4,p,size,Color(tint,tint.a*.92))
+				batch.add((j*3+k)%4,p,size,Color(Color.WHITE,.92))
+	else:
+		for j in 4:
+			batch.add(j,Vector2(r.position.x+r.size.x*(j+.5)/4,r.end.y-14*sin(j)),r.size.x*.3,Color.WHITE)
+	return batch.bake()
+
+
+func scenery(c: Node2D, item: Dictionary) -> void:
+	var r: Rect2 = item.box
+	var tint := Color.WHITE
+	if item.get("obscures",false):
+		tint.a = 0.44
+	if item.stone:
+		c.draw_mesh(item.rubble,CUTS,Transform2D.IDENTITY,tint)
 		return
 	# Use the lit, broken face from the courtyard wall. Break the diagonal
 	# at the battered tower. Keep rubble distributed over the whole collider.
@@ -356,8 +471,7 @@ func scenery(c: Node2D, item: Dictionary) -> void:
 		_stamp(c,2,p+size*Vector2(.66,.9),size.x*.6,tint)
 	var ruin := Rect2(r.position+Vector2(-8,-74),Vector2(r.size.x+16,r.size.x*.84))
 	Art.draw_structure_wc(c,"keep_ruin_stone",ruin,tint)
-	for j in 4:
-		_stamp(c,j,Vector2(r.position.x+r.size.x*(j+.5)/4,r.end.y-14*sin(j)),r.size.x*.3,tint)
+	c.draw_mesh(item.rubble,CUTS,Transform2D.IDENTITY,tint)
 
 
 static func ring(c: Node2D, p: Vector2, radius: Vector2, color: Color, fraction := 1., broken := false) -> void:

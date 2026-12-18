@@ -103,11 +103,15 @@ func _add(kind: String, p: Vector2, span: float, q := Vector2.ZERO, tint := ICE,
 	cursor = (cursor+1)%LIMIT
 
 
+func _city_point(city: Dictionary, point: Vector2) -> Vector2:
+	return point+Vector2(0,275) if city.get("field",{}).has("wall_x") else point
+
+
 func _home(city: Dictionary, kind := "altar") -> Vector2:
 	for id in city.get("plots",[]):
 		if city.buildings.get(id,{}).get("kind") == kind:
-			return Citadel.anchor(id,city)
-	return HOME
+			return _city_point(city,Citadel.anchor(id,city))
+	return _city_point(city,HOME)
 
 
 static func siege_anchor(key: String, lane: int) -> Vector2:
@@ -144,6 +148,8 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 					boss_arrive[id] = clock+0.68
 					_add("arrival",Vector2(e.x,e.y),0.95,Vector2.ZERO,Color("be644e"),id)
 			"city_build","city_upgrade","barrack_assign","barrack_switch","city_repair":
+				if e.type == "city_repair" and city.get("field",{}).has("wall_x"):
+					continue
 				var pos := HOME
 				var tint := Color("ffd38a")
 				if e.type != "city_repair":
@@ -156,7 +162,7 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 					pos = Citadel.anchor(key,city)
 					if not pos.is_finite():
 						continue
-				_add("construction",pos,0.84,Vector2.ZERO,tint)
+				_add("construction",_city_point(city,pos),0.84,Vector2.ZERO,tint)
 			"hit","gate_hit","post_hit","camp_hit":
 				attack[id] = clock+0.28
 				var impact: Vector2
@@ -168,7 +174,10 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 					impact = _at(e.target)
 				else:
 					var key: String = e.type.trim_suffix("_hit")
-					impact = contact.call(key,lane) if contact.is_valid() else siege_anchor(key,lane)
+					if key == "gate" and e.has("pos") and city.get("field",{}).has("wall_x"):
+						impact = e.pos
+					else:
+						impact = contact.call(key,lane) if contact.is_valid() else siege_anchor(key,lane)
 					siege = key+str(lane) if key == "post" else key
 					shakes[siege] = clock+0.24
 				# Retain the target UID as well as the last known impact. The
@@ -177,16 +186,17 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 				_add("spark",impact,0.22,Vector2.ZERO,Color("d88e74"),victim,id,siege)
 				if last_seen.has(id):
 					var actor: Dictionary = last_seen[id]
+					var origin: Vector2 = e.get("from",_at(id)) if siege=="gate" and city.get("field",{}).has("wall_x") else _at(id)
 					var tint := Color("e4beac") if actor.enemy else Color("dbe1dd")
 					match actor.kind:
 						"archer":
-							_add("arrow",_at(id),0.18,impact,Color("d4caba"),victim,id,siege)
+							_add("arrow",origin,0.18,impact,Color("d4caba"),victim,id,siege)
 						"spider","enemy_spider","boss_broodmother":
-							_add("shot",_at(id),0.18,impact,Color("a7bf86"),victim,id,siege)
+							_add("shot",origin,0.18,impact,Color("a7bf86"),victim,id,siege)
 						"necromancer","enemy_mage","boss_crypt_lich":
-							_add("shot",_at(id),0.18,impact,Color("9dcbd8"),victim,id,siege)
+							_add("shot",origin,0.18,impact,Color("9dcbd8"),victim,id,siege)
 						_:
-							_add("slash",_at(id),0.14,impact,tint,victim,id,siege)
+							_add("slash",origin,0.14,impact,tint,victim,id,siege)
 			"furnace_distill":
 				_add(e.type,Vector2(e.x,e.y),1.1,_home(city,"furnace"),FROST)
 			"boss_enrage":
@@ -265,7 +275,7 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 					if e.get("eligible",true):
 						_add("return",_at(id),1.8,_home(city),ICE,id)
 					else:
-						_add("withdraw",_at(id),1.25,HOME,ICE,id)
+						_add("withdraw",_at(id),1.25,_city_point(city,HOME),ICE,id)
 			"wave_end":
 				if e.result in ["VICTORY_BREACH","VICTORY_SIEGE"]:
 					_add("breach",city.field.camp if city.has("field") else siege_anchor("breach",0),1.3,Vector2.ZERO,RED,0,-1,"camp")
@@ -658,7 +668,7 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 			continue
 		var fade := 1.0-t
 		var impact: Vector2 = f.p if f.type == "spark" else f.q
-		if f.type in ROUTINE and last_seen.has(f.seed_id):
+		if f.siege == "" and f.type in ROUTINE and last_seen.has(f.seed_id):
 			impact = _at(f.seed_id)
 			if f.type == "spark":
 				p = project.call(impact)
@@ -748,10 +758,15 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 				var contact: Vector2 = project.call(impact)+(shift if f.siege != "" else Vector2(0,-32))
 				var dir := p.direction_to(contact)
 				var prev := contact-dir.rotated(-1.06+t)*18
-				for i in range(1,10):
-					var q := contact-dir.rotated(-1.06+t+i*0.16)*18
-					Ink.line(c,prev,q,col,sin(i*PI/10)*2.7,true)
+				var tip := prev
+				# One tapered strip, no overlapping line caps at every vertex.
+				for i in range(1,8):
+					var axis := dir.rotated(-1.06+t+i*.21)
+					var q := contact-axis*18
+					var inner := q+axis*sin(i*PI/7)*3.
+					c.draw_primitive([prev,q,inner,tip],[col],[])
 					prev = q
+					tip = inner
 			"return","withdraw","shot","arrow":
 				var home: bool = f.type in ["return","withdraw"]
 				var target: Vector2 = project.call(impact)
@@ -819,7 +834,8 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 					var dir := Vector2.from_angle(i*2.4+f.seed_id)*size*(0.65+0.17*(i%4))
 					var head := p+dir*t+Vector2(0,t*t*size*0.7)
 					Ink.line(c,head,head-dir*0.31,Color("e8be8d",fade) if i%2 else col,1.7 if size < 32 else 2.5,true)
-					Ink.circle(c,head,1.1 if size < 32 else 1.5,Color(Color.WHITE,fade))
+					var v := Vector2(1.2,1.2)
+					c.draw_primitive([head-v,head+v.orthogonal(),head+v,head-v.orthogonal()],[Color(Color.WHITE,fade)],[])
 	for web in webs:
 		c.draw_texture_rect(WEB,web[0],false,web[1])
 	for light in lights:

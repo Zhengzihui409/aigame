@@ -106,6 +106,9 @@ static func projection(width: float) -> Transform2D:
 
 
 func _city_projection() -> Transform2D:
+	if _layout.has("wall_x"):
+		return Transform2D(Vector2.RIGHT*OpenField.SCALE.x,Vector2.DOWN*OpenField.SCALE.y,
+			Vector2(0,360)-Citadel.ARCH*OpenField.SCALE)
 	return Landscape.city_projection(_width,_projection)
 
 
@@ -120,16 +123,18 @@ func field_overview() -> Dictionary:
 
 func _sync_layout() -> void:
 	var next: Dictionary = _state.get("field",_state.get("city",{}).get("field",{}))
-	var changed := next.is_empty() != _layout.is_empty()
+	var changed := next.is_empty() != _layout.is_empty() or next.has("wall_x") != _layout.has("wall_x")
 	_layout = next
+	_open.visible = not _layout.is_empty()
+	if _open.visible:
+		_open.configure(_layout,_city_projection(),_width,_state.wave.get("theme",""))
 	if changed:
+		_street.visible = not _layout.has("wall_x")
+		_street.queue_redraw()
 		_ground.queue_redraw()
 		_cam_y = 0
 		_view = 1
 		_cam_x = min_camera_x() if _in_city else field_camera_x()
-	_open.visible = not _layout.is_empty()
-	if _open.visible:
-		_open.configure(_layout,_city_projection(),_width,_state.wave.get("theme",""))
 
 
 func _map(p: Vector2) -> Vector2:
@@ -168,7 +173,7 @@ func set_viewport_size(size: Vector2) -> void:
 	_projection = projection(_width)
 	if _layout:
 		_sync_layout()
-		if _in_city:
+		if _in_city and not _layout.has("wall_x"):
 			_cam_x = min_camera_x()
 	gate_road_min = 96.0*(_width/1280.0)
 	_exiting.clear()
@@ -199,11 +204,15 @@ func focus_world(pos: Vector2) -> void:
 	if _layout and pos.is_finite():
 		var center := _map(pos)-Vector2(_width,720)*0.5
 		_cam_y = center.y
-		set_camera_x(maxf(center.x,-_width*.5+_width*.24/_view))
+		set_camera_x(center.x if _layout.has("wall_x") else maxf(center.x,-_width*.5+_width*.24/_view))
 
 
 func browse_world(pos: Vector2, outside := false) -> void:
 	if not _layout or not pos.is_finite():
+		return
+	if outside and _layout.has("wall_x"):
+		_cam_y = _map(pos).y-360
+		set_camera_x(maxf(_map(pos).x-_width*.5,-_width*.5+_width*.22/_view))
 		return
 	if outside or pos.x>=_layout.gate.x:
 		focus_world(pos)
@@ -219,6 +228,8 @@ func visible_world_rect() -> Rect2:
 
 
 func min_camera_x() -> float:
+	if _layout.has("wall_x"):
+		return _map(_layout.yard.position).x-148+_width*.5*(1./_view-1.)
 	if _layout:
 		return -_width+_width*0.5*(1.0/_view-1.0)
 	return -C.MAP_WIDTH-_camera_extra()
@@ -251,7 +262,9 @@ func city_camera_ratio() -> float:
 
 func set_camera_x(x: float) -> void:
 	_cam_x = clampf(x,min_camera_x(),max_camera_x())
-	if not _in_city and city_camera_ratio() >= 0.48:
+	if _layout.has("wall_x"):
+		_in_city = _cam_x+_width*.5 < _map(_layout.gate).x
+	elif not _in_city and city_camera_ratio() >= 0.48:
 		_in_city = true
 	elif _in_city and city_camera_ratio() <= 0.30:
 		_in_city = false
@@ -343,7 +356,7 @@ func _position_layers() -> void:
 	if _layout:
 		_cam_x = clampf(_cam_x,min_camera_x(),max_camera_x())
 		var half := 360/_view
-		var city_weight := smoothstep(0.30,0.88,city_camera_ratio())
+		var city_weight := 0. if _layout.has("wall_x") else smoothstep(0.30,0.88,city_camera_ratio())
 		var street_limit := maxf(0,360-half)
 		var low := lerpf(_open.land.position.y-210+half-360,-street_limit,city_weight)
 		var high := lerpf(_open.land.end.y+185-half-360,street_limit,city_weight)
@@ -501,6 +514,8 @@ func set_preview_state(snapshot: Dictionary) -> void:
 		if previous.get("cards",{}) != city.get("cards",{}) or snapshot.get("forging",false):
 			_citadel.busy(Citadel.FIXED.workshop)
 		if city.gate_hp > previous.gate_hp:
+			if _layout.has("wall_x"):
+				_open.wall.repair(_fx.clock)
 			_repaired = true
 		for id in city.buildings:
 			if previous.buildings.get(id,{}) != city.buildings[id]:
@@ -553,6 +568,7 @@ func bind(battle) -> void:
 	_exiting.clear()
 	_march_fraction = 0.0
 	_fx = Effects.new()
+	_open.wall.reset_impacts()
 	_state = {}
 	_preview = false
 	_actors.reset()
@@ -597,6 +613,10 @@ func _refresh(delta := 0.0) -> void:
 				_formation_targets(previous)
 			# last_seen holds references. Gliding updates those same objects.
 			_fx.remember(_state.units)
+			if _layout.has("wall_x") and previous.is_empty():
+				_open.wall.restore(_state)
+				# A cold snapshot already displays the completed simulation step.
+				_march_fraction = C.STEP
 			_march_fraction -= (_state.tick-previous.get("tick",_state.tick))*C.STEP
 			_cached_tick = _state.tick
 			_cached_unit_count = _state.units.size()
@@ -1097,6 +1117,8 @@ func consume_events(events: Array) -> void:
 			_repaired = true
 		elif e.type == "furnace_distill":
 			_citadel.flare_furnace()
+	if _layout.has("wall_x"):
+		_open.wall.record(events,_fx.clock)
 	_fx.consume(events,city,_siege_contact)
 	sync_state()
 
@@ -1139,7 +1161,8 @@ func _gem(canvas: Node2D, p: Vector2, r: float, color: Color) -> void:
 
 func _terrain() -> void:
 	if _layout:
-		_open.courtyard(_ground,_width)
+		if not _layout.has("wall_x"):
+			_open.courtyard(_ground,_width)
 		return
 	Landscape.paint(_ground,_projection,_width,_view)
 
@@ -1706,7 +1729,8 @@ func _field_targets(previous: Dictionary) -> void:
 		if not _by_id.has(id):
 			_smooth_feet.erase(id)
 			_exiting.erase(id)
-	_handoff(previous)
+	if not _layout.has("wall_x"):
+		_handoff(previous)
 	_fx.sync_warnings(units,_state.tick)
 	for u in units:
 		var p := _map(Vector2(u.x,u.y))
@@ -1742,15 +1766,24 @@ func _field_glide(delta: float) -> void:
 		else:
 			var speed := maxf(36.,prior.distance_to(p)/maxf(.001,C.STEP-_march_fraction+delta))
 			p = prior.move_toward(p,speed*delta)
+		if _layout.has("wall_x") and not u.enemy and (prior.x < 0) != (p.x < 0):
+			_open.wall.cross(u.uid,prior.lerp(p,prior.x/(prior.x-p.x)),_fx.clock)
 		u.feet = p
 		u.bar = p+u.bar_offset
 		u.display_pos = _unmap(p)
 		_smooth_feet[u.uid] = p
-	_depth(_state.units)
+	# Most soldiers travel in formation. Only re-sort when one foot has
+	# actually passed another in depth.
+	for i in range(1,_state.units.size()):
+		var prev: Dictionary = _state.units[i-1]
+		var next: Dictionary = _state.units[i]
+		if prev.feet.y>next.feet.y or (prev.feet.y==next.feet.y and prev.uid>next.uid):
+			_depth(_state.units)
+			break
 
 
 func _field_fx(p: Vector2) -> Vector2:
-	if p.x<0 or p==Effects.HOME:
+	if not _layout.has("wall_x") and (p.x<0 or p==Effects.HOME):
 		return _city_projection()*p
 	return _map(p)
 
@@ -1762,7 +1795,10 @@ func _paint_open_field() -> void:
 	var gate := _map(_layout.gate)
 	if view.position.x < -60:
 		_citadel.paint(c,_city_projection(),_state,_overlay,time,view,_visual_variants)
-	var near_gate := view.grow(310).has_point(gate)
+	var continuous := _layout.has("wall_x")
+	var near_gate := not continuous and view.grow(310).has_point(gate)
+	if continuous:
+		_open.wall.feedback(c,view,time,_state,_preview)
 	if near_gate:
 		_castle_back()
 	if view.grow(450).has_point(_map(_layout.camp)):
@@ -1773,6 +1809,8 @@ func _paint_open_field() -> void:
 	var visible_units := []
 	for u in _state.units:
 		if view.grow(265 if u.is_boss else 165).has_point(u.feet):
+			if continuous and not u.enemy and u.feet.x < 64:
+				_open.wall.passage(c,u,time)
 			visible_units.append(u)
 	var layers := []
 	for item in _open.solids:
@@ -1786,7 +1824,7 @@ func _paint_open_field() -> void:
 	var rims := _fx.ground(c,_map,visible_units,_state.tick)
 	_open.cues(c,_overlay,visible_units,time)
 	var actors := visible_units
-	if not _preview and view.position.x<130:
+	if not continuous and not _preview and view.position.x<130:
 		var queue := Citadel.rally(_state,_city_projection(),maxf(0,_march_fraction),_citadel.routes)
 		if queue:
 			actors = actors+Citadel.march(queue,_fx,_state.tick,view,_visual_variants)
