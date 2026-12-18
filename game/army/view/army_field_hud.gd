@@ -185,7 +185,9 @@ func _squads(u) -> void:
 		u.label("再点一次解散，士兵继续行动" if f.confirm.key=="field/team_disband" else "再点一次改为选中的 %d 人"%f.ids.size(),right-194,y-34,18,u.GOLD)
 
 
-func _alert(u,key: String,id: String,world: Vector2,tint: Color) -> void:
+func _alert(u,key: String,id: String,world: Vector2,tint: Color,canvas: CanvasItem = null) -> void:
+	if not canvas:
+		canvas = u
 	var area := Rect2(42,205,u.width-84,280)
 	var p: Vector2 = u.field.screen(u,world)
 	if Rect2(0,65,u.width,533).has_point(p):
@@ -200,10 +202,10 @@ func _alert(u,key: String,id: String,world: Vector2,tint: Color) -> void:
 			r = candidate
 			break
 	edge = r.get_center()
-	u.hud._plate(u,r,u.INK,tint)
-	icon(u,id,edge,tint,32)
+	u.hud._plate(canvas,r,u.INK,tint)
+	icon(canvas,id,edge,tint,32)
 	var front := edge+dir*39
-	u.draw_colored_polygon([front,front-dir*10+dir.orthogonal()*7,front-dir*10-dir.orthogonal()*7],tint)
+	canvas.draw_colored_polygon([front,front-dir*10+dir.orthogonal()*7,front-dir*10-dir.orthogonal()*7],tint)
 	u.regions[key] = r
 	u.field.points[key] = world
 

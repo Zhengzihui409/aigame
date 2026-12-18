@@ -217,6 +217,9 @@ func redraw(u) -> void:
 		u.stage.set_overlay(u.hud.overlay(u))
 	elif u.phase==u.PREP:
 		u.stage.set_overlay(overlay(u,{"show_world_bars":false,"tray_height":0}))
+		if mode=="pan" or u.pinching or u.pressed=="ground":
+			u.redraw_camera()
+			return
 	u.queue_redraw()
 
 
@@ -507,7 +510,10 @@ func input(u,e: InputEvent) -> bool:
 		u.pointer = e.position
 		u.pressed = u.hit(e.position)
 		_begin(u)
-		u.queue_redraw()
+		if u.phase==u.PREP and mode=="map":
+			u.redraw_camera()
+		else:
+			u.queue_redraw()
 	elif not e.pressed and u.finger==id:
 		u.finger = -1
 		u.pointer = e.position

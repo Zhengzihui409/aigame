@@ -57,7 +57,8 @@ func release(u, canceled: bool) -> void:
 
 func scout(u,w: Dictionary) -> void:
 	if u.prep.has("field"):
-		_field_scout(u,w)
+		if not u.scout_marks or not u.scout_marks.visible:
+			draw_field_scout(u,w,u)
 		return
 	var weights := [0,0]
 	for row in w.plan:
@@ -193,10 +194,19 @@ func _mark(u,id: int,color: Color) -> void:
 		Ink.line(u,pos+Vector2(-6,-35),pos+Vector2(6,-35),color,3)
 
 
-func _field_scout(u,w: Dictionary) -> void:
+func draw_field_scout(u,w: Dictionary,canvas: CanvasItem) -> void:
 	u.field.points.clear()
-	if w.plan and not w.plan.any(func(row): return Rect2(0,69,u.width,545).has_point(u.field.screen(u,row.pos))):
-		u.hud.field_ui._alert(u,"field/locate/camp","attack",w.plan[0].pos,u.RED)
+	# Batches often share an entrance. Transform each distinct position once.
+	var area := Rect2(0,69,u.width,545)
+	var positions := {}
+	var incoming := false
+	for row in w.plan:
+		if row.has("pos") and not positions.has(row.pos):
+			var point: Vector2 = u.field.screen(u,row.pos)
+			positions[row.pos] = point
+			incoming = incoming or area.has_point(point)
+	if w.plan and not incoming:
+		u.hud.field_ui._alert(u,"field/locate/camp","attack",w.plan[0].pos,u.RED,canvas)
 	# Second-wave detachments head for the altar. Show their locked approach
 	# at the destination too, even when the spawn is outside this viewport.
 	for threat in u.prep.field.threats:
@@ -205,8 +215,8 @@ func _field_scout(u,w: Dictionary) -> void:
 			var dir := at.direction_to(u.field.screen(u,threat.from))
 			for j in 3:
 				var tip := at+dir*(74+j*32)
-				u.draw_polyline([tip+dir*14-dir.orthogonal()*9,tip,tip+dir*14+dir.orthogonal()*9],u.RED,4,true)
-			u.hud.field_ui.icon(u,"attack",at+Vector2.UP*84,u.RED)
+				canvas.draw_polyline([tip+dir*14-dir.orthogonal()*9,tip,tip+dir*14+dir.orthogonal()*9],u.RED,4,true)
+			u.hud.field_ui.icon(canvas,"attack",at+Vector2.UP*84,u.RED)
 		break
 	var clusters := {}
 	for row in w.plan:
@@ -214,25 +224,25 @@ func _field_scout(u,w: Dictionary) -> void:
 			continue
 		var pos: Vector2 = row.pos
 		for anchor in clusters:
-			if u.field.screen(u,anchor).distance_to(u.field.screen(u,pos))<130:
+			if positions[anchor].distance_to(positions[pos])<130:
 				pos = anchor
 				break
 		var counts: Dictionary = clusters.get_or_add(pos,{})
 		counts[row.kind] = counts.get(row.kind,0)+row.count
 	for anchor in clusters:
-		var p: Vector2 = u.field.screen(u,anchor)
-		if not Rect2(0,69,u.width,545).has_point(p):
+		var p: Vector2 = positions[anchor]
+		if not area.has_point(p):
 			continue
 		var counts: Dictionary = clusters[anchor]
 		var width := 78*counts.size()
 		var x := clampf(p.x-width*.5,10,u.width-width-10)
 		var y := clampf(p.y-126,90,516)
-		u.draw_line(p,Vector2(x+width*.5,y+70),u.RED,2,true)
-		u.diamond(p,6,u.RED)
+		canvas.draw_line(p,Vector2(x+width*.5,y+70),u.RED,2,true)
+		u.diamond(p,6,u.RED,canvas)
 		for kind in counts:
-			u.panel(Rect2(x,y,74,82))
-			Actors.draw_portrait(u,kind,[],Rect2(x+10,y+1,54,56),true)
-			u.label(str(counts[kind]),x+37,y+66,19,u.CREAM)
+			ThemeArt.thin_plate(canvas,Rect2(x,y,74,82),u.PANEL,u.EDGE,7)
+			Actors.draw_portrait(canvas,kind,[],Rect2(x+10,y+1,54,56),true)
+			u.draw_label_on(canvas,str(counts[kind]),x+37,y+66,19,u.CREAM)
 			x += 78
 
 

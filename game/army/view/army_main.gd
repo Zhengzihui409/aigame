@@ -75,6 +75,10 @@ var last_tap := -1000
 var last_point := Vector2.ZERO
 const WIN_SECONDS := 2.6
 const LOSS_SECONDS := 2.0
+# The prep tray stays in screen space. Only scout marks move with the map.
+var scout_marks: Node2D
+var _tray_page := ""
+var _scout_bounds := Rect2()
 var view := {}
 var workshop := PrepUI.new()
 var rogue := RogueUI.new()
@@ -121,6 +125,11 @@ func _ready() -> void:
 	add_child(sound)
 	add_child(stage)
 	stage.show_behind_parent = true
+	scout_marks = Node2D.new()
+	scout_marks.visible = false
+	scout_marks.show_behind_parent = true
+	add_child(scout_marks)
+	scout_marks.draw.connect(_draw_scout_marks)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
 	var archive := profile.load_profile(profile_slot)
@@ -421,6 +430,8 @@ func interrupt() -> void:
 	teams.clear()
 	if in_hub:
 		return
+	if phase==PREP:
+		queue_redraw()
 	city.close()
 	if phase == BATTLE:
 		inspect({})
@@ -521,6 +532,31 @@ func _ambience(delta: float) -> void:
 		"danger":danger,"paused":fighting and battle.paused,"in_workshop":phase==PREP and workshop.page=="forge"})
 
 
+func _tray_mode() -> String:
+	if not scout_marks or phase!=PREP or not prep.has("field") or not stage.has_method("visible_world_rect") or not workshop.can_pan(self) \
+			or field.aim or field.roster.active or confirm_reset or sync_pending or _film() or world:
+		return ""
+	return "city" if is_in_city() else "scout"
+
+
+func _draw_scout_marks() -> void:
+	if _tray_mode()!="scout":
+		return
+	regions.erase("field/locate/camp")
+	tactics.draw_field_scout(self,run.d.wave,scout_marks)
+
+
+func redraw_camera() -> void:
+	# Keep issuing full redraws in interactive panels, held previews and legacy runs.
+	if not _tray_page or _tray_page!=_tray_mode():
+		queue_redraw()
+	elif _tray_page=="scout":
+		var bounds: Rect2 = stage.visible_world_rect()
+		if _scout_bounds!=bounds:
+			_scout_bounds = bounds
+			scout_marks.queue_redraw()
+
+
 func _process(delta: float) -> void:
 	visual_time += delta
 	workshop.stitch_left = maxf(0.0,workshop.stitch_left-delta)
@@ -541,13 +577,13 @@ func _process(delta: float) -> void:
 			field.tick(self,delta)
 		if stage.has_method("set_preview_state") and workshop.page!="forge":
 			stage.tick_visual(delta,false)
-		queue_redraw()
+		redraw_camera()
 	if pan_elapsed < PAN_SECONDS:
 		pan_elapsed = minf(PAN_SECONDS, pan_elapsed + delta)
 		stage.set_camera_x(lerpf(pan_from, pan_to, smoothstep(0, PAN_SECONDS, pan_elapsed)))
 		if phase == BATTLE:
 			stage.set_overlay(hud.overlay(self))
-		queue_redraw()
+		redraw_camera()
 	if message_time > 0:
 		message_time -= delta
 		if message_time <= 0:
@@ -650,7 +686,7 @@ func zoom_to(value: float,focus: Vector2) -> void:
 		field.redraw(self)
 	else:
 		stage.set_overlay(hud.overlay(self))
-	queue_redraw()
+		queue_redraw()
 
 
 func reset_zoom() -> void:
@@ -1054,6 +1090,14 @@ func tell(s: String) -> void:
 
 func _draw() -> void:
 	regions.clear()
+	_tray_page = _tray_mode()
+	if scout_marks:
+		if scout_marks.visible and _tray_page!="scout":
+			field.points.clear()
+		scout_marks.visible = _tray_page=="scout"
+		if scout_marks.visible:
+			_scout_bounds = stage.visible_world_rect()
+			scout_marks.queue_redraw()
 	if finale_left>0:
 		reward.finale(self)
 		return
@@ -1116,10 +1160,14 @@ func _draw() -> void:
 
 
 func label(s: String, x: float, y: float, size := 18, color := CREAM, title := false, left := false) -> void:
+	draw_label_on(self,s,x,y,size,color,title,left)
+
+
+func draw_label_on(canvas: CanvasItem,s: String,x: float,y: float,size: int,color: Color,title := false,left := false) -> void:
 	var font: Font = SERIF if title else SANS
 	var offset := 0.0 if left else font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * 0.5
 	var baseline := (font.get_ascent(size) - font.get_descent(size)) * 0.5
-	draw_string(font, Vector2(roundf(x - offset), roundf(y + baseline)), s,
+	canvas.draw_string(font, Vector2(roundf(x - offset), roundf(y + baseline)), s,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 
@@ -1127,8 +1175,8 @@ func panel(r: Rect2, fill := PANEL, border := EDGE, stitched := false) -> void:
 	ArmyTheme.thin_plate(self,r,fill,border,10 if stitched else 7)
 
 
-func diamond(p: Vector2, radius: float, color: Color) -> void:
-	Ink.fill(self, PackedVector2Array([p + Vector2.UP * radius, p + Vector2.RIGHT * radius,
+func diamond(p: Vector2, radius: float, color: Color, canvas: CanvasItem = self) -> void:
+	Ink.fill(canvas, PackedVector2Array([p + Vector2.UP * radius, p + Vector2.RIGHT * radius,
 		p + Vector2.DOWN * radius, p + Vector2.LEFT * radius]), color)
 
 

@@ -45,11 +45,21 @@ func normal() -> void:
 		u._process(.05)
 	await frame()
 	check(not u.regions.has("banner/1"),"no prep flags")
+	await frame()
+	var edge := "field/locate/camp"
+	check(u.regions.has(edge) and u.field.points.has(edge),"camp off screen has a live target")
+	var tray_frames := [0]
+	var on_paint := func(): tray_frames[0] += 1
+	u.draw.connect(on_paint)
 	for i in 3:
 		touch(Vector2(188,276),true)
 		move(Vector2(1140,276))
 		touch(Vector2(1140,276),false)
 		await frame()
+	await frame()
+	u.draw.disconnect(on_paint)
+	check(tray_frames[0]==0,"camera motion retains the tray")
+	check(not u.regions.has(edge) and not u.field.points.has(edge),"no stale target after pan")
 	await shot("00-scout")
 	check(Rect2(0,0,screen,720).has_point(world(u.prep.field.camp)),"scout enemy camp")
 	for i in 3:
@@ -57,6 +67,10 @@ func normal() -> void:
 		move(Vector2(188,276))
 		touch(Vector2(188,276),false)
 		await frame()
+		if i==1:
+			check(u.regions.has(edge) and u.field.points.has(edge),"reverse restores camp target")
+	print("REVERSE ",screen," city=",u.is_in_city()," edge=",u.regions.has(edge)," camera=",u.stage.camera_x())
+	check(u.regions.has(edge)==(not u.is_in_city()),"crossing the gate hides scouting controls")
 	await click("camp/0",true)
 	await click("stance/rally",true)
 	for i in 6:
