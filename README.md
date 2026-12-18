@@ -1,6 +1,17 @@
 # 长夜孤城（军团版）
 
-## V0.13.1 自由战场试玩版
+## V0.14.0 · 启程与指挥
+
+本机双击原工作区下的 `build/nightwatch-v014-20261218/join/Nightwatch-Field-0.14.0.exe`。同目录有 `index.html`、`REPORT.md`、`API.md`、录像与调试 APK。源码在 `Zhengzihui409/night14-join`，游戏提交 `4f03e86`。可用 Godot 4.8 打开本树 [game/project.godot](game/project.godot) 按 F5。新局按规则 15 保存，独立目录与包名。各版本请用相应的程序续玩。
+
+主城出征，点雾谷下方的领主和编组区域选人。首次仅有默认起手。启程后三件器官选一，确认入库后可留用，或进工坊试装再确认缝魂。点营卡设定出门行为，滑到前线，按号角开战。战中点左下兵营卡左侧选该营现役兵，拖小地图找敌人。右侧图标改变后续新兵去向。点双人图标保存队伍，下一波可改编制、等齐或提前出发。
+
+- 触屏轻点敌人集火，点地面移动。按住空地后拖框选兵，双指缩放。
+- 鼠标左键选择或拖框，Shift 增减，右击集火或移动，Ctrl 加右击沿途迎敌。中键拖图或 WASD 平移，滚轮缩放，数字 1～4 取队，再按定位。
+
+详见[已验收范围](docs/progress.md)、[阶段边界](docs/v014-delivery.md)与[正式开局](docs/gameplay.md#正式远征开局)。
+
+## V0.13.1 自由战场回退版
 
 本机双击 `build/free-field-20261218/perf/Nightwatch-Field-0.13.1.exe`。独立分支 `Zhengzihui409/field-final`，游戏提交 `3130948`。同目录的 `index.html` 可看镜头与终战录像，`REPORT.md` 和[自由战场验收记录](docs/open-field.md)说明实测范围。
 
