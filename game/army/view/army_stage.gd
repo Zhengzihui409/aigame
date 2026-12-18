@@ -3,6 +3,7 @@ const Ink = preload("res://army/view/army_ink.gd")
 ## Mount at the viewport origin, underneath the HUD. No independent process or input loop.
 const C = preload("res://army/data/config.gd")
 const Battle = preload("res://army/sim/army_battle.gd")
+const OpenField = preload("res://army/view/army_open_field.gd")
 const Actors = preload("res://army/view/army_actors.gd")
 const Effects = preload("res://army/view/army_fx.gd")
 const Landscape = preload("res://army/view/army_landscape.gd")
@@ -66,6 +67,8 @@ var _zoom := 1.0
 var _cam_x := 0.0
 var _in_city := false
 var _citadel := Citadel.new()
+var _open := OpenField.new()
+var _layout := {}
 var _preview := false
 var _view := 1.0
 var _cam_y := 0.0
@@ -88,6 +91,7 @@ func _init() -> void:
 	_plates.assign([ArmyTheme.scene_texture("citadel_courtyard"),ArmyTheme.scene_texture("battle_valley")])
 	_field.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_field.draw.connect(_paint)
+	add_child(_open)
 	add_child(_ground)
 	add_child(_field)
 	set_viewport_size(Vector2(1280,720))
@@ -105,7 +109,27 @@ func _city_projection() -> Transform2D:
 	return Landscape.city_projection(_width,_projection)
 
 
+func field_layout() -> Dictionary:
+	return _layout
+
+
+func _sync_layout() -> void:
+	var next: Dictionary = _state.get("field",_state.get("city",{}).get("field",{}))
+	var changed := next.is_empty() != _layout.is_empty()
+	_layout = next
+	if changed:
+		_ground.queue_redraw()
+		_cam_y = 0
+		_view = 1
+		_cam_x = min_camera_x() if _in_city else field_camera_x()
+	_open.visible = not _layout.is_empty()
+	if _open.visible:
+		_open.configure(_layout,_city_projection(),_width,_state.wave.get("theme",""))
+
+
 func _map(p: Vector2) -> Vector2:
+	if not _layout.is_empty():
+		return _open.xf*p
 	if p.x <= C.GATE_X:
 		return _city_projection()*p
 	var q := _projection*p
@@ -119,6 +143,8 @@ func _map(p: Vector2) -> Vector2:
 
 
 func _unmap(q: Vector2) -> Vector2:
+	if not _layout.is_empty():
+		return _open.xf.affine_inverse()*q
 	if q.x <= 0:
 		return _city_projection().affine_inverse()*q
 	var p := _projection.affine_inverse()*q
@@ -135,6 +161,10 @@ func set_viewport_size(size: Vector2) -> void:
 	_zoom = size.y/720.0
 	_width = size.x/_zoom
 	_projection = projection(_width)
+	if _layout:
+		_sync_layout()
+		if _in_city:
+			_cam_x = min_camera_x()
 	gate_road_min = 96.0*(_width/1280.0)
 	_exiting.clear()
 	_march_fraction = 0.0
@@ -148,11 +178,39 @@ func set_viewport_size(size: Vector2) -> void:
 		sync_state()
 
 
+# In field mode camera offsets are in projected pixels relative to the seam.
+# City slots retain their own legacy grid. A world point stays affine across
+# the gate, including the parts of a warning circle outside the play area.
+func field_camera_x() -> float:
+	return -_width*.5+(_width*.5-minf(_width*.14,205.))/_view if _layout else 0.0
+
+
+func focus_gate() -> void:
+	_cam_y = 0
+	set_camera_x(field_camera_x())
+
+
+func focus_world(pos: Vector2) -> void:
+	if _layout and pos.is_finite():
+		var center := _map(pos)-Vector2(_width,720)*0.5
+		_cam_y = center.y
+		set_camera_x(maxf(center.x,-_width*.5+_width*.24/_view))
+
+
+func visible_world_rect() -> Rect2:
+	var r := _visible_area()
+	return Rect2(_unmap(r.position),_unmap(r.end)-_unmap(r.position))
+
+
 func min_camera_x() -> float:
+	if _layout:
+		return -_width+_width*0.5*(1.0/_view-1.0)
 	return -C.MAP_WIDTH-_camera_extra()
 
 
 func max_camera_x() -> float:
+	if _layout:
+		return _open.land.end.x+335-_width*0.5*(1.0+1.0/_view)
 	return _camera_extra()
 
 
@@ -170,6 +228,8 @@ func in_city() -> bool:
 
 
 func city_camera_ratio() -> float:
+	if _layout:
+		return clampf(inverse_lerp(field_camera_x(),min_camera_x(),_cam_x),0,1)
 	return clampf(-_cam_x/C.MAP_WIDTH,0,1)
 
 
@@ -183,11 +243,14 @@ func set_camera_x(x: float) -> void:
 
 
 func pan_camera_by_screen_dx(dx: float) -> void:
+	if _layout:
+		set_camera_x(_cam_x+dx/(_zoom*_view))
+		return
 	set_camera_x(_cam_x+dx/(_zoom*_view*_projection.x.x))
 
 
 func pan_view(delta_screen: Vector2) -> void:
-	if _view > 1:
+	if _layout or _view > 1:
 		_cam_y += delta_screen.y/(_zoom*_view)
 	pan_camera_by_screen_dx(delta_screen.x)
 
@@ -198,6 +261,12 @@ func set_view_zoom(zoom: float, focus_screen := Vector2(-1,-1)) -> void:
 	if focus_screen.x < 0 or focus_screen.y < 0:
 		focus = center
 	var old := _view
+	if _layout:
+		_view = clampf(zoom,0.72,1.85)
+		var correction := (focus-center)*(1/old-1/_view)
+		_cam_y += correction.y
+		set_camera_x(_cam_x+correction.x)
+		return
 	_view = clampf(zoom,0.85,1.85)
 	if minf(old,1.0) != minf(_view,1.0):
 		_ground.queue_redraw()
@@ -211,7 +280,8 @@ func view_zoom() -> float:
 
 
 func reset_view_zoom() -> void:
-	_cam_y = 0
+	if not _layout:
+		_cam_y = 0
 	set_view_zoom(1.0)
 
 
@@ -254,12 +324,23 @@ func _tray_shift() -> float:
 
 func _position_layers() -> void:
 	var y_limit := 360*absf(1-1/_view)
-	_cam_y = clampf(_cam_y,-y_limit,y_limit)
+	if _layout:
+		_cam_x = clampf(_cam_x,min_camera_x(),max_camera_x())
+		var half := 360/_view
+		var city_weight := smoothstep(0.30,0.88,city_camera_ratio())
+		var street_limit := maxf(0,360-half)
+		var low := lerpf(_open.land.position.y-210+half-360,-street_limit,city_weight)
+		var high := lerpf(_open.land.end.y+185-half-360,street_limit,city_weight)
+		_cam_y = clampf(_cam_y,low,high)
+	else:
+		_cam_y = clampf(_cam_y,-y_limit,y_limit)
 	var drift := Vector2.ZERO
 	if _shake and not _overlay.get("precision",false) and not _actors.paused and not _overlay.get("hold_flag_mode",false) and _overlay.get("summon_card_id","") == "":
 		drift = _fx.shake("screen")
 	_field.scale = Vector2.ONE*_view*_zoom
-	_field.position = (Vector2(_width,720)*0.5*(1-_view)-Vector2(_cam_x*_projection.x.x,_cam_y)*_view+drift)*_zoom
+	_field.position = (Vector2(_width,720)*0.5*(1-_view)-Vector2(_cam_x if _layout else _cam_x*_projection.x.x,_cam_y)*_view+drift)*_zoom
+	if _layout:
+		_open.transform = _field.transform
 	_ground.position = _field.position
 	_ground.scale = _field.scale
 	_field.queue_redraw()
@@ -271,6 +352,8 @@ func world_to_screen(pos: Vector2) -> Vector2:
 
 func screen_to_world(screen_pos: Vector2) -> Vector2:
 	var p := _unmap((screen_pos-_field.position)/_field.scale)
+	if _layout:
+		return p
 	var edge := C.GATE_X-15.0
 	if absf(p.x-edge) < 0.001 and world_to_screen(Vector2(edge,p.y)).x == screen_pos.x:
 		p.x = edge
@@ -278,6 +361,8 @@ func screen_to_world(screen_pos: Vector2) -> Vector2:
 
 
 func pick_lane(screen_pos: Vector2) -> int:
+	if _layout:
+		return -1
 	var p := screen_to_world(screen_pos)
 	if p.x < C.GATE_X-15.0 or p.x > C.MAP_WIDTH+0.001:
 		return -1
@@ -298,7 +383,8 @@ func city_slot_screen_rect(key: String) -> Rect2:
 	if building.is_empty() and key.begins_with("plot_"):
 		building = city.buildings.get(city.plots[Citadel.PLOTS.find(point)],{})
 	var box := Citadel.footprint(building.get("kind",""))
-	return Rect2(world_to_screen(point)+box.position*_field.scale,box.size*_field.scale)
+	var anchor := (_city_projection()*point)*_field.scale+_field.position if _layout else world_to_screen(point)
+	return Rect2(anchor+box.position*_field.scale,box.size*_field.scale)
 
 
 func pick_city_slot(screen_pos: Vector2) -> Dictionary:
@@ -322,6 +408,12 @@ func _at_pixel(screen_pos: Vector2) -> Dictionary:
 	for i in range(units.size()-1,-1,-1):
 		var u: Dictionary = units[i]
 		var h: float = u.height
+		if _layout:
+			# Give a contact point precedence even behind a taller front rank.
+			var dist: float = (p-u.feet).length_squared()
+			if dist < 22*22 and dist-500 < closest:
+				result = u
+				closest = dist-500
 		var half := Vector2(clampf(u.part.region.size.aspect()*h*0.43,20,65),h*0.54)
 		var d: Vector2 = (p-u.feet+Vector2(0,h*0.46))/half
 		if absf(d.x) <= 1 and absf(d.y) <= 1 and d.length_squared() < closest:
@@ -330,11 +422,18 @@ func _at_pixel(screen_pos: Vector2) -> Dictionary:
 	return result
 
 
+func unit_feet(uid: int) -> Vector2:
+	if not _by_id.has(uid):
+		return Vector2.INF
+	return _by_id[uid].feet*_field.scale+_field.position
+
+
 func unit_center(uid: int) -> Vector2:
 	var u: Dictionary = _by_id.get(uid,{})
 	if not u:
 		return Vector2.INF
-	return to_global((u.feet-Vector2(0,u.height*0.46))*_field.scale+_field.position)
+	var center: Vector2 = (u.feet-Vector2(0,u.height*0.46))*_field.scale+_field.position
+	return center if _layout else to_global(center)
 
 
 func unit_at_screen(screen_pos: Vector2) -> Dictionary:
@@ -349,7 +448,8 @@ func unit_at_screen(screen_pos: Vector2) -> Dictionary:
 		status.append("decay")
 	return {"id":u.uid,"kind":u.kind,"name":u.name,"enemy":u.enemy,"hp":u.hp,
 		"max_hp":u.initial_max_hp,"healable_hp":u.current_max_hp,
-		"decay_loss":u.initial_max_hp-u.current_max_hp,"lane":u.lane,
+		"decay_loss":u.initial_max_hp-u.current_max_hp,"lane":u.get("lane",-1),
+		"feet_screen":unit_feet(u.uid),"world_pos":u.display_pos,
 		"organs":u.organs.duplicate(),"status":status,"is_boss":u.is_boss,
 		"enraged":u.get("enraged",false),"atk":u.damage,"speed":u.speed,
 		"screen_pos":(u.feet-Vector2(0,u.height*0.46))*_field.scale+_field.position}
@@ -369,12 +469,14 @@ func _update_bars() -> void:
 
 func set_preview_state(snapshot: Dictionary) -> void:
 	if not _preview:
-		_overlay.clear()
+		if not snapshot.get("city",{}).has("field"):
+			_overlay.clear()
 		bind(null)
 		_preview = true
 	var city: Dictionary = snapshot.get("city",{}).duplicate(true)
 	if city.is_empty():
 		_state.clear()
+		_sync_layout()
 		_field.queue_redraw()
 		return
 	city.gate_hp = snapshot.get("gate_hp",city.get("gate_hp",C.GATE_HP))
@@ -413,7 +515,9 @@ func set_preview_state(snapshot: Dictionary) -> void:
 	_state = {"city":city,"gate_max_hp":snapshot.get("gate_max_hp",C.GATE_HP),"wave":wave,
 		"enemy_preview":enemy,"tick":0,"camp_hp":wave.camp_hp,"lanes":lanes,"units":[],"orders":[],
 		"result":"","window_open":false}
-	_field.queue_redraw()
+	_state.field = snapshot.get("field",city.get("field",{}))
+	_sync_layout()
+	_position_layers()
 
 
 func bind_battle(battle) -> void:
@@ -446,6 +550,8 @@ func bind(battle) -> void:
 		for event in battle.events:
 			if event.type == "suppress":
 				_fx.suppressed[event.lane] = event.tick
+	else:
+		_sync_layout()
 	_refresh()
 
 
@@ -468,7 +574,11 @@ func _refresh(delta := 0.0) -> void:
 		if _snapshot_changed(_battle.d):
 			var previous := _state
 			_state = _battle.ui_state()
-			_formation_targets(previous)
+			_sync_layout()
+			if _layout:
+				_field_targets(previous)
+			else:
+				_formation_targets(previous)
 			# last_seen holds references. Gliding updates those same objects.
 			_fx.remember(_state.units)
 			_march_fraction -= (_state.tick-previous.get("tick",_state.tick))*C.STEP
@@ -485,7 +595,9 @@ func _refresh(delta := 0.0) -> void:
 	if not _state.is_empty():
 		var boss: bool = _state.units.any(func(u): return u.is_boss)
 		var danger: bool = _state.city.gate_hp < 0.35*_state.get("gate_max_hp",C.GATE_HP) or boss
-		for line in _state.lanes:
+		if _layout:
+			danger = danger or _layout.get("danger",{}).get("level",0)==2
+		for line in _state.get("lanes",[]):
 			danger = danger or line.get("danger",{}).get("level",0) == 2
 		_citadel.update(delta,danger,_overlay.get("selected_city_plot",-1))
 		_pressure = move_toward(_pressure,float(boss),delta*1.8)
@@ -577,16 +689,19 @@ func _handoff(previous: Dictionary) -> void:
 	if previous.is_empty():
 		return
 	var batches: Array = _state.batches
+	var released := {}
 	for index in range(previous.batches.size(),batches.size()):
 		var batch: Dictionary = batches[index]
 		if batch.source != "auto" or batch.x != C.GATE_X:
+			continue
+		if _layout and _release_file(previous,batch,released):
 			continue
 		for slot in previous.supply.marches if previous.has("supply") else previous.city.barracks:
 			if batch.get("instance_id",slot.instance_id) != slot.instance_id:
 				continue
 			if slot.get("count",batch.count) != batch.count:
 				continue
-			if slot.card_id != batch.card_id or slot.lane != batch.lane or slot.next_tick != batch.tick:
+			if slot.card_id != batch.card_id or (not _layout and slot.lane != batch.lane) or slot.next_tick != batch.tick:
 				continue
 			var members: Array = _state.units.filter(func(u):
 				return u.batch_id == batch.id and u.parent_uid < 0 and not u.enemy and u.id == batch.card_id)
@@ -605,7 +720,35 @@ func _handoff(previous: Dictionary) -> void:
 			exit.step_idx = exit.path.size()-1
 
 
+# Manual and full-roster release can both happen between two battle ticks.
+# The batch links real new units to their former places inside the gate.
+func _release_file(previous: Dictionary, batch: Dictionary, released: Dictionary) -> bool:
+	var members := []
+	for u in _state.units:
+		if u.batch_id==batch.id and u.parent_uid<0 and u.get("team",0)>0:
+			members.append(u)
+	if not members:
+		return false
+	members.sort_custom(func(a,b): return a.uid<b.uid)
+	var city := _city_projection()
+	var gate := city*Citadel.ARCH
+	for u in members:
+		var index: int = released.get(u.team,0)
+		released[u.team] = index+1
+		var p := Citadel.assembly_point(previous,city,u.team,index)
+		var path := PackedVector2Array([p,gate+Vector2(-67,48),gate+Vector2(-13,0),gate])
+		var urgent := _gate_alarm(u)
+		_smooth_feet[u.uid] = p
+		_exiting[u.uid] = {"path":path,"step_idx":path.size()-1 if urgent else 1,
+			"urgent":urgent,"pace":maxf(470.,p.distance_to(gate)*1.65)}
+		_actors.seed_motion(u.uid,p,0.,p.direction_to(gate),_fx.clock)
+	return true
+
+
 func _gate_alarm(u: Dictionary) -> bool:
+	if _layout:
+		return u.visual_engaged or _state.units.any(func(other):
+			return other.enemy and Vector2(other.x,other.y).distance_to(_layout.gate)<90)
 	return u.visual_engaged or _state.units.any(func(other):
 		return other.enemy and other.lane == u.lane and other.x < C.GATE_X+70)
 
@@ -625,6 +768,13 @@ func _start_exit(u: Dictionary, batch: Dictionary, info: Dictionary, index: int,
 			entry.feet = Vector2(-6,arch_y+index*12)
 		entry.step_idx = path.size()+2
 	var s := _width/1280.0
+	if _layout:
+		path.append(Vector2(0,arch_y))
+		_smooth_feet[u.uid] = entry.feet
+		_exiting[u.uid] = {"path":path,"step_idx":entry.step_idx,"urgent":urgent,
+			"pace":maxf(info.pace,310.)}
+		_actors.seed_motion(u.uid,entry.feet,entry.distance,entry.dir,_fx.clock)
+		return
 	var lane_y := _map(Vector2(C.GATE_X,C.LANE_Y[batch.lane])).y
 	path.append(Vector2(0,arch_y))
 	path.append(Vector2(52*s,arch_y))
@@ -642,7 +792,11 @@ func _start_exit(u: Dictionary, batch: Dictionary, info: Dictionary, index: int,
 func _exit_step(u: Dictionary, prior: Vector2, delta: float) -> Vector2:
 	var exit: Dictionary = _exiting[u.uid]
 	var path: PackedVector2Array = exit.path
-	var remaining: float = (1650*_width/1280.0 if exit.urgent else exit.pace)*delta
+	var pace: float = exit.pace
+	if _layout:
+		# The exit must catch even a boosted wolf already moving outside.
+		pace = maxf(pace,u.speed*OpenField.SCALE.x+225.)
+	var remaining: float = (1650*_width/1280.0 if exit.urgent else pace)*delta
 	while exit.step_idx < path.size():
 		var goal: Vector2 = path[exit.step_idx]
 		if exit.urgent and u.visual_engaged:
@@ -653,11 +807,18 @@ func _exit_step(u: Dictionary, prior: Vector2, delta: float) -> Vector2:
 		remaining -= span
 		prior = goal
 		exit.step_idx += 1
+	if _layout:
+		prior = prior.move_toward(u.target_feet,remaining)
+		if not prior.is_equal_approx(u.target_feet):
+			return prior
 	_exiting.erase(u.uid)
 	return prior
 
 
 func _glide(delta: float) -> void:
+	if _layout:
+		_field_glide(delta)
+		return
 	for u in _state.units:
 		var prior: Vector2 = u.feet
 		var p: Vector2 = u.target_feet
@@ -777,6 +938,8 @@ func _east_road_max(lane: int) -> float:
 
 
 func _siege_contact(key: String, lane: int) -> Vector2:
+	if _layout:
+		return _layout.gate+Vector2(5,-28) if key=="gate" else _layout.camp+Vector2(39,-41)
 	var s := _width/1280.0
 	var y := _map(Vector2(C.CAMP_X,C.LANE_Y[lane])).y
 	if key == "post":
@@ -933,7 +1096,7 @@ func tick_visual(delta: float, paused: bool) -> void:
 
 
 func set_overlay(overlay: Dictionary) -> void:
-	if _overlay != overlay:
+	if _overlay != overlay and not _layout:
 		_dirty = true
 	_overlay = overlay.duplicate(true)
 	_position_layers()
@@ -959,6 +1122,9 @@ func _gem(canvas: Node2D, p: Vector2, r: float, color: Color) -> void:
 
 
 func _terrain() -> void:
+	if _layout:
+		_open.courtyard(_ground,_width)
+		return
 	Landscape.paint(_ground,_projection,_width,_view)
 
 
@@ -967,6 +1133,9 @@ func _visible_area() -> Rect2:
 
 
 func _paint() -> void:
+	if _layout:
+		_paint_open_field()
+		return
 	var c := _field
 	var time := _fx.clock
 	var visible_area := _visible_area()
@@ -1068,6 +1237,8 @@ func _gate_kind(health: float) -> String:
 
 
 func _gate_rect(kind: String) -> Rect2:
+	if _layout:
+		return _footprint(kind,_map(_layout.gate)+Vector2(-54,79)*(_width/1280.),380)
 	var foot := _map(Vector2(C.GATE_X,C.LANE_Y[1]))+Vector2(22,6.4)*(_width/1280.0)
 	return _footprint(kind,foot,380)
 
@@ -1127,7 +1298,7 @@ func _castle_arch_front() -> void:
 				Ink.line(_field,point,edge,Color("382a27"),7*s,true)
 				Ink.line(_field,point,edge,Color("af8863"),4*s,true)
 				Ink.circle(_field,point+Vector2.RIGHT*3*s,s,INK)
-	_meter(Vector2(74,r.position.y-12*s),108,health,Color("7bc9c5"))
+	_meter(Vector2(r.get_center().x if _layout else 74.,r.position.y-12*s),108,health,Color("7bc9c5"))
 
 
 func _ruin(kind: String, r: Rect2) -> void:
@@ -1158,6 +1329,11 @@ func _fallback_camp() -> String:
 
 
 func _camp_rect(kind: String, shaken := true) -> Rect2:
+	if _layout:
+		var foot := _map(_layout.camp)+Vector2(127,57)*(_width/1280.)
+		if shaken and _shake:
+			foot += _fx.shake("camp")
+		return _footprint(kind,foot,285)
 	var s := _width/1280.0
 	var p := _map(Vector2(C.CAMP_X,C.LANE_Y[0]))+Vector2(6,66)*s
 	if shaken and _shake:
@@ -1226,7 +1402,7 @@ func _camp() -> void:
 	else:
 		ArmyTheme.draw_camp_wc(_field,_fallback_camp() if regional else kind,r)
 	_damage(p,health,1.16*s)
-	if not regional:
+	if not regional and not _layout:
 		_wing()
 	if _state.wave.get("camp_invulnerable",false):
 		_barrier(r.get_center()+Vector2(0,52)*s if regional else p,s)
@@ -1449,7 +1625,7 @@ func _orders() -> void:
 	for order in _state.orders:
 		if order.status == "pending":
 			var left: float = maxf(0,order.due_tick-_state.tick)
-			var p := _map(Vector2(order.x,C.LANE_Y[order.lane]))
+			var p := _map(order.pos) if _layout else _map(Vector2(order.x,C.LANE_Y[order.lane]))
 			_seal(p,ICE,1-left/maxf(order.channel_ticks,1))
 			_label(p-Vector2(0,44),"%.1fs" % (left*C.STEP),ICE)
 
@@ -1499,3 +1675,118 @@ func _hover() -> void:
 		var ok: bool = pos.x >= C.DROP_MIN and pos.x <= _state.lanes[lane].control_x
 		_flag(pos.x,y,SEA if ok else RED)
 		_flag_top(_map(Vector2(pos.x,y)),SEA if ok else RED)
+
+# Rule 14 uses simulation positions directly. Interpolate only the last
+# step, never run the lane formation, queue or siege packing heuristics.
+func _field_targets(previous: Dictionary) -> void:
+	var units: Array = _state.units
+	_by_id.clear()
+	for u in units:
+		_by_id[u.uid] = u
+		u.visual_engaged = u.engaged and u.reach<=55
+		u.field_walk = true
+		u.target_in_reach = u.engaged
+	for id in _smooth_feet.keys():
+		if not _by_id.has(id):
+			_smooth_feet.erase(id)
+			_exiting.erase(id)
+	_handoff(previous)
+	_fx.sync_warnings(units,_state.tick)
+	for u in units:
+		var p := _map(Vector2(u.x,u.y))
+		var last: Dictionary = _fx.last_seen.get(u.uid,{})
+		var q: Vector2 = _smooth_feet.get(u.uid,last.get("feet",p))
+		if not _exiting.has(u.uid) and (q.distance_to(p)>125 or _actors.paused):
+			q = p
+		u.target_feet = p
+		u.feet = q
+		u.display_pos = _unmap(q)
+		u.facing_hint = last.get("facing_hint",-1. if u.enemy else 1.)
+		var heading: Vector2 = u.get("facing",p-q)
+		if absf(heading.x)>.04:
+			u.facing_hint = signf(heading.x)
+		_smooth_feet[u.uid] = q
+	_depth(units)
+	var bars := []
+	for u in units:
+		Actors.prepare(u,bars)
+		u.bar_offset = u.bar-u.feet
+
+
+static func _depth(units: Array) -> void:
+	units.sort_custom(func(a,b): return a.uid<b.uid if a.feet.y==b.feet.y else a.feet.y<b.feet.y)
+
+
+func _field_glide(delta: float) -> void:
+	for u in _state.units:
+		var prior: Vector2 = u.feet
+		var p: Vector2 = u.target_feet
+		if _exiting.has(u.uid):
+			p = _exit_step(u,prior,delta)
+		else:
+			var speed := maxf(36.,prior.distance_to(p)/maxf(.001,C.STEP-_march_fraction+delta))
+			p = prior.move_toward(p,speed*delta)
+		u.feet = p
+		u.bar = p+u.bar_offset
+		u.display_pos = _unmap(p)
+		_smooth_feet[u.uid] = p
+	_depth(_state.units)
+
+
+func _field_fx(p: Vector2) -> Vector2:
+	if p.x<0 or p==Effects.HOME:
+		return _city_projection()*p
+	return _map(p)
+
+
+func _paint_open_field() -> void:
+	var c := _field
+	var time := _fx.clock
+	var view := _visible_area()
+	var gate := _map(_layout.gate)
+	if view.position.x < -60:
+		_citadel.paint(c,_city_projection(),_state,_overlay,time,view,_visual_variants)
+	var near_gate := view.grow(310).has_point(gate)
+	if near_gate:
+		_castle_back()
+	if view.grow(450).has_point(_map(_layout.camp)):
+		_camp()
+	for post in _layout.posts:
+		if view.grow(post.radius*OpenField.SCALE.x+32).has_point(_map(post.pos)):
+			_open.shrine(c,post,time)
+	var visible_units := []
+	for u in _state.units:
+		if view.grow(265 if u.is_boss else 165).has_point(u.feet):
+			visible_units.append(u)
+	var layers := []
+	for item in _open.solids:
+		var box: Rect2 = item.box
+		if not view.intersects(box.grow(112)):
+			continue
+		item.obscures = visible_units.any(func(u): return box.grow(64).has_point(u.feet) and u.feet.y<box.end.y)
+		layers.append(item)
+	layers.sort_custom(func(a,b): return a.depth < b.depth)
+	_orders()
+	var rims := _fx.ground(c,_map,visible_units,_state.tick)
+	_open.cues(c,_overlay,visible_units,time)
+	var actors := visible_units
+	if not _preview and view.position.x<130:
+		var queue := Citadel.rally(_state,_city_projection(),maxf(0,_march_fraction),_citadel.routes)
+		if queue:
+			actors = actors+Citadel.march(queue,_fx,_state.tick,view,_visual_variants)
+			_depth(actors)
+	if near_gate:
+		# Only the interior column passes behind the parapet. Never redraw
+		# the east tower on top of a living combatant at the gate.
+		var inside := actors.filter(func(u): return u.feet.x < 0 and u.feet.y < gate.y+70 and (u.uid<0 or _exiting.has(u.uid)))
+		if inside:
+			actors = actors.filter(func(u): return u.feet.x >= 0 or u.feet.y >= gate.y+70 or (u.uid>=0 and not _exiting.has(u.uid)))
+			_actors.render_army(c,inside,_state.tick,_fx,[],Callable(),false)
+		_castle_arch_front()
+	_actors.render_army(c,actors,_state.tick,_fx,layers,_open.scenery)
+	for u in visible_units:
+		if u.frost_until>_state.tick:
+			_fx.frost_ring(c,u.feet,u.uid)
+	_fx.danger_marks(c,visible_units,rims)
+	_fx.draw(c,_field_fx,view,_shake)
+	Landscape.motes(c,view,time)

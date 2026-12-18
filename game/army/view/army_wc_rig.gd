@@ -123,6 +123,7 @@ class _Pose:
 	var body_tint := Color.WHITE
 	var t := 0.0
 	var move := 0.0
+	var field_walk := false
 	var phase := 0.0
 	var pitch := 0.0
 	var wind := 0.0
@@ -213,6 +214,7 @@ class _Pose:
 			p.anchors = anchors
 		t = p.get("time", 0.0)
 		rest = sin(3.5 * t)
+		field_walk = p.get("field_walk",false)
 		move = weight(p, "move_weight")
 		phase = fposmod(p.get("walk_phase", 0.0), 1.0)
 		pitch = STRIDES[kind].y
@@ -540,6 +542,10 @@ class _Pose:
 				angle += .18 * hit - .21 * wind
 		if archer:
 			angle = .036 + .035 * stride - .15 * wind + .10 * hit - .15 * recoil
+		if field_walk:
+			# Lean from the hips without disturbing the planted sole or
+			# shoulder sockets. Heavy rigs carry less forward momentum.
+			angle += (.061 if iron else .135)*move*(1.-.7*cross_weight)*(1.-brace)
 		chest = hip + Vector2(0, -62 if !iron else -65).rotated(angle)
 		neckangle = (
 			.044 * move * sin(q - .4) + .025 * rest + .065 * compression + .11 * hit - .24 * recoil + .05 * pressure
