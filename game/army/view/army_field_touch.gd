@@ -5,6 +5,7 @@ const DOUBLE_MS := 330
 const STEP_PX := 23.0
 const TOUCH_SLOP := 15.0
 const AIM_LOCK := .18
+const NO_MEMBERS := "暂无现役兵"
 var repeat_time := 0.0
 var repeat_count := 0
 var ids := []
@@ -614,6 +615,9 @@ func input(u,e: InputEvent) -> bool:
 
 
 func act(u,key: String) -> void:
+	# A new selection or a team action supersedes the empty-camp hint.
+	if u.message==NO_MEMBERS:
+		u.message_time = 0
 	var action := key.get_slice("/",1)
 	var arg := key.get_slice("/",2)
 	match action:
@@ -675,7 +679,7 @@ func act(u,key: String) -> void:
 			if members:
 				replace(members)
 			else:
-				u.tell("暂无现役兵" if u.continuous_field() else "已出城  0")
+				u.tell(NO_MEMBERS if u.continuous_field() else "已出城  0")
 		"manage":
 			var camp: Dictionary = u.view.city.barracks[int(arg)]
 			if u.city.id==camp.instance_id:

@@ -329,6 +329,7 @@ func assemble() -> void:
 	await click("field/select_camp/0",true)
 	check(not u.field.ids and not u.field.from_camp and u.view.field.teams[0].assembly==3,"3/7 waiting excluded")
 	await click("field/team/1",true)
+	check(u.message_time<=0,"team selection clears previous empty-camp hint")
 	await shot("14-wait")
 	await click("field/team_depart",true)
 	await click("field/select_camp/0",true)
