@@ -173,7 +173,7 @@ static func chapter_wave(chapter_id: String, node_id: String, stage_wave_index: 
 		wave.guaranteed_remains = elite
 	if rules >= 9:
 		_generate(wave, rng, flip, run_seed)
-		if rules==C.FIELD_RULES:
+		if rules in C.FIELD_VERSIONS:
 			Field.plan(wave)
 		return wave
 	for row in spec.rows:

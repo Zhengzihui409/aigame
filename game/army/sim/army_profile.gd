@@ -171,6 +171,9 @@ func sync_campaign_progress(run_data: Dictionary) -> Dictionary:
 	for card in run_data.city.cards.values():
 		_discover_card(card.kind, [Units.DEFS[card.kind].native] + card.grafts.keys(), receipt)
 	for part in run_data.city.materials.values():
+		# 启程材料留在本局，真正缝魂后才随造物登记。
+		if part.get("source") == Campaign.Opening.MATERIAL:
+			continue
 		_grant(d.discoveries.organs, receipt.new_organs, part.organ)
 	for card in meta.created:
 		record_creation(card, run_id, run_data.run_seed, card.wave_index)
