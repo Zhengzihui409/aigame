@@ -97,7 +97,7 @@ func act(u, key: String, pos: Vector2) -> void:
 				u.stage.set_shake_enabled(u.shaking)
 		"speed":
 			u.speed = 3 - u.speed
-			if u.is_in_city():
+			if u.is_in_city() and not u.continuous_field():
 				u.tell("回防 %d×" % u.speed)
 		"pause":
 			u.inspect({})
@@ -346,7 +346,8 @@ static func _objective_state(v: Dictionary) -> Dictionary:
 			for unit in v.units:
 				if unit.enemy:
 					alive += 1
-			return {"text":"清场 · 剩余 %d 敌"%alive,"value":alive,"cap":maxi(1,summary.get("plan_total",alive))}
+			var label := "剩余 %d 名敌人" if v.get("field",{}).has("wall_x") else "清场 · 剩余 %d 敌"
+			return {"text":label%alive,"value":alive,"cap":maxi(1,summary.get("plan_total",alive))}
 	return {"text":"%s    %d / %d"%[objective,v.camp_hp,v.wave.camp_hp],"value":v.camp_hp,"cap":v.wave.camp_hp}
 
 
@@ -390,8 +391,8 @@ func _top(u,v: Dictionary,w: float) -> void:
 		u.panel(Rect2(268,66,146,34))
 		u.label("预留 %d 灵"%v.reserved,341,83,18,u.ICE)
 	_objective(u,v,w*.48)
-	if u.is_in_city():
-		u.label("城内 0.25×",w-400,31,19,u.ICE,true)
+	if u.city_slow():
+		u.label("0.25×" if u.continuous_field() else "城内 0.25×",w-400,31,19,u.ICE,true)
 	elif u.get("precision") and u.playback_speed()==C.PRECISE_SPEED:
 		u.label("0.35×",w-400,31,19,u.GOLD,true)
 	if not is_equal_approx(u.zoom_level(),1):

@@ -22,12 +22,14 @@ var projection := Transform2D.IDENTITY
 var frame := Rect2()
 var warnings := {}
 var danger := {}
+var alarms := {} # world hit -> severity, without per-tick distance or counts
 var _posts := []
 var _units := []
 var _selection := {}
 var _last_tick := -1
 var _dirty := []
 var _owner := -1
+var _origin := Vector2.ZERO
 var _held := {}
 var _stage
 
@@ -102,13 +104,18 @@ func sync(u) -> void:
 	var units: Array = v.units if combat else []
 	var tick: int = v.tick if combat else -1
 	var alert: Dictionary = layout.get("danger",{})
-	var incoming := entrances(v.wave.plan if combat else u.run.d.wave.plan,tick)
-	var signature := [units.size(),units.back().uid if units else 0,alert.get("level",0),alert.get("pos"),
+	var threats := {}
+	for item in layout.get("dangers",[alert]):
+		if item.get("level",0)>0:
+			threats[item.pos] = maxi(item.level,threats.get(item.pos,0))
+	var incoming := entrances(v.wave.plan if combat else u.run.d.wave.plan,tick,layout.has("wall_x"))
+	var signature := [units.size(),units.back().uid if units else 0,threats,
 		incoming,u.field.ids.duplicate(),layout.posts]
 	if changed or not visible or signature!=_dirty or tick<_last_tick or tick-_last_tick>=C.TICK_HZ*.1:
 		_dirty = signature
 		warnings = incoming
 		danger = alert
+		alarms = threats
 		_units = units
 		_posts = layout.posts
 		_selection.clear()
@@ -122,14 +129,19 @@ func sync(u) -> void:
 
 # Only the entrance is public. Never store a future unit, count or type.
 # PREP uses the same disclosed entrances as draw_field_scout.
-static func entrances(plan: Array, tick: int) -> Dictionary:
+static func incoming_at(row: Dictionary,tick: int,queue_at_exit := false) -> bool:
+	if not row.has("pos") or row.get("cancelled",false) or row.get("actual_tick",-1)>=0:
+		return false
+	# A blocked entrance keeps a pending batch past due_tick. Only
+	# actual_tick confirms that the unit marker has taken its place.
+	return tick<0 or (row.has("due_tick") and (queue_at_exit or row.due_tick>=tick) and row.due_tick-tick<=C.SCOUT_LEAD)
+
+
+static func entrances(plan: Array, tick: int,queue_at_exit := false) -> Dictionary:
 	var result := {}
 	for row in plan:
-		if not row.has("pos") or row.get("cancelled",false) or row.get("actual_tick",-1)>=0:
-			continue
-		if tick>=0 and (not row.has("due_tick") or row.due_tick<tick or row.due_tick-tick>C.SCOUT_LEAD):
-			continue
-		result[row.pos] = true
+		if incoming_at(row,tick,queue_at_exit):
+			result[row.pos] = true
 	return result
 
 
@@ -174,11 +186,26 @@ func _draw_terrain() -> void:
 	_plate.draw_rect(INNER,Color("08162564"))
 	var yard: Rect2 = projection*terrain.yard
 	_plate.draw_rect(yard,Color("172536"))
-	_plate.draw_texture_rect(Field.YARD,yard,false,Color("b6b7c862"))
+	if terrain.has("wall_x"):
+		# Use a cropped wash, never stretch the old horizontal courtyard.
+		var size := Field.YARD.get_size()
+		var crop := yard.size*minf(size.x/yard.size.x,size.y/yard.size.y)
+		_plate.draw_texture_rect_region(Field.YARD,yard,Rect2((size-crop)*.5,crop),Color("b6b7c855"))
+		for foundation in terrain.home_obstacles:
+			var footprint: Rect2 = projection*foundation
+			_plate.draw_rect(footprint,INK)
+			_plate.draw_line(footprint.position,footprint.position+Vector2.RIGHT*footprint.size.x,Color("8d8779"),1.5,true)
+		# Quiet landmarks. Only a disclosed, pending batch lights an exit.
+		for mouth in terrain.exits:
+			var point: Vector2 = projection*mouth
+			_plate.draw_arc(point,4,-1.3,1.3,7,Color("bd9779"),1.6,true)
+	else:
+		_plate.draw_texture_rect(Field.YARD,yard,false,Color("b6b7c862"))
 	for segment in terrain.roads:
 		_plate.draw_polyline(projection*segment,Color("dbb786aa"),1.2,true)
 	var gate: Vector2 = projection*terrain.gate
-	_plate.draw_line(Vector2(gate.x,yard.position.y),Vector2(gate.x,yard.end.y),Color("a6987e"),2.2,true)
+	var wall: Vector2 = projection*Vector2(terrain.get("wall_x",terrain.gate.x),0)
+	_plate.draw_line(Vector2(wall.x,yard.position.y),Vector2(wall.x,yard.end.y),Color("a6987e"),2.2,true)
 	for obstacle in terrain.obstacles:
 		var box: Rect2 = projection*obstacle
 		if obstacle in terrain.water:
@@ -271,12 +298,22 @@ func _draw_marks() -> void:
 		_stamp(SELECTED,p)
 	for p: Vector2 in bosses:
 		_stamp(CROWN,p)
-	if danger.get("level",0)>0:
-		var p: Vector2 = projection*danger.pos
-		var tint := FIRE if danger.level>1 else GOLD
+	for pos in alarms:
+		var p: Vector2 = projection*pos
+		var tint := FIRE if alarms[pos]>1 else GOLD
+		if terrain.has("wall_x"):
+			marks.draw_arc(p,7,0,TAU,18,INK,3.6,true)
+			marks.draw_arc(p,7,0,TAU,18,tint,2,true)
+			marks.draw_line(p+Vector2.UP*3,p,tint,2,true)
+			marks.draw_circle(p+Vector2.DOWN*3,1.2,tint)
+			continue
 		marks.draw_arc(p,10,0,TAU,26,tint,2.3,true)
 		marks.draw_line(p+Vector2.UP*21,p+Vector2.UP*15,tint,3,true)
 		marks.draw_circle(p+Vector2.UP*12,1.5,tint)
+
+
+func captured() -> bool:
+	return not _held.is_empty()
 
 
 func clear_press() -> void:
@@ -284,15 +321,25 @@ func clear_press() -> void:
 	_held.clear()
 
 
-func _browse(u, at: Vector2) -> void:
+func _browse(u, at: Vector2, dragging := false) -> void:
 	var local := at-position
 	var goal := projection.affine_inverse()*local.clamp(INNER.position,INNER.end)
-	var alarm: bool = danger.get("level",0)>0 and (projection*danger.pos-Vector2(0,5)).distance_to(local)<=18
-	if alarm:
-		goal = danger.pos
+	var alarm := false
+	var continuous := terrain.has("wall_x")
+	# Resolve overlapping targets by distance. A drag browses freely between
+	# marks and must still reach the street immediately behind the wall.
+	if not continuous or not dragging:
+		var best := 11.0 if continuous else 18.0
+		for pos in alarms:
+			var center: Vector2 = projection*pos
+			var distance := local.distance_to(center if continuous else center-Vector2(0,5))
+			if distance<=best:
+				goal = pos
+				alarm = true
+				best = distance
 	var city: bool = u.is_in_city()
 	u.pan_elapsed = u.PAN_SECONDS
-	_stage.browse_world(goal,alarm or not u.field.aim.is_empty())
+	_stage.browse_world(goal,alarm or (not continuous and not u.field.aim.is_empty()))
 	_update_frame()
 	if city!=u.is_in_city():
 		u.queue_redraw()
@@ -325,7 +372,9 @@ func capture(u,e: InputEvent) -> bool:
 			_held[id] = true
 			_owner = -1
 		elif id==_owner and _available(u):
-			_browse(u,e.position)
+			if not terrain.has("wall_x") or _origin.distance_to(e.position)>3:
+				_origin = Vector2.INF
+				_browse(u,e.position,true)
 		return true
 	if not inside or u.finger!=-1 or u.pinching:
 		return false
@@ -334,6 +383,7 @@ func capture(u,e: InputEvent) -> bool:
 		if not primary:
 			return true
 		_owner = id
+		_origin = e.position
 		u.field.last_id = ""
 		_browse(u,e.position)
 	return true

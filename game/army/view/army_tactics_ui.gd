@@ -253,7 +253,7 @@ func field_radius() -> float:
 
 
 func _field_skill(u,v: Dictionary) -> void:
-	if v.paused or u.is_in_city() or u.field.aim:
+	if v.paused or not u.field.ground_allowed(u) or u.field.aim:
 		return
 	var s: Dictionary = v.skill
 	var lord: String = v.city.lord_id

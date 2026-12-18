@@ -82,8 +82,9 @@ func draw(u) -> void:
 		u.city.draw(u)
 		return
 	if u.is_in_city():
-		u.icon("gold",Vector2(38,142),36)
-		u.label(str(u.view.city.gold),95,142,20,u.GOLD)
+		var offset := 98 if u.continuous_field() else 0
+		u.icon("gold",Vector2(38+offset,142),36)
+		u.label(str(u.view.city.gold),95+offset,142,20,u.GOLD)
 		action(u,"front","advance",Rect2(u.width-69,316,60,62))
 	else:
 		action(u,"city_view","gate",Rect2(9,316,60,62))
@@ -205,13 +206,17 @@ func _alert(u,key: String,id: String,world: Vector2,tint: Color,canvas: CanvasIt
 		return
 	var dir := (p-area.get_center()).normalized()
 	var edge := area.get_center()+dir*minf(area.size.x*.5/maxf(absf(dir.x),.001),area.size.y*.5/maxf(absf(dir.y),.001))
-	var r := Rect2(edge-Vector2.ONE*28,Vector2.ONE*56)
+	var r := Rect2()
 	for shift in [0,64,-64,128,-128,192,-192]:
 		var center := Vector2(edge.x,clampf(edge.y+shift,205,485))
 		var candidate := Rect2(center-Vector2.ONE*28,Vector2.ONE*56)
 		if not u.regions.values().any(func(area_rect): return candidate.intersects(area_rect)):
 			r = candidate
 			break
+	if not r.has_area():
+		if u.continuous_field():
+			return
+		r = Rect2(edge-Vector2.ONE*28,Vector2.ONE*56)
 	edge = r.get_center()
 	u.hud._plate(canvas,r,u.INK,tint)
 	icon(canvas,id,edge,tint,32)
@@ -223,17 +228,39 @@ func _alert(u,key: String,id: String,world: Vector2,tint: Color,canvas: CanvasIt
 
 func _alerts(u) -> void:
 	var f: Dictionary = u.view.field
-	if u.field.ids and not u.is_in_city():
+	if u.field.ids and not f.has("wall_x") and not u.is_in_city():
 		_alert(u,"field/locate/allies","team",u.field.center(u.field.ids,f.gate),u.ICE)
-	var danger: Dictionary = f.get("danger",{})
-	if danger.get("level",0)>0:
-		_alert(u,"field/locate/gate","gate",danger.pos,u.RED if danger.level>1 else u.GOLD)
+	# Keep every exact hit on the overview. Group nearby edge beacons
+	# so a crowded breach cannot cover the selection controls.
+	var shown := []
+	for danger in f.get("dangers",[f.get("danger",{})]):
+		if danger.get("level",0)<=0:
+			continue
+		var world: Vector2 = danger.pos
+		if shown.any(func(p): return p.distance_to(world)<120):
+			continue
+		var key := "field/locate/gate" if not shown else "field/locate/wall%d"%shown.size()
+		_alert(u,key,"gate",world,u.RED if danger.level>1 else u.GOLD)
+		if u.field.points.has(key):
+			shown.append(world)
+			if shown.size()>=3:
+				break
+	if u.field.ids and f.has("wall_x"):
+		_alert(u,"field/locate/allies","team",u.field.center(u.field.ids,f.gate),u.ICE)
 	# A detachment may already have spawned at tick zero. Follow its actual
 	# destination until it dies, changes course or finishes gathering.
 	for row in u.view.units:
 		if row.enemy and row.intent.op=="capture":
 			_alert(u,"field/locate/danger","attack",row.intent.pos,u.GOLD)
 			return
+	if f.has("wall_x"):
+		for row in u.view.wave.plan:
+			if row.get("post",0) and u.minimap.incoming_at(row,u.view.tick,true):
+				for post in f.posts:
+					if post.id==row.post:
+						_alert(u,"field/locate/danger","attack",post.pos,u.GOLD)
+						return
+		return
 	for threat in f.get("threats",[]):
 		if threat.tick>=u.view.tick and threat.tick-u.view.tick<=C.SCOUT_LEAD:
 			_alert(u,"field/locate/danger","attack",threat.pos,u.GOLD)
@@ -259,7 +286,7 @@ func draw_aim(u) -> void:
 				if o.teleport:
 					text += "立即到达" if not p.ticks else "引导 %.1f 秒"%(p.ticks*C.STEP)
 				else:
-					text += "%.1f 秒后出城"%(p.ticks*C.STEP)
+					text += ("%.1f 秒后出发" if u.continuous_field() else "%.1f 秒后出城")%(p.ticks*C.STEP)
 				if p.get("lantern_path",false):
 					hint = "消耗异路灯，失控时只退灵力"
 			name = "传送" if o.teleport else "出发"
@@ -269,7 +296,7 @@ func draw_aim(u) -> void:
 			if ok:
 				text += "    %d 人"%p.ids.size()
 			name = "施放 ×1"
-			hint = {"warden":"圈内友军 4 秒内少受 40% 伤害，不保护城门",
+			hint = {"warden":"圈内友军 4 秒内少受 40% 伤害，不保护城防",
 				"stitcher":"恢复两成生命，延寿 5 秒，不含衍生兵",
 				"harbinger":"5 秒内移动快 35%，攻击快 20%"}[lord]
 			for uid in p.get("ids",[]):

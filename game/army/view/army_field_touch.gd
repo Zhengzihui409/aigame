@@ -24,6 +24,8 @@ var quote := {}
 var mode := ""
 var elapsed := 0.0
 var target := {}
+var site := {}
+var locate := Vector2.ZERO
 var last_id := ""
 var last_ms := -1000
 var old_ids := []
@@ -60,7 +62,8 @@ func sync(u) -> void:
 	from_camp.clear()
 	var batches: Array = u.view.get("batches",[])
 	for row in u.view.units:
-		if row.get("hp",1)>0:
+		# Assembly members have real feet, but have not been released yet.
+		if row.get("hp",1)>0 and not row.has("assembly"):
 			by_id[row.uid] = row
 			# Only departures create active units. Children share the parent's batch.
 			var batch: int = row.get("batch_id",-1)
@@ -104,6 +107,20 @@ func groups() -> Dictionary:
 	return result
 
 
+func restore_selection(saved: Variant, units: Array) -> void:
+	if not saved is Dictionary or not saved.get("ids") is Array or not saved.get("team") is int:
+		return
+	var live := {}
+	for row in units:
+		if not row.enemy and row.hp>0 and not row.has("assembly"):
+			live[row.uid] = true
+	for uid in saved.ids:
+		if uid is int and live.erase(uid):
+			ids.append(uid)
+	pool = ids.duplicate()
+	group = saved.team
+
+
 func replace(chosen: Array, squad := 0) -> void:
 	ids = chosen.filter(func(uid): return by_id.has(uid) and not by_id[uid].enemy)
 	pool = ids.duplicate()
@@ -123,6 +140,7 @@ func cancel(u) -> void:
 	order = {}
 	quote = {}
 	target = {}
+	site = {}
 	receipt = {}
 	confirm = {}
 	last_id = ""
@@ -177,9 +195,18 @@ func start_aim(u,o: Dictionary) -> void:
 		issue(u,o)
 		return
 	aim = o.duplicate(true)
-	if u.is_in_city() and u.phase==u.PREP:
+	if u.is_in_city() and u.phase==u.PREP and not u.continuous_field():
 		u.travel(false)
 	redraw(u)
+
+
+func locate_at(u,key: String,pos: Vector2) -> void:
+	if u.continuous_field() and (key=="field/locate/gate" or key.begins_with("field/locate/wall")):
+		u.pan_elapsed = u.PAN_SECONDS
+		u.stage.browse_world(pos,true)
+		redraw(u)
+	else:
+		focus(u,pos)
 
 
 func focus(u,pos: Vector2) -> void:
@@ -343,6 +370,25 @@ func tick(u,dt: float) -> void:
 		_draft(u,{"op":"follow","ids":ids.duplicate(),"target":target.uid})
 
 
+# Lock the actual site at press time. A unit in front of the building
+# remains selectable, and the panel never shares a release with an order.
+func pick_site(u,pos: Vector2) -> Dictionary:
+	if not u.continuous_field() or target:
+		return {}
+	return u.pick_city_slot(pos)
+
+
+func open_site(u,pos: Vector2) -> void:
+	var item: Dictionary = u.pick_city_slot(pos)
+	if item and item.get("id")==site.get("id") and item.get("plot")==site.get("plot"):
+		u.city.select(item)
+	site = {}
+
+
+func ground_allowed(u) -> bool:
+	return not u.is_in_city() or u.continuous_field()
+
+
 func _begin(u) -> void:
 	receipt = {}
 	elapsed = 0
@@ -354,6 +400,8 @@ func _begin(u) -> void:
 	if key!=confirm.get("key",""):
 		confirm = {}
 	if key!="ground":
+		if key.begins_with("field/locate/") and points.has(key):
+			locate = points[key]
 		if key.begins_with("field/supply/"):
 			var supply = u.hud.supply
 			stock_press = {"card_id":supply.id,"count":supply.count,"slot":supply.slot}
@@ -366,7 +414,7 @@ func _begin(u) -> void:
 	if u.phase==u.BATTLE and (u.hud.menu or u.hud.legend or roster.active):
 		return
 	mode = "map"
-	if u.is_in_city() or u.phase==u.BATTLE and u.battle.paused:
+	if not ground_allowed(u) or u.phase==u.BATTLE and u.battle.paused:
 		return
 	if aim:
 		mode = "aim"
@@ -376,9 +424,17 @@ func _begin(u) -> void:
 	if u.phase==u.PREP or u.city.open():
 		return
 	target = u.unit_at(u.origin)
+	site = pick_site(u,u.origin)
+	if site:
+		last_id = ""
+		mode = "site"
+		return
 	if not target or target.enemy:
 		last_id = ""
 	if target:
+		if target.has("assembly"):
+			mode = "waiting"
+			return
 		mode = "enemy" if target.enemy else "ally"
 		if target.enemy and ids:
 			_draft(u,{"op":"focus","ids":ids.duplicate(),"target":target.uid})
@@ -394,7 +450,7 @@ func _begin(u) -> void:
 
 
 func _aim_point(u) -> void:
-	if u.hit(u.pointer)!="ground" or u.is_in_city():
+	if u.hit(u.pointer)!="ground" or not ground_allowed(u) or (u.continuous_field() and u.pick_city_slot(u.pointer)):
 		_draft(u,{})
 		return
 	var draft := aim.duplicate()
@@ -421,7 +477,7 @@ func _drag(u,previous: Vector2) -> void:
 		if mode=="long":
 			mode = "box"
 			_draft(u,{})
-		elif mode in ["map","ground","ally","enemy"]:
+		elif mode in ["map","site","waiting","ground","ally","enemy"]:
 			mode = "pan"
 			last_id = ""
 			u.city.close()
@@ -453,7 +509,7 @@ func _release(u) -> void:
 	elif before=="aim":
 		_aim_point(u)
 	elif before=="count" or before=="pan":
-		if u.is_in_city() and aim and aim.op=="skill":
+		if not ground_allowed(u) and aim and aim.op=="skill":
 			cancel(u)
 	elif before=="button" and key=="floor":
 		u.activate(key,pos)
@@ -463,12 +519,16 @@ func _release(u) -> void:
 			replace(members.filter(func(uid): return uid in ids))
 		elif before=="ally" and target and by_id.has(target.uid):
 			_tap_ally(u,target)
-		elif before in ["enemy","ground","long","follow"] and order and not u.is_in_city():
+		elif before=="waiting":
+			u.tell("编队集结中")
+		elif before=="site":
+			open_site(u,pos)
+		elif before in ["enemy","ground","long","follow"] and order and ground_allowed(u):
 			issue(u,order)
 		elif before in ["map","button"]:
 			if not key.begins_with("field/team/"):
 				last_id = ""
-			if aim and key=="ground" and u.is_in_city():
+			if aim and key=="ground" and not ground_allowed(u):
 				return
 			if aim and key=="front":
 				u.travel(false)
@@ -478,6 +538,8 @@ func _release(u) -> void:
 				cancel(u)
 			if key=="field/retreat":
 				issue(u,order)
+			elif key.begins_with("field/locate/") and points.has(key):
+				locate_at(u,key,locate)
 			else:
 				u.activate(key,pos)
 	if not aim:
@@ -578,7 +640,7 @@ func act(u,key: String) -> void:
 			start_aim(u,{"op":"skill"})
 		"locate":
 			if points.has(key):
-				focus(u,points[key])
+				locate_at(u,key,points[key])
 		"team":
 			var t := team(u,int(arg))
 			if t:
@@ -613,7 +675,7 @@ func act(u,key: String) -> void:
 			if members:
 				replace(members)
 			else:
-				u.tell("已出城  0")
+				u.tell("暂无现役兵" if u.continuous_field() else "已出城  0")
 		"manage":
 			var camp: Dictionary = u.view.city.barracks[int(arg)]
 			if u.city.id==camp.instance_id:

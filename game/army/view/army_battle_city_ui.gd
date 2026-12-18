@@ -152,7 +152,9 @@ func draw(u) -> void:
 		var row := _upgrade(u,x,y+92,upgrade)
 		if b.kind == "hall":
 			var p: Dictionary = u.battle.preview_repair()
-			var text := "修门 +%d · %d金   %s"%[p.repair,p.cost,_balance(p,v.city.gold)] if p.has("cost") else "城门完好"
+			var text := "城墙完好" if u.continuous_field() else "城门完好"
+			if p.has("cost"):
+				text = ("修墙" if u.continuous_field() else "修门")+" +%d    %d金    %s"%[p.repair,p.cost,_balance(p,v.city.gold)]
 			u.button("city/repair",Rect2(x+14,row,480,48),text,"ice" if p.ok else "off",19)
 
 
@@ -167,7 +169,7 @@ func _upgrade(u,x: float,y: float,p: Dictionary,effect := "") -> float:
 
 
 func _build(u,x: float,y: float) -> void:
-	u.label("空地 %d   ·   %d 金"%[plot+1,u.view.city.gold],x+23,y+32,22,u.GOLD,true,true)
+	u.label("空地 %d     %d 金"%[plot+1,u.view.city.gold],x+23,y+32,22,u.GOLD,true,true)
 	for i in u.workshop.city.OPTIONS.size():
 		var kind: String = u.workshop.city.OPTIONS[i]
 		var p: Dictionary = u.battle.preview_build(plot,kind)
