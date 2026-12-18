@@ -83,6 +83,7 @@ var view := {}
 var workshop := PrepUI.new()
 var rogue := RogueUI.new()
 var hud := Hud.new()
+var camp_art := preload("res://army/view/army_camp_art.gd").new()
 const FlagsUI = preload("res://army/view/army_flags_ui.gd")
 var teams := FlagsUI.new()
 const FieldTouch = preload("res://army/view/army_field_touch.gd")
@@ -131,6 +132,7 @@ func _ready() -> void:
 	scout_marks.show_behind_parent = true
 	add_child(scout_marks)
 	scout_marks.draw.connect(_draw_scout_marks)
+	add_child(camp_art)
 	add_child(minimap)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
@@ -1101,6 +1103,7 @@ func tell(s: String) -> void:
 
 func _draw() -> void:
 	regions.clear()
+	camp_art.hide()
 	minimap.reserve(self)
 	_tray_page = _tray_mode()
 	if scout_marks:

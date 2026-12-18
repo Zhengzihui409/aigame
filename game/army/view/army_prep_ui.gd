@@ -316,20 +316,19 @@ func _lineup(u) -> void:
 	for row in opening.lineup:
 		if row.has("speed"):
 			speeds[row.instance_id] = row.speed
+	if s.has("field"):
+		u.camp_art.sync(u,false)
 	for i in s.barracks.size():
 		var b: Dictionary = s.barracks[i]
 		var x: int = 18+i*137
 		var r := Rect2(x,618,129,86)
-		ArmyTheme.thin_plate(u,r)
 		u.regions["camp/%d"%i] = r if s.has("field") else Rect2(x,618,75,86)
-		if b.card_id:
-			var c := _resolved(s,b.card_id)
-			u.portrait(c,Rect2(x+4,624,66,68))
-			if s.has("field"):
-				ArmyTheme.action_icon(u,b.policy,Rect2(x+81,626,32,32),u.RED if b.policy=="stop" else u.ICE)
-				ArmyTheme.action_icon(u,b.behavior,Rect2(x+81,663,32,32),u.CREAM)
-		else:
-			ArmyTheme.action_icon(u,"plus",Rect2(x+20,645,32,32),u.MUTED)
+		if not s.has("field"):
+			ArmyTheme.thin_plate(u,r)
+			if b.card_id:
+				u.portrait(_resolved(s,b.card_id),Rect2(x+4,624,66,68))
+			else:
+				ArmyTheme.action_icon(u,"plus",Rect2(x+20,645,32,32),u.MUTED)
 		if b.instance_id in speeds:
 			u.panel(Rect2(x+10,577,109,37))
 			u.label("首批 %+d%%"%roundi((speeds[b.instance_id]-1)*100),x+64,595,18,u.ICE)

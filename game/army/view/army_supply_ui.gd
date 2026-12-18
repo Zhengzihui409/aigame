@@ -183,23 +183,13 @@ func field_camps(u) -> void:
 	var compact: bool = u.view.city.barracks.size()>4
 	var width := 103 if compact else 129
 	var split := 54 if compact else 72
-	var size := 50 if compact else 66
+	u.camp_art.sync(u,true)
 	for i in u.view.city.barracks.size():
 		var b: Dictionary = u.view.city.barracks[i]
 		var x: int = 18+(width+8)*i
 		var card := Rect2(x,618,width,86)
 		var members: Array = u.field.from_camp.get(b.instance_id,[])
-		var active: bool = u.city.id==b.instance_id or (members and members.all(func(uid): return uid in u.field.ids))
-		ThemeArt.thin_plate(u,card,ThemeArt.SLATE_GLASS,u.ICE if active else ThemeArt.HAIRLINE)
-		if b.card:
-			u.portrait(b.card,Rect2(x+2,624,size,68))
-		else:
-			ThemeArt.action_icon(u,"plus",Rect2(x+20,645,32,32),u.MUTED)
-		u.draw_line(Vector2(x+split,627),Vector2(x+split,695),u.EDGE)
-		ThemeArt.action_icon(u,b.policy,Rect2(x+split+9,626,32,32),u.RED if b.policy=="stop" else u.ICE)
-		ThemeArt.action_icon(u,b.behavior,Rect2(x+split+9,663,32,32),u.CREAM)
 		u.draw_rect(Rect2(x+7,697,(split-15)*b.progress,3),u.ICE)
-		u.draw_circle(Vector2(x+split-19,681),16,u.INK)
 		u.label(str(members.size()),x+split-19,681,18,u.ICE if members else u.MUTED)
 		if b.status and b.status not in ["就绪","停产","空营"]:
 			u.label("!",x+width-9,638,18,u.RED)
