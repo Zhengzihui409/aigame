@@ -6,6 +6,7 @@
 
 | 现在看什么 | 当前结论 |
 | --- | --- |
+| 公开试玩入口 | [V0.15.3 版本说明与下载](https://github.com/Zhengzihui409/aigame/releases/tag/v0.15.3)。本页的 `build/` 路径指开发机证据目录。GitHub 附件提供 Windows 单文件、Android 模拟器调试包、战场原图和 SHA-256 清单。 |
 | V0.15.3 水彩西墙与性能版 | **已完成双端打包与 `Aigame_API36` 全量验收。** `Zhengzihui409/v015-3-rework`，导出源提交 `6d0d9b9`（标签 `milestone/v0.15.3-watercolor-rampart-perf`），版本 `0.15.3`（Android `versionCode=23` / `org.aigame.nightwatch.army.field153` / Windows `0.15.3.0`）。交付位于本机 `build/verify-v0.15.3/`：`package/Nightwatch-Field-0.15.3.exe`（150,139,552 字节）、`package/Nightwatch-Field-0.15.3-debug.apk`（100,400,814 字节）、`Nightwatch-0.15.3-Wall-1920x1080.png`、`compare/index.html`、`compare/compare_contact.jpg`、两段 1× 实录（`v0.15.3-wall-and-command-1280.mp4`、`v0.15.3-combat-and-finale-1600.mp4`）、`REPORT.md`、`desktop-results.md` 与 `SHA256SUMS.txt`（666 项复验通过）。`sim/` 与 `data/` 相对 V0.15.2 零差异，5 张西墙水彩纹理 1,487,744 字节（-90.40%）。 |
 | V0.15.3 实机与性能 | 桌面 40,881 项无界面与 OpenGL 窗口回归、1,223 双侧停驻点与 1,272 纹素行独立复扫、双字体 1,051 字零缺、27 组桌面性能对照全部通过（东景直绘 2+1 次、0 SubViewport）。Windows 单文件 OpenGL/WASAPI 150 帧冒烟 0 错 0 警。`Aigame_API36` 三画幅（1920/1600/1280）550/800 南岸原图、双画幅触控指挥及后台/强杀冷恢复通过；普通守夜人全新档种子 `2085812301` 4 关 10 波 157 杀、终战 680/800 回城见雾谷皇冠；三画幅无录屏去重配对 ABBA 等权 BLAST FPS 较 V0.15.2 全面跃升（1920：`21.37→40.31`、P50 `49.15→22.15 ms`、draws `138.25→85`；1600：`19.19→40.10`、P50 `55.31→22.86 ms`、draws `139.25→90.25`；1280：`16.83→29.60`、P50 `59.57→33.38 ms`、draws `138.25→90`）。保留风险：1280 录屏帧率偏低（7.09 fps）、FFmpeg 默认 null 复用器 VFR 时间戳提示（`-enc_time_base demux` 零输出）、28 条着色器缓存重编译与 4 对模拟器宿主 ColorBuffer 日志；未测实体手机、真机 ARM64 运行、物理扬声器、血月安卓十波、正式签名与长时温控。 |
 | V0.15.2 西墙南墩修正版 | 原工作区 `build/rampart-20261218/pier-fix/package/Nightwatch-Field-0.15.2.exe`。模拟器原图 `build/rampart-20261218/pier-fix/Nightwatch-0.15.2-Wall-1920x1080.png`，同目录有 `REPORT.md` 和 `SHA256SUMS.txt`。 |
@@ -130,6 +131,10 @@
 </details>
 
 ## 决策与复验记录
+
+### 2026-12-19 · V0.15.3 试玩版归档
+
+发布标签为 `v0.15.3`。从上一版公开提交延续开发历史，保留双端包原始导出提交 `6d0d9b9` 和独立存档。复核 354 个源文件与导出清单、Windows 和 Android 包的 SHA-256，确认发布整理只改文档。下载后按同页清单逐项核对。模拟器通过普通守夜人雾谷十波。尚未测实体手机和 Android 血月整章。
 
 ### 2026-12-19 · V0.15.3 双端干净构建与 `Aigame_API36` 全量实机验收
 

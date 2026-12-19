@@ -1,15 +1,37 @@
-# 长夜孤城（军团版）
+# 长夜孤城
 
-## V0.15.3 水彩西墙与渲染优化版
+带着一座亡灵城穿过雾谷。开局挑选器官，在工坊给骷髅接上蝠翼，或让前排长出能缠住敌人的蛛丝。战斗中，敌人会从不同方向逼近城墙。你可以把同一队兵撤回城内，沿街换防，再从另一段城墙冲出去。
 
-双击原工作区的 `build/verify-v0.15.3/package/Nightwatch-Field-0.15.3.exe`，或安装同目录 `Nightwatch-Field-0.15.3-debug.apk`（`org.aigame.nightwatch.army.field153`、`versionCode=23`）。本版将倾斜程序砖墙替换为与游戏暗黑水彩统一的正交手绘西墙、东开门楼、城内双石街与路边井、临水南墩（`q1+w1`）、东北水彩松林与四级墙面裂纹（5 张贴图合计 1.42 MB，缩减 90.40%），同步落地小地图告警图集与渲染合批裁剪，`Aigame_API36` 三画幅配对 ABBA 实测帧率显著回升（1920：`21.37 → 40.31 FPS`，1600：`19.19 → 40.10 FPS`，1280：`16.83 → 29.60 FPS`）。
+## V0.15.3 · 水彩西墙与自由战场
 
-- 模拟器 1920×1080 实战原图：`build/verify-v0.15.3/Nightwatch-0.15.3-Wall-1920x1080.png`
-- 图文对照页与总览：`build/verify-v0.15.3/index.html`（Orca 兼容入口，32 图与双视频均可直开）、`compare/compare_contact.jpg`
-- 1× 连续实机录像：`build/verify-v0.15.3/v0.15.3-wall-and-command-1280.mp4`、`v0.15.3-combat-and-finale-1600.mp4`
-- 完整报告与校验清单：`build/verify-v0.15.3/REPORT.md`、`desktop-results.md`、`SHA256SUMS.txt`
+**[下载 Windows 试玩版](https://github.com/Zhengzihui409/aigame/releases/download/v0.15.3/Nightwatch-Field-0.15.3.exe)**　·　[查看战场原图](https://github.com/Zhengzihui409/aigame/releases/download/v0.15.3/Nightwatch-0.15.3-Wall-1920x1080.png)　·　[版本说明与全部附件](https://github.com/Zhengzihui409/aigame/releases/tag/v0.15.3)
 
-本树用 Godot 4.8 stable 打开 [game/project.godot](game/project.godot) 按 F5。导出源提交 `6d0d9b9`（标签 `milestone/v0.15.3-watercolor-rampart-perf`），规则 16（`sim`/`data` 相对 V0.15.2 零差异），存档独立。旧局请用对应版本继续。
+Windows 版为单个 EXE，内含游戏资源。开发期的 [Android 调试包](https://github.com/Zhengzihui409/aigame/releases/download/v0.15.3/Nightwatch-Field-0.15.3-debug.apk) 供电脑模拟器测试。各版本独立存档，旧局请用对应版本继续。上一次公开试玩版为 [V0.11.4](https://github.com/Zhengzihui409/aigame/releases/tag/v0.11.4)。
+
+### 第一次守城
+
+1. 在主城选择「出征」，进入雾谷。选好领主和起手兵种，从三件器官里挑一件。可以立刻融合，也可以留着等下一批新兵。
+2. 开战前先看小地图的来敌方向。让一座兵营防住侧翼，另一座守住正面。整面城墙共用耐久，敌军能在任意位置攻墙。
+3. 战中点兵营头像选中已经出城的士兵，点右侧图标改变后续出兵。点小地图警报移到受击处，选中的部队会保留。
+4. 波间招募、回城经营、改造兵种。走过四关十波，击败无冕骨王，首次通关可解锁血月试炼。
+
+| 操作 | 键鼠 | 触屏 |
+| --- | --- | --- |
+| 选兵 | 左键点选或拖框 | 点选或按住空地拖框 |
+| 移动、集火 | 右击地面或敌人 | 点地面或敌人 |
+| 沿途迎敌 | Ctrl + 右键 | 长按目的地 |
+| 移镜、缩放 | 中键拖动或 WASD，滚轮缩放 | 单指拖动，双指缩放 |
+
+### 从源码启动
+
+用 Godot 4.8 stable 导入 [game/project.godot](game/project.godot)，首次导入资源后按 F5。Windows 也可按[环境说明](docs/android.md)配置后运行 [Play.cmd](Play.cmd)。游戏所需的成品纹理已入库，无需重新生成美术素材。
+
+发布标签为 `v0.15.3`。已验收的双端包从 `6d0d9b9` 导出，后续只更新文档。电脑 Android 模拟器已完成普通难度四关十波，实体手机表现尚未验证。详见[验证记录](docs/progress.md)。
+
+<details>
+<summary>历次开发版与回退记录</summary>
+
+以下为开发期归档。文中的 `build/` 路径位于开发机，历史操作说明对应各自的版本。
 
 ## V0.15.2 西墙南墩修正版（上版回退）
 
@@ -54,17 +76,17 @@
 
 第一波可先点兵营设置储备、优先级，再到战场侦察并拖旗部署。战中点军旗拆出一支机动队，点左上领主头像按住地面瞄准。精确操作时速度降至 0.35×，松手恢复，确认施放才消耗次数。暂停菜单可关闭减速辅助。详见[并行升级与验收](docs/parallel-upgrade.md)。
 
-## 原工作区与回退包
+## V0.11.4 归档
 
 **V0.11.4 · 第一章「雾谷」融合美术专项 D 与战场精修版**　离线横屏、暗黑非像素 2D。带着一座亡灵城穿过雾谷，给骷髅缝上蛛丝，或让骨弓手长出狼牙。每局从六处关卡中走过四关十波，最后迎战无冕骨王。
 
-## 开始试玩
+### V0.11.4 试玩入口
 
 - **Windows 单文件**　在 GitHub Releases（`v0.11.4`）下载或双击本机 `build/verify-v0.11.4/Nightwatch-Army-V0.11.4.exe` 即可进入主城。游戏资源已内嵌。
 - **源码运行**　配置好 [Godot 4.8 工具目录](docs/android.md) 后双击 [Play.cmd](Play.cmd)，也可以在 Godot 4.8 打开 [game/project.godot](game/project.godot) 按 F5。主场景为 [army.tscn](game/army.tscn)。
 - **电脑 Android 模拟器**　GitHub Releases（`v0.11.4`）及本机同一验收目录存放 `Nightwatch-Army-V0.11.4-debug.apk`（本机另含 `REPORT.md`）。包名 `org.aigame.nightwatch.army`，版本 0.11.4（15），支持 arm64-v8a 与 x86_64。构建产物不纳入 Git 源码树，历史各版包（`verify-v10-final`、`verify-v11-art`、`verify-v0.11.1`、`verify-v0.11.2`、`verify-v0.11.3`）留在本机供对比与回退。
 
-## 第一次远征
+### V0.11.4 第一次远征
 
 1. 在主城点「出征」，选「雾谷 → 启程远征」。默认由孤城守夜人带骷髅和蜘蛛出战。领主大厅可分别选择领主与起手。其余四章仅供预览。
 2. 从城内整备开始，点兵营换兵或切换出兵方向，右划到战场侦察上下路。兵营自动出兵，战中能跨路调兵，选兵后点己方控制区可花灵力召援。向左拖进城，时间降至 0.25×，可以建营、升级、修门、换产。右划或点告警回防。
@@ -82,11 +104,13 @@
 
 整备、领奖、选路或暂停时可回主城。点「继续征程」回到原阶段，战斗续玩时先暂停。另开新局会提示覆盖未完进度。单局 `user://army-fog-campaign.save` 与长期档案 `user://army-meta-profile-profile.save` 独立保存，旧版经典五波可续玩或再战。
 
-## 验证范围
+### V0.11.4 验证范围
 
-当前交付基线为 V0.11.4（`7802c2a`，里程碑 `milestone/v0.11.4-fusion-plan-d-fixes`），玩法与存档沿用 V0.10（`game/army/sim` 与 `game/army/data` 相对 `ce4e6d9` 零差异）。已完成桌面 16 套 68,063 项 + 18 组矩阵全量回归、108 组单件实绘覆盖、六项修复复测与三组免费外形同种子等价验证；并在电脑模拟器 `Aigame_API36` 双画幅（1280×720 / 1600×720）通过无注档首波、12 组冷启、V0.11.3/经典五波旧档续玩、第 6/7/9 波 422 帧零建筑重叠及两段原速 1× 实录（完整四关十波沿用 V0.11.3 `934bd5e` 无注档通关基线）。模拟器无录屏 ABBA 性能对比观察到中位 FPS 43.5→35，已作为性能风险单列记录。未验证实体手机、真机 ARM64 运行与物理扬声器。详见[进度与交接](docs/progress.md)、[融合覆盖表](docs/fusion-coverage.md)与本机 `build/verify-v0.11.4/REPORT.md`。
+当时的交付基线为 V0.11.4（`7802c2a`，里程碑 `milestone/v0.11.4-fusion-plan-d-fixes`），玩法与存档沿用 V0.10（`game/army/sim` 与 `game/army/data` 相对 `ce4e6d9` 零差异）。已完成桌面 16 套 68,063 项 + 18 组矩阵全量回归、108 组单件实绘覆盖、六项修复复测与三组免费外形同种子等价验证；并在电脑模拟器 `Aigame_API36` 双画幅（1280×720 / 1600×720）通过无注档首波、12 组冷启、V0.11.3/经典五波旧档续玩、第 6/7/9 波 422 帧零建筑重叠及两段原速 1× 实录（完整四关十波沿用 V0.11.3 `934bd5e` 无注档通关基线）。模拟器无录屏 ABBA 性能对比观察到中位 FPS 43.5→35，已作为性能风险单列记录。未验证实体手机、真机 ARM64 运行与物理扬声器。详见[进度与交接](docs/progress.md)、[融合覆盖表](docs/fusion-coverage.md)与本机 `build/verify-v0.11.4/REPORT.md`。
 
 **历史对照**　V0.11.4 已完成独立新档十波复审。详见本机 `build/review-v114-7802c2a/index.html`。V0.12.0 合版测试范围见[进度与交接](docs/progress.md)。
+
+</details>
 
 ## 文档导航
 
